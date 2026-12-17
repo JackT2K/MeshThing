@@ -1,0 +1,170 @@
+package display
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strconv"
+	"testing"
+)
+
+func setupFakeSysfs(t *testing.T, max, brightness, alsRaw, alsLux int) string {
+	t.Helper()
+	root := t.TempDir()
+	blDir := filepath.Join(root, "sys/class/backlight/aml-bl")
+	iioDir := filepath.Join(root, "sys/bus/iio/devices/iio:device0")
+	for _, d := range []string{blDir, iioDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write := func(path, v string) {
+		if err := os.WriteFile(path, []byte(v), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(blDir, "max_brightness"), strconv.Itoa(max))
+	write(filepath.Join(blDir, "brightness"), strconv.Itoa(brightness))
+	write(filepath.Join(iioDir, "in_intensity0_raw"), strconv.Itoa(alsRaw))
+	write(filepath.Join(iioDir, "in_illuminance0_input"), strconv.Itoa(alsLux))
+	t.Setenv("MESHTHING_SYSFS_ROOT", root)
+	return blDir
+}
+
+func readBrightness(t *testing.T, blDir string) int {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(blDir, "brightness"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, _ := strconv.Atoi(string(b))
+	return v
+}
+
+func TestManualBrightnessAndPersistence(t *testing.T) {
+	blDir := setupFakeSysfs(t, 255, 80, 430, 38)
+	settingsPath := filepath.Join(t.TempDir(), "display.json")
+	m := New(settingsPath, nil)
+	info := m.Info()
+	if !info.Supported || !info.HasAmbient || info.MaxBrightness != 255 {
+		t.Fatalf("unexpected info: %+v", info)
+	}
+	if !info.AutoBrightness {
+		t.Errorf("default should be auto brightness")
+	}
+	if info.Brightness != 31 || info.Current != 31 {
+		t.Errorf("initial brightness = %d current=%d, want 31/31", info.Brightness, info.Current)
+	}
+
+	autoOff := false
+	sixty := 60
+	info, err := m.Update(UpdateRequest{AutoBrightness: &autoOff, Brightness: &sixty})
+	if err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	if info.AutoBrightness || info.Brightness != 60 || info.Current != 60 {
+		t.Errorf("after manual update: %+v", info)
+	}
+	if got := readBrightness(t, blDir); got != 153 {
+		t.Errorf("sysfs brightness = %d, want 153", got)
+	}
+	raw, _ := os.ReadFile(settingsPath)
+	var saved Settings
+	if err := json.Unmarshal(raw, &saved); err != nil {
+		t.Fatalf("settings file invalid: %v", err)
+	}
+	if saved.AutoBrightness || saved.Brightness != 60 {
+		t.Errorf("saved settings = %+v", saved)
+	}
+
+	// Clamping: below min -> 5%, above max -> 100%.
+	low := 1
+	info, _ = m.Update(UpdateRequest{Brightness: &low})
+	if info.Brightness != MinBrightnessPercent || readBrightness(t, blDir) != 13 {
+		t.Errorf("low clamp: %+v raw=%d", info, readBrightness(t, blDir))
+	}
+	high := 250
+	info, _ = m.Update(UpdateRequest{Brightness: &high})
+	if info.Brightness != 100 || readBrightness(t, blDir) != 255 {
+		t.Errorf("high clamp: %+v raw=%d", info, readBrightness(t, blDir))
+	}
+
+	// A second Manager (daemon restart) restores the saved manual setting.
+	m2 := New(settingsPath, nil)
+	info2 := m2.Info()
+	if info2.AutoBrightness || info2.Brightness != 100 {
+		t.Errorf("settings not restored: %+v", info2)
+	}
+}
+
+func TestAutoBrightnessCurveAndSmoothing(t *testing.T) {
+	blDir := setupFakeSysfs(t, 255, 80, 430, 38)
+	m := New("", nil)
+
+	// Enable auto explicitly (already default) and tick towards the curve target.
+	on := true
+	if _, err := m.Update(UpdateRequest{AutoBrightness: &on}); err != nil {
+		t.Fatal(err)
+	}
+	// The target for raw=430 is brighter than the current 80; smoothing should
+	// converge without jumping straight to the target in one step.
+	start := readBrightness(t, blDir)
+	m.Tick()
+	afterOne := readBrightness(t, blDir)
+	target := autoTargetRaw(430, 255)
+	if afterOne <= start || afterOne >= target {
+		t.Errorf("expected smooth step between %d and %d, got %d", start, target, afterOne)
+	}
+	for i := 0; i < 40; i++ {
+		m.Tick()
+	}
+	near := readBrightness(t, blDir)
+	if near < target-5 || near > target+5 {
+		t.Errorf("auto brightness did not converge: %d (target %d)", near, target)
+	}
+
+	// Bright light pushes brightness up toward max.
+	_ = os.WriteFile(m.alsRawPath, []byte("5000"), 0o644)
+	for i := 0; i < 60; i++ {
+		m.Tick()
+	}
+	if got := readBrightness(t, blDir); got < 250 || got > 255 {
+		t.Errorf("bright ambient brightness = %d, want near 255", got)
+	}
+
+	// Darkness floors at about autoMinPercent.
+	_ = os.WriteFile(m.alsRawPath, []byte("0"), 0o644)
+	for i := 0; i < 80; i++ {
+		m.Tick()
+	}
+	dark := readBrightness(t, blDir)
+	if bottom := autoTargetRaw(0, 255); dark < bottom-4 || dark > bottom+4 {
+		t.Errorf("dark brightness = %d, want near %d", dark, bottom)
+	}
+
+	// Switching auto off adopts the current on-screen brightness as manual.
+	off := false
+	info, err := m.Update(UpdateRequest{AutoBrightness: &off})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.AutoBrightness {
+		t.Errorf("auto should be off")
+	}
+	if info.Brightness != info.Current {
+		t.Errorf("manual brightness %d should adopt current %d", info.Brightness, info.Current)
+	}
+}
+
+func TestUnsupportedDisplay(t *testing.T) {
+	t.Setenv("MESHTHING_SYSFS_ROOT", t.TempDir())
+	m := New("", nil)
+	info := m.Info()
+	if info.Supported {
+		t.Errorf("expected unsupported display: %+v", info)
+	}
+	if _, err := m.Update(UpdateRequest{AutoBrightness: new(bool)}); err != ErrUnsupported {
+		t.Errorf("Update on unsupported display: err=%v, want ErrUnsupported", err)
+	}
+	m.Tick() // no-op, must not panic
+}

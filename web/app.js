@@ -7,7 +7,7 @@
   const $ = (id) => document.getElementById(id);
   const els = {
     linkBadge: $('linkBadge'), linkText: $('linkText'), meInfo: $('meInfo'), clock: $('clock'),
-    viewChats: $('view-chats'), viewNodes: $('view-nodes'), viewRadio: $('view-radio'),
+    viewChats: $('view-chats'), viewNodes: $('view-nodes'), viewRadio: $('view-radio'), viewSettings: $('view-settings'),
     threads: $('threads'), threadHead: $('threadHead'), messages: $('messages'),
     composerBox: $('composerBox'), charCount: $('charCount'), sendBtn: $('sendBtn'), composerInput: $('composerInput'),
     nodesList: $('nodesList'),
@@ -18,6 +18,13 @@
     tabStatus: $('tabStatus'), tabs: Array.from(document.querySelectorAll('.tab')),
     keyboard: $('keyboard'), kbDraft: $('kbDraft'), kbCount: $('kbCount'), kbAction: $('kbAction'),
     kbClose: $('kbClose'), kbRows: $('kbRows'), toast: $('toast'),
+    displayUnsupported: $('displayUnsupported'), displayControls: $('displayControls'),
+    autoBrightnessBtn: $('autoBrightnessBtn'), ambientInfo: $('ambientInfo'),
+    brightnessSlider: $('brightnessSlider'), brightnessDown: $('brightnessDown'), brightnessUp: $('brightnessUp'),
+    brightnessValue: $('brightnessValue'), brightnessMode: $('brightnessMode'),
+    settingsSystemInfo: $('settingsSystemInfo'),
+    forgetNodeBtn: $('forgetNodeBtn'), clearHistoryBtn: $('clearHistoryBtn'), rebootBtn: $('rebootBtn'),
+    settingsHint: $('settingsHint'),
   };
 
   let state = {
@@ -52,6 +59,11 @@
     lastThreadKey: null,
     kb: null,
     sending: false,
+    settingsInfo: null,
+    settingsTimer: null,
+    confirmAction: null,
+    confirmTimer: null,
+    brightnessEditing: false,
   };
 
   /* ---------------- utilities ---------------- */
@@ -180,9 +192,11 @@
   function switchTab(tab) {
     if (!tab) return;
     if (ui.kb && tab !== ui.tab) closeKeyboard(true);
+    if (tab !== 'settings') stopSettingsPolling();
     ui.tab = tab;
     render();
     if (tab === 'radio') maybeAutoScan();
+    if (tab === 'settings') startSettingsPolling();
   }
 
   function maybeAutoScan() {
@@ -509,6 +523,7 @@
     els.viewChats.classList.toggle('hidden', ui.tab !== 'chats');
     els.viewNodes.classList.toggle('hidden', ui.tab !== 'nodes');
     els.viewRadio.classList.toggle('hidden', ui.tab !== 'radio');
+    els.viewSettings.classList.toggle('hidden', ui.tab !== 'settings');
     renderTabStatus();
 
     // Only refresh the visible tab; hidden views are rebuilt when switched to.
@@ -524,6 +539,8 @@
       renderNodes(false);
     } else if (ui.tab === 'radio') {
       renderRadio();
+    } else if (ui.tab === 'settings') {
+      renderSettings();
     }
     if (ui.kb) renderKeyboard();
   }
@@ -703,7 +720,7 @@
     if (act === 'preset1') { switchTab('chats'); return; }
     if (act === 'preset2') { switchTab('nodes'); return; }
     if (act === 'preset3') { switchTab('radio'); return; }
-    if (act === 'preset4') { openComposer(); return; }
+    if (act === 'preset4') { switchTab('settings'); return; }
     if (act === 'back') {
       if (ui.tab !== 'chats') { switchTab('chats'); return; }
       if (toast._t) { els.toast.classList.add('hidden'); }
@@ -929,6 +946,160 @@
     }
   }
 
+  /* ---------------- settings ---------------- */
+
+  function fmtUptime(sec) {
+    sec = Math.max(0, Math.floor(Number(sec) || 0));
+    const d = Math.floor(sec / 86400);
+    const h = Math.floor((sec % 86400) / 3600);
+    const m = Math.floor((sec % 3600) / 60);
+    const s = sec % 60;
+    if (d) return `${d}d ${h}h ${m}m`;
+    if (h) return `${h}h ${m}m`;
+    if (m) return `${m}m ${s}s`;
+    return `${s}s`;
+  }
+
+  function refreshSettings() {
+    return fetch('/api/settings')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((info) => { if (info && !ui.brightnessEditing) { ui.settingsInfo = info; renderSettings(); } })
+      .catch(() => {});
+  }
+
+  function startSettingsPolling() {
+    stopSettingsPolling();
+    refreshSettings();
+    ui.settingsTimer = setInterval(() => { if (ui.tab === 'settings') refreshSettings(); }, 1500);
+  }
+
+  function stopSettingsPolling() {
+    if (ui.settingsTimer) { clearInterval(ui.settingsTimer); ui.settingsTimer = null; }
+  }
+
+  async function updateDisplay(patch) {
+    try {
+      const info = await apiPost('/api/settings', patch);
+      if (info) { ui.settingsInfo = info; renderSettings(); }
+    } catch (e) {
+      toast(e.message || 'Display settings unavailable');
+      refreshSettings();
+    }
+  }
+
+  function renderSettingsButtons() {
+    const defs = {
+      forget_node: ['forgetNodeBtn', 'Forget node'],
+      clear_history: ['clearHistoryBtn', 'Clear history'],
+      reboot: ['rebootBtn', 'Reboot'],
+    };
+    for (const action of Object.keys(defs)) {
+      const btn = els[defs[action][0]];
+      if (!btn) continue;
+      const on = ui.confirmAction === action;
+      btn.textContent = on ? 'Confirm?' : defs[action][1];
+      btn.classList.toggle('confirming', on);
+    }
+    const hints = {
+      forget_node: 'Tap again to forget the saved node and remove its Bluetooth pairing.',
+      clear_history: 'Tap again to delete all stored messages from this device.',
+      reboot: 'Tap again to reboot the Car Thing.',
+    };
+    if (ui.confirmAction) {
+      els.settingsHint.textContent = hints[ui.confirmAction] || '';
+      els.settingsHint.classList.add('warn');
+    } else {
+      els.settingsHint.textContent = 'Tap a maintenance button once to confirm.';
+      els.settingsHint.classList.remove('warn');
+    }
+  }
+
+  function renderSettings() {
+    const info = ui.settingsInfo;
+    const supported = !!(info && info.supported);
+    els.displayUnsupported.classList.toggle('hidden', !info || supported);
+    els.displayControls.classList.toggle('hidden', !info || !supported);
+    if (supported) {
+      const auto = !!info.auto_brightness;
+      els.autoBrightnessBtn.classList.toggle('on', auto);
+      els.autoBrightnessBtn.setAttribute('aria-checked', auto ? 'true' : 'false');
+      els.autoBrightnessBtn.disabled = !info.has_ambient;
+      if (!info.has_ambient) {
+        els.ambientInfo.textContent = 'No ambient light sensor on this device';
+      } else if (auto) {
+        els.ambientInfo.textContent = 'Auto · ambient raw ' + (info.ambient !== undefined && info.ambient !== null ? info.ambient : '—');
+      } else {
+        els.ambientInfo.textContent = 'Manual brightness';
+      }
+      els.brightnessSlider.disabled = auto;
+      els.brightnessDown.disabled = auto;
+      els.brightnessUp.disabled = auto;
+      const shown = clamp(auto ? (info.current !== undefined ? info.current : info.brightness) : info.brightness, 5, 100);
+      if (!ui.brightnessEditing) els.brightnessSlider.value = String(shown);
+      els.brightnessValue.textContent = `${shown}%`;
+      els.brightnessMode.textContent = auto ? 'auto' : 'manual';
+    }
+    if (info) {
+      const saved = info.saved_address
+        ? info.saved_address
+        : (info.mode === 'mock' ? 'mock mode' : 'none');
+      const rows = [
+        ['MeshThing', info.version || 'dev'],
+        ['Mode', info.mode === 'mock' ? 'Mock simulator' : 'Bluetooth LE'],
+        ['Uptime', fmtUptime(info.uptime_seconds)],
+        ['Saved node', saved],
+        ['Backlight', info.supported ? ((info.backlight || 'sysfs') + (info.max_brightness ? ` · max ${info.max_brightness}` : '')) : 'not available'],
+      ];
+      els.settingsSystemInfo.innerHTML = rows.map(([k, v]) =>
+        `<div class="kv"><span class="k">${esc(k)}</span><span class="v">${esc(v)}</span></div>`).join('');
+    }
+    renderSettingsButtons();
+  }
+
+  async function runMaintenance(action) {
+    if (action === 'reboot') {
+      try {
+        await apiPost('/api/maintenance', { action });
+        stopSettingsPolling();
+        els.settingsHint.textContent = 'Rebooting…';
+        els.settingsHint.classList.add('warn');
+        toast('Rebooting the Car Thing…', 5000);
+      } catch (e) { toast(e.message || 'Reboot failed'); }
+      return;
+    }
+    try {
+      await apiPost('/api/maintenance', { action });
+      toast(action === 'forget_node' ? 'Node forgotten' : 'Message history cleared');
+      refreshSettings();
+    } catch (e) {
+      toast(e.message || 'Action failed');
+    }
+  }
+
+  function maintenanceTap(action) {
+    if (ui.confirmAction !== action) {
+      ui.confirmAction = action;
+      clearTimeout(ui.confirmTimer);
+      ui.confirmTimer = setTimeout(() => {
+        ui.confirmAction = null;
+        renderSettingsButtons();
+      }, 4000);
+      renderSettingsButtons();
+      return;
+    }
+    clearTimeout(ui.confirmTimer);
+    ui.confirmAction = null;
+    renderSettingsButtons();
+    runMaintenance(action);
+  }
+
+  function stepBrightness(delta) {
+    const info = ui.settingsInfo;
+    if (!info || !info.supported || info.auto_brightness) return;
+    const base = clamp(parseInt(els.brightnessSlider.value, 10) || info.brightness || 70, 5, 100);
+    updateDisplay({ brightness: clamp(base + delta, 5, 100) });
+  }
+
   /* ---------------- state / events ---------------- */
 
   function applyState(next) {
@@ -1061,6 +1232,38 @@
   });
   els.kbAction.addEventListener('click', kbDone);
   els.kbClose.addEventListener('click', () => closeKeyboard(true));
+
+  els.autoBrightnessBtn.addEventListener('click', () => {
+    const info = ui.settingsInfo;
+    if (!info || !info.supported) return;
+    updateDisplay({ auto_brightness: !info.auto_brightness });
+  });
+  els.brightnessDown.addEventListener('click', () => stepBrightness(-5));
+  els.brightnessUp.addEventListener('click', () => stepBrightness(5));
+
+  let brightnessSendTimer = null;
+  let brightnessEditTimer = null;
+  els.brightnessSlider.addEventListener('input', () => {
+    const v = clamp(parseInt(els.brightnessSlider.value, 10) || 5, 5, 100);
+    ui.brightnessEditing = true;
+    els.brightnessValue.textContent = `${v}%`;
+    els.brightnessMode.textContent = 'manual';
+    clearTimeout(brightnessEditTimer);
+    brightnessEditTimer = setTimeout(() => { ui.brightnessEditing = false; }, 900);
+    clearTimeout(brightnessSendTimer);
+    brightnessSendTimer = setTimeout(() => { updateDisplay({ brightness: v }); }, 160);
+  });
+  els.brightnessSlider.addEventListener('change', () => {
+    const v = clamp(parseInt(els.brightnessSlider.value, 10) || 5, 5, 100);
+    clearTimeout(brightnessSendTimer);
+    clearTimeout(brightnessEditTimer);
+    ui.brightnessEditing = false;
+    updateDisplay({ brightness: v });
+  });
+
+  els.forgetNodeBtn.addEventListener('click', () => maintenanceTap('forget_node'));
+  els.clearHistoryBtn.addEventListener('click', () => maintenanceTap('clear_history'));
+  els.rebootBtn.addEventListener('click', () => maintenanceTap('reboot'));
 
   window.addEventListener('keydown', (e) => {
     if (ui.kb) {

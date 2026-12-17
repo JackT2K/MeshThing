@@ -743,3 +743,43 @@ func TestHistoryPersistsAcrossRestart(t *testing.T) {
 		t.Errorf("corrupt history produced %d messages, want 0", got)
 	}
 }
+
+func TestClearHistoryWipesRAMAndDisk(t *testing.T) {
+	dir := t.TempDir()
+	hist := filepath.Join(dir, "messages.json")
+	tr := newFakeTransport()
+	c := New(tr, Options{Mode: "test", HistoryPath: hist})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- c.Run(ctx) }()
+	select {
+	case <-tr.sent:
+	case <-time.After(2 * time.Second):
+		t.Fatal("no WantConfig request")
+	}
+	tr.recv <- textPacket(testAliceNum, BroadcastAddr, 0, 0x77, "keep me", 1700000001, 0, 0, 0)
+	waitFor(t, 2*time.Second, func() bool { return len(c.Snapshot().Messages) == 1 })
+
+	c.ClearHistory()
+	if got := len(c.Snapshot().Messages); got != 0 {
+		t.Errorf("messages after ClearHistory = %d, want 0", got)
+	}
+	// The flush request is acknowledged only after the file is rewritten.
+	data, err := os.ReadFile(hist)
+	if err != nil {
+		t.Fatalf("read history: %v", err)
+	}
+	var saved []Message
+	if err := json.Unmarshal(data, &saved); err != nil {
+		t.Fatalf("history not valid JSON after clear: %v (%q)", err, data)
+	}
+	if len(saved) != 0 {
+		t.Errorf("saved history after clear = %d messages, want 0", len(saved))
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("client did not stop")
+	}
+}

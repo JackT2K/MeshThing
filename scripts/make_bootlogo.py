@@ -139,12 +139,12 @@ if __name__ == '__main__':
     header = orig_bmp[:138]
     land = build_landscape()
     land.save('/tmp/logo/logo-landscape.png')
-    port = land.rotate(90, expand=True)  # CCW 90: stored orientation for the 480x800 portrait panel
+    port = land.rotate(-90, expand=True)  # CW 90: stored orientation for the 480x800 portrait panel
     assert port.size == (480, 800)
     port.save('/tmp/logo/logo-portrait.png')
     bmp = to_bmp565(port, header)
     open('/tmp/logo/bootlogo.bmp', 'wb').write(bmp)
     # preview upright (what the user sees on the landscape screen)
-    Image.open('/tmp/logo/bootlogo.bmp').convert('RGB').rotate(-90, expand=True).save('/tmp/logo/bootlogo-preview.png')
+    Image.open('/tmp/logo/bootlogo.bmp').convert('RGB').rotate(90, expand=True).save('/tmp/logo/bootlogo-preview.png')
     if len(sys.argv) > 2 and sys.argv[2] == '--patch':
         patch_logo_dump(sys.argv[1], bmp)

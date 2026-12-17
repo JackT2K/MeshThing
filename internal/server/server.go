@@ -11,7 +11,9 @@ import (
 	"strconv"
 	"time"
 
+	"meshthing/internal/app"
 	"meshthing/internal/bus"
+	"meshthing/internal/display"
 	"meshthing/internal/mesh"
 	"meshthing/internal/transport"
 	"meshthing/web"
@@ -24,6 +26,11 @@ type Backend interface {
 	Connect(address, pin string) error
 	Disconnect() error
 	Scan(ctx context.Context, timeout time.Duration) ([]transport.DeviceInfo, error)
+	Settings() app.SettingsInfo
+	UpdateDisplay(req display.UpdateRequest) (app.SettingsInfo, error)
+	ClearHistory() error
+	ForgetNode() error
+	Reboot() error
 }
 
 // Server wires HTTP handlers to a Backend and the event bus.
@@ -59,6 +66,9 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/connect", s.handleConnect)
 	s.mux.HandleFunc("POST /api/disconnect", s.handleDisconnect)
 	s.mux.HandleFunc("GET /api/scan", s.handleScan)
+	s.mux.HandleFunc("GET /api/settings", s.handleSettings)
+	s.mux.HandleFunc("POST /api/settings", s.handleUpdateSettings)
+	s.mux.HandleFunc("POST /api/maintenance", s.handleMaintenance)
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -188,4 +198,57 @@ func (s *Server) handleScan(w http.ResponseWriter, r *http.Request) {
 		devices = []transport.DeviceInfo{}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"devices": devices})
+}
+
+func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.backend.Settings())
+}
+
+func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
+	var req display.UpdateRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("invalid JSON: %w", err))
+		return
+	}
+	info, err := s.backend.UpdateDisplay(req)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, info)
+}
+
+func (s *Server) handleMaintenance(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Action string `json:"action"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("invalid JSON: %w", err))
+		return
+	}
+	switch req.Action {
+	case "clear_history":
+		if err := s.backend.ClearHistory(); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	case "forget_node":
+		if err := s.backend.ForgetNode(); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	case "reboot":
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		// Let the HTTP response flush before the device goes down.
+		go func() {
+			time.Sleep(800 * time.Millisecond)
+			if err := s.backend.Reboot(); err != nil {
+				s.log.Warn("reboot failed", "err", err)
+			}
+		}()
+	default:
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("unknown maintenance action %q", req.Action))
+	}
 }

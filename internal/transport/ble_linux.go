@@ -32,6 +32,34 @@ const (
 func init() {
 	Dial = dialBLE
 	ScanBLE = scanBLE
+	Forget = forgetBLE
+}
+
+// forgetBLE removes the BlueZ device object (and with it the stored bond), so
+// the next connection requires pairing with the PIN again.
+func forgetBLE(adapterID, address string) error {
+	if adapterID == "" {
+		adapterID = "hci0"
+	}
+	address = strings.ToUpper(strings.TrimSpace(address))
+	if _, err := net.ParseMAC(address); err != nil {
+		return fmt.Errorf("invalid Bluetooth address %q", address)
+	}
+	conn, err := systemBus()
+	if err != nil {
+		return err
+	}
+	devPath := devicePathFor(adapterID, address)
+	err = callWithTimeout(context.Background(), 8*time.Second,
+		conn.Object("org.bluez", adapterPath(adapterID)), "org.bluez.Adapter1.RemoveDevice", devPath).Err
+	if err != nil {
+		msg := strings.ToLower(err.Error())
+		if strings.Contains(msg, "does not exist") || strings.Contains(msg, "unknown object") || strings.Contains(msg, "invalid arguments") {
+			return nil
+		}
+		return err
+	}
+	return nil
 }
 
 func adapterPath(adapterID string) dbus.ObjectPath {

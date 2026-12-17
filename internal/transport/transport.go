@@ -57,4 +57,8 @@ var (
 	ScanBLE ScanFunc = func(context.Context, string, time.Duration) ([]DeviceInfo, error) {
 		return nil, ErrUnsupported
 	}
+	// Forget removes the Bluetooth pairing/bond for a device (if supported).
+	Forget func(adapterID, address string) error = func(string, string) error {
+		return ErrUnsupported
+	}
 )

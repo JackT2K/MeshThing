@@ -15,7 +15,9 @@ import (
 	"testing"
 	"time"
 
+	"meshthing/internal/app"
 	"meshthing/internal/bus"
+	"meshthing/internal/display"
 	"meshthing/internal/mesh"
 	"meshthing/internal/transport"
 	w "meshthing/web"
@@ -33,6 +35,13 @@ type fakeBackend struct {
 	lastPin    string
 	scanTO     time.Duration
 	disconnect int
+
+	settings       app.SettingsInfo
+	displayErr     error
+	lastDisplayReq display.UpdateRequest
+	clearHistory   int
+	forgetNode     int
+	reboot         int
 }
 
 func (f *fakeBackend) State() mesh.State {
@@ -73,6 +82,50 @@ func (f *fakeBackend) Scan(_ context.Context, timeout time.Duration) ([]transpor
 		return nil, f.scanErr
 	}
 	return f.scanResult, nil
+}
+
+func (f *fakeBackend) Settings() app.SettingsInfo {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.settings
+}
+
+func (f *fakeBackend) UpdateDisplay(req display.UpdateRequest) (app.SettingsInfo, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.lastDisplayReq = req
+	if f.displayErr != nil {
+		return f.settings, f.displayErr
+	}
+	if req.AutoBrightness != nil {
+		f.settings.AutoBrightness = *req.AutoBrightness
+	}
+	if req.Brightness != nil {
+		f.settings.Brightness = *req.Brightness
+		f.settings.AutoBrightness = false
+	}
+	return f.settings, nil
+}
+
+func (f *fakeBackend) ClearHistory() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.clearHistory++
+	return nil
+}
+
+func (f *fakeBackend) ForgetNode() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.forgetNode++
+	return nil
+}
+
+func (f *fakeBackend) Reboot() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.reboot++
+	return nil
 }
 
 func newTestServer(backend *fakeBackend) (*Server, *bus.Bus) {
@@ -316,5 +369,90 @@ func TestSSEEvents(t *testing.T) {
 	// Ensure the raw body is valid JSON lines with the "data: " framing.
 	if !bytes.Contains([]byte(first), []byte(`"type":"state"`)) {
 		t.Errorf("initial event framing unexpected: %q", first)
+	}
+}
+
+func TestSettingsEndpoints(t *testing.T) {
+	backend := &fakeBackend{settings: app.SettingsInfo{
+		Info:    display.Info{Supported: true, AutoBrightness: true, Brightness: 70, Current: 42, HasAmbient: true, MaxBrightness: 255},
+		Version: "1.2.3", Mode: "ble", UptimeSeconds: 77, SavedAddress: "AA:BB:CC:DD:EE:FF",
+	}}
+	srv, _ := newTestServer(backend)
+	h := srv.Handler()
+
+	rec, out := doJSON(t, h, http.MethodGet, "/api/settings", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/settings: %d %s", rec.Code, rec.Body.String())
+	}
+	if out["supported"] != true || out["auto_brightness"] != true || out["version"] != "1.2.3" || out["saved_address"] != "AA:BB:CC:DD:EE:FF" {
+		t.Errorf("settings response = %v", out)
+	}
+
+	// Manual brightness update.
+	rec, out = doJSON(t, h, http.MethodPost, "/api/settings", `{"brightness":55}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST /api/settings: %d %v", rec.Code, out)
+	}
+	if out["brightness"] != float64(55) || out["auto_brightness"] != false {
+		t.Errorf("updated settings = %v", out)
+	}
+	if backend.lastDisplayReq.Brightness == nil || *backend.lastDisplayReq.Brightness != 55 {
+		t.Errorf("backend received %+v", backend.lastDisplayReq)
+	}
+
+	// Auto brightness toggle.
+	backend.displayErr = display.ErrUnsupported
+	rec, out = doJSON(t, h, http.MethodPost, "/api/settings", `{"auto_brightness":true}`)
+	if rec.Code != http.StatusBadRequest || out["error"] == nil {
+		t.Errorf("unsupported display update: %d %v", rec.Code, out)
+	}
+	backend.displayErr = nil
+	rec, _ = doJSON(t, h, http.MethodPost, "/api/settings", `{bad json`)
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("invalid JSON: status %d, want 400", rec.Code)
+	}
+}
+
+func TestMaintenanceEndpoints(t *testing.T) {
+	backend := &fakeBackend{}
+	srv, _ := newTestServer(backend)
+	h := srv.Handler()
+
+	rec, out := doJSON(t, h, http.MethodPost, "/api/maintenance", `{"action":"clear_history"}`)
+	if rec.Code != http.StatusOK || out["ok"] != true || backend.clearHistory != 1 {
+		t.Errorf("clear_history: %d %v count=%d", rec.Code, out, backend.clearHistory)
+	}
+	rec, out = doJSON(t, h, http.MethodPost, "/api/maintenance", `{"action":"forget_node"}`)
+	if rec.Code != http.StatusOK || out["ok"] != true || backend.forgetNode != 1 {
+		t.Errorf("forget_node: %d %v count=%d", rec.Code, out, backend.forgetNode)
+	}
+	rec, _ = doJSON(t, h, http.MethodPost, "/api/maintenance", `{"action":"bogus"}`)
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("unknown action: status %d, want 400", rec.Code)
+	}
+	rec, _ = doJSON(t, h, http.MethodPost, "/api/maintenance", `not json`)
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("invalid JSON: status %d, want 400", rec.Code)
+	}
+
+	// Reboot responds OK and runs asynchronously after a short delay.
+	rec, out = doJSON(t, h, http.MethodPost, "/api/maintenance", `{"action":"reboot"}`)
+	if rec.Code != http.StatusOK || out["ok"] != true {
+		t.Errorf("reboot: %d %v", rec.Code, out)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		backend.mu.Lock()
+		n := backend.reboot
+		backend.mu.Unlock()
+		if n == 1 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	backend.mu.Lock()
+	defer backend.mu.Unlock()
+	if backend.reboot != 1 {
+		t.Errorf("reboot called %d times, want 1", backend.reboot)
 	}
 }

@@ -81,12 +81,52 @@
           </div>
         </div>
       </section>
+
+      <section class="view hidden" id="view-settings">
+        <div class="settings">
+          <div class="card" id="settingsDisplayCard">
+            <h3>Display</h3>
+            <div id="settingsDisplay">
+              <div class="banner hidden" id="displayUnsupported">Display controls are not available on this device.</div>
+              <div id="displayControls">
+                <div class="setting-row">
+                  <div>
+                    <div class="setting-title">Auto brightness</div>
+                    <div class="setting-sub" id="ambientInfo">Uses the ambient light sensor</div>
+                  </div>
+                  <button class="switch" id="autoBrightnessBtn" type="button" role="switch" aria-checked="true"><span class="knob"></span></button>
+                </div>
+                <div class="setting-row">
+                  <div class="setting-title">Brightness</div>
+                  <div class="brightness-controls">
+                    <button class="btn step-btn" id="brightnessDown" type="button" aria-label="Dim">−</button>
+                    <input type="range" id="brightnessSlider" min="5" max="100" step="1" value="70" aria-label="Brightness">
+                    <button class="btn step-btn" id="brightnessUp" type="button" aria-label="Brighter">+</button>
+                  </div>
+                </div>
+                <div class="brightness-readout"><span id="brightnessValue">70%</span><span id="brightnessMode" class="muted">manual</span></div>
+              </div>
+            </div>
+          </div>
+          <div class="card" id="settingsSystemCard">
+            <h3>System &amp; Maintenance</h3>
+            <div id="settingsSystemInfo"></div>
+            <div class="btn-row maintenance-row">
+              <button class="btn" id="forgetNodeBtn" type="button">Forget node</button>
+              <button class="btn" id="clearHistoryBtn" type="button">Clear history</button>
+              <button class="btn danger" id="rebootBtn" type="button">Reboot</button>
+            </div>
+            <div class="hint" id="settingsHint">Tap a maintenance button once to confirm.</div>
+          </div>
+        </div>
+      </section>
     </main>
 
     <nav class="tabbar">
       <button class="tab active" data-tab="chats" type="button"><span>Chats</span><kbd>1</kbd></button>
       <button class="tab" data-tab="nodes" type="button"><span>Nodes</span><kbd>2</kbd></button>
       <button class="tab" data-tab="radio" type="button"><span>Radio</span><kbd>3</kbd></button>
+      <button class="tab" data-tab="settings" type="button"><span>Settings</span><kbd>4</kbd></button>
       <div class="tab-status" id="tabStatus"></div>
     </nav>
 

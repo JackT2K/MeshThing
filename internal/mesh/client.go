@@ -78,6 +78,7 @@ type Client struct {
 	historyPath    string
 	historyLimit   int
 	historyDirty   chan struct{}
+	historyFlush   chan chan struct{}
 	historyStop    chan struct{}
 	historyDone    chan struct{}
 }
@@ -131,6 +132,7 @@ func New(tr transport.Transport, opts Options) *Client {
 	}
 	if historyPath != "" {
 		c.historyDirty = make(chan struct{}, 1)
+		c.historyFlush = make(chan chan struct{}, 1)
 		if loaded, err := loadHistoryFile(historyPath); err == nil {
 			if len(loaded) > limit {
 				loaded = loaded[len(loaded)-limit:]
@@ -673,6 +675,9 @@ func (c *Client) historyLoop() {
 		case <-c.historyStop:
 			c.flushHistory()
 			return
+		case ack := <-c.historyFlush:
+			c.flushHistory()
+			close(ack)
 		case <-c.historyDirty:
 			// Coalesce bursts (e.g. config sync / multiple status changes).
 		debounce:
@@ -681,6 +686,9 @@ func (c *Client) historyLoop() {
 				case <-c.historyStop:
 					c.flushHistory()
 					return
+				case ack := <-c.historyFlush:
+					c.flushHistory()
+					close(ack)
 				case <-c.historyDirty:
 					continue
 				case <-time.After(400 * time.Millisecond):
@@ -690,6 +698,32 @@ func (c *Client) historyLoop() {
 			c.flushHistory()
 		}
 	}
+}
+
+// ClearHistory removes all stored messages from RAM and the rolling log.
+func (c *Client) ClearHistory() {
+	c.mu.Lock()
+	c.msgs = nil
+	c.markHistoryDirtyLocked()
+	flushCh := c.historyFlush
+	stop := c.historyStop
+	c.mu.Unlock()
+	if c.historyPath != "" {
+		if flushCh != nil && stop != nil {
+			ack := make(chan struct{})
+			select {
+			case flushCh <- ack:
+				select {
+				case <-ack:
+				case <-stop:
+				}
+			case <-stop:
+			}
+		} else {
+			c.flushHistory()
+		}
+	}
+	c.changed()
 }
 
 func (c *Client) flushHistory() {

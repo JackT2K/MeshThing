@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"meshthing/internal/bus"
+	"meshthing/internal/display"
 	"meshthing/internal/mesh"
 	"meshthing/internal/transport"
 )
@@ -36,6 +37,10 @@ type Config struct {
 	// HistoryFile, when set, persists a rolling log of messages (JSON).
 	HistoryFile  string
 	HistoryLimit int
+	// SettingsFile persists display settings (auto brightness + manual level).
+	SettingsFile string
+	// Version is the daemon/build version shown in the Settings page.
+	Version string
 }
 
 type persistedState struct {
@@ -80,6 +85,9 @@ type App struct {
 	dirty       chan struct{}
 	wake        chan struct{}
 	clockSynced atomic.Bool
+	display     *display.Manager
+	version     string
+	startedAt   time.Time
 }
 
 // New creates an App. Call Run to start supervising connections.
@@ -108,6 +116,12 @@ func New(cfg Config, b *bus.Bus, log *slog.Logger) *App {
 		dirty: make(chan struct{}, 1),
 		wake:  make(chan struct{}, 1),
 	}
+	a.display = display.New(cfg.SettingsFile, log)
+	a.version = cfg.Version
+	if a.version == "" {
+		a.version = "dev"
+	}
+	a.startedAt = time.Now()
 	if cfg.Mock {
 		a.target = "mock"
 	} else {
@@ -270,6 +284,9 @@ func (a *App) sessionParams() (mock bool, target, pin string, paused bool) {
 // Run supervises the connection until ctx is cancelled.
 func (a *App) Run(ctx context.Context) error {
 	go a.publishLoop(ctx)
+	if a.display != nil {
+		go a.display.Start(ctx)
+	}
 	defer a.setLink("disconnected", "")
 
 	for {
@@ -540,4 +557,85 @@ func (a *App) SendText(req mesh.SendRequest) (uint32, error) {
 		return 0, mesh.ErrNotReady
 	}
 	return client.SendText(req)
+}
+
+// SettingsInfo is the JSON payload returned by /api/settings.
+type SettingsInfo struct {
+	display.Info
+	Version       string `json:"version"`
+	Mode          string `json:"mode"`
+	UptimeSeconds int64  `json:"uptime_seconds"`
+	SavedAddress  string `json:"saved_address,omitempty"`
+	Mock          bool   `json:"mock"`
+}
+
+// Settings returns display + system info for the Settings page.
+func (a *App) Settings() SettingsInfo {
+	a.mu.Lock()
+	target := a.target
+	a.mu.Unlock()
+	if a.cfg.Mock {
+		target = ""
+	}
+	var info display.Info
+	if a.display != nil {
+		info = a.display.Info()
+	}
+	return SettingsInfo{
+		Info:          info,
+		Version:       a.version,
+		Mode:          a.mode(),
+		UptimeSeconds: int64(time.Since(a.startedAt).Seconds()),
+		SavedAddress:  target,
+		Mock:          a.cfg.Mock,
+	}
+}
+
+// UpdateDisplay applies a brightness / auto-brightness change.
+func (a *App) UpdateDisplay(req display.UpdateRequest) (SettingsInfo, error) {
+	if a.display == nil {
+		return a.Settings(), display.ErrUnsupported
+	}
+	if _, err := a.display.Update(req); err != nil {
+		return a.Settings(), err
+	}
+	return a.Settings(), nil
+}
+
+// ClearHistory wipes the rolling message log (RAM + disk).
+func (a *App) ClearHistory() error {
+	a.mu.Lock()
+	client := a.client
+	a.mu.Unlock()
+	if client == nil {
+		return nil
+	}
+	client.ClearHistory()
+	return nil
+}
+
+// ForgetNode disconnects, removes the saved address/PIN and asks BlueZ to
+// remove the pairing (bond) for the last node.
+func (a *App) ForgetNode() error {
+	a.log.Info("forget saved node requested")
+	a.mu.Lock()
+	target := a.target
+	a.mu.Unlock()
+	if err := a.Disconnect(); err != nil {
+		return err
+	}
+	if a.cfg.Mock || target == "" {
+		return nil
+	}
+	if err := transport.Forget(a.cfg.AdapterID, target); err != nil {
+		a.log.Warn("could not remove Bluetooth pairing", "addr", target, "err", err)
+		return err
+	}
+	return nil
+}
+
+// Reboot restarts the host device (Car Thing) immediately.
+func (a *App) Reboot() error {
+	a.log.Info("reboot requested")
+	return rebootSystem()
 }

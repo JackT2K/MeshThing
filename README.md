@@ -22,9 +22,12 @@ runs a Chromium kiosk UI.
 > node). It has also been brought up **live on a physical Spotify Car Thing
 > running Thing Labs firmware connected to a stock Meshtastic node Meshtastic node**:
 > scanning, legacy passkey pairing, encrypted GATT access, full config sync
-> (full node and channel sync) and the Chromium 69 kiosk UI were verified. See
-> [Status & known limitations](#status--known-limitations) for the remaining
-> image‑specific quirks.
+> (full node and channel sync), the Chromium 69 kiosk UI, rolling message history,
+> a live send on the private a private secondary channel channel, and the Settings page
+> (brightness, auto brightness, maintenance) were verified. The prebuilt custom
+> image (Thing Labs 8.9.2 base + MeshThing + boot splash) is tested on the
+> physical Car Thing, including warm-reboot recovery via GPIO493. See
+> [Status & known limitations](#status--known-limitations).
 
 ---
 
@@ -114,6 +117,7 @@ Useful flags:
 | `--state-file` | – | remember last address/PIN for auto-reconnect |
 | `--history-file` | – | persist a rolling message log to this JSON file (survives reboots; enabled on Car Thing installs) |
 | `--history-limit` | `1000` | number of messages kept in RAM and in the rolling log (50..5000) |
+| `--settings-file` | – | persist display settings (auto brightness, manual brightness) to this JSON file |
 | `--input` | on | bridge Linux evdev buttons/knob to the UI |
 | `--input-devices` | auto | explicit comma-separated `/dev/input/eventN` list |
 | `--input-map` | – | JSON overrides for evdev → action mapping |
@@ -272,7 +276,7 @@ Default mapping (editable with `--input-map`):
 | Knob rotate / arrow keys | `up` / `down` — move selection in Chats, Nodes, Radio and the on-screen keyboard |
 | Knob press / `Enter` | `select` — open composer, send DM, connect to highlighted node, press key |
 | Back button / `Esc` | `back` — close keyboard, leave a tab |
-| Preset 1–4 (`1`–`4`) | Chats / Nodes / Radio / Compose |
+| Preset 1–4 (`1`–`4`) | Chats / Nodes / Radio / Settings |
 | Right arrow | open composer (Chats) |
 
 Because the exact evdev codes emitted by each Car Thing image/device tree can
@@ -329,6 +333,17 @@ composer, and the on-screen QWERTY/numeric keyboard.
   flagged and sorted first), address/PIN entry with on-screen keyboard,
   Connect / Disconnect, and node info (firmware, region, modem preset, hop
   limit, role, channels).
+- **Settings** — display and maintenance:
+  - **Auto brightness** toggle using the Car Thing's TMD2772 ambient light
+    sensor (smoothed curve with hysteresis; the stock `sp-als-backlight`
+    daemon is disabled so MeshThing owns the backlight), plus a manual
+    **brightness** slider (5–100 %) with −/+ buttons. Settings persist in
+    `settings.json`.
+  - **System & Maintenance** card: MeshThing version, mode, uptime, saved
+    node, backlight device; two-tap-confirmed actions: **Forget node**
+    (clears saved address/PIN, disconnects, removes the BlueZ bond so the
+    next connect re-pairs), **Clear history** (wipes the rolling message log
+    in RAM and on disk) and **Reboot**.
 - **Resilience** — startup auto-connect from `--addr`/state file, exponential-ish
   reconnect (5 s), config handshake retries, 30 s heartbeat, link-loss
   detection, and a serialized BLE drain loop.
@@ -380,15 +395,21 @@ What the image changes vs. the stock Thing Labs 8.9.2 restore folder:
 - replaces the `bootup_spotify` BMP in both copies of the `AML_RES!` boot-logo
   partition with the MeshThing splash (`branding/bootlogo.bmp`, 480×800 RGB565
   portrait stored rotated for the panel; CRC updated in the resource table);
+- disables the stock `sp-als-backlight` supervisord program (MeshThing's
+  Settings page now owns brightness + auto brightness) and passes
+  `--settings-file /var/lib/meshthing/settings.json`;
 - fixes filesystem bookkeeping offline with `e2fsck -fy` (the factory image is
   dumped "not clean") and keeps every other partition (`boot_*`, `dtbo_*`,
   `fip_*`, `vbmeta_*`, `env`, `misc`, `bootloader`, `env.txt`) unchanged.
 
 Persistent state lives on the device's settings/data partitions:
-`/var/lib/meshthing/state.json` (saved node address/PIN) and
-`/var/lib/meshthing/messages.json` (rolling message log). The image ships with
-no saved node, so on first boot the UI opens the **Radio** tab and starts
-scanning automatically; pick your node, enter the PIN shown on it, and connect.
+`/var/lib/meshthing/state.json` (saved node address/PIN),
+`/var/lib/meshthing/messages.json` (rolling message log) and
+`/var/lib/meshthing/settings.json` (brightness / auto brightness). The image
+ships with no saved node, so on first boot the UI opens the **Radio** tab and
+starts scanning automatically; pick your node, enter the PIN shown on it, and
+connect. Warm reboots are recovered automatically by the launcher (GPIO493
+Bluetooth power-cycle + `btattach` restart when `hci0` init fails).
 
 To change the boot logo, edit `scripts/make_bootlogo.py`, run it with Pillow
 installed to regenerate `branding/bootlogo.bmp`, and rebuild the image.
@@ -461,6 +482,12 @@ Covered:
   with `no-store`, SSE initial state + forwarded state/input events.
 - `internal/input` — default mapping, key/rotation handling, autorepeat rules,
   JSON override merge, invalid map handling.
+- `internal/display` — manual brightness/clamping/persistence, auto-brightness
+  curve + smoothing convergence, unsupported-display behavior.
+- `internal/mesh` also covers rolling history persistence across restarts,
+  corrupt-file tolerance, and `ClearHistory` wiping RAM + disk.
+- `internal/server` also covers `/api/settings` (GET/POST) and
+  `/api/maintenance` (clear_history, forget_node, reboot).
 - UI — exercised in headless Chromium (Playwright) at 800×480 against the mock
   daemon: composer → on-screen keyboard → send → reply, threads, nodes → DM,
   Radio views, address/PIN on-screen editing, error toasts; no console errors.
@@ -472,17 +499,19 @@ Not covered by automated tests: real BlueZ D‑Bus calls and real evdev devices
 
 ## Status & known limitations
 
-- **Hardware status.** BLE scanning, pairing, encryption, GATT sync and the
-  kiosk UI are verified live on a physical Car Thing with **Thing Labs 8.9.2**
-  firmware and a **stock Meshtastic node** node. Other Car Thing images (thing-revived,
+- **Hardware status.** BLE scanning, pairing, encryption, GATT sync, the
+  kiosk UI, rolling history, Settings (brightness, auto brightness,
+  maintenance) and live send on the private a private secondary channel channel are verified on
+  a physical Car Thing with **Thing Labs 8.9.2 firmware / the prebuilt custom
+  image** and a **stock Meshtastic node** node. Other Car Thing images (thing-revived,
   bridgething, NixOS-superbird, …) use different Bluetooth/Bluetoothd setups
   and are untested; the image-independent parts are the daemon, client and UI.
-  As documented above, Thing Labs needs the SMP/channel power-cycle +
-  legacy-SC workaround and a cold boot after power loss for reliable Bluetooth.
-- **Physical send test.** Sending/receiving on a live mesh (as opposed to the
-  mock node and unit tests) is exercised through the same phone API that is
-  already open and syncing; a broadcast/DM test is the last human‑in‑the‑loop
-  check on a real network.
+  Warm reboots are auto-recovered on the custom image via GPIO493; a dead
+  Bluetooth controller after a warm reboot without the launcher still needs a
+  power cycle.
+- **Display controls** are implemented for the Car Thing's `aml-bl` backlight
+  and TMD2772 ambient light sensor; on other hardware the Settings page shows
+  "Display controls are not available".
 - **Single BLE client.** Only one central can be connected to a Meshtastic
   node over BLE at a time; the phone app and the Car Thing cannot both be
   attached. (A node can simultaneously run Wi‑Fi/MQTT when BLE isn't in use,
@@ -495,11 +524,11 @@ Not covered by automated tests: real BlueZ D‑Bus calls and real evdev devices
   addressed to us arrive decrypted via the phone API and work.
 - **Message history** is a rolling log (default 1000 messages, configurable
   with `--history-file` / `--history-limit`): saved to
-  `/home/meshthing/messages.json` on Thing Labs (or `/var/lib/meshthing/` in
-  the generic unit) and loaded at startup, so chats survive reboots. Nodes,
-  channels and config are still re-downloaded from the node on every connect.
-  Pending ACK state is not persisted; messages interrupted by a restart keep
-  their last saved status.
+  `/home/meshthing/messages.json` on Thing Labs, `/var/lib/meshthing/messages.json`
+  in the custom image (or `/var/lib/meshthing/` in the generic unit) and loaded
+  at startup, so chats survive reboots and daemon restarts. Nodes, channels and
+  config are still re-downloaded from the node on every connect. Pending ACK
+  state is not persisted; the Settings page can clear the log.
 - **Message payload limit** is 233 UTF‑8 bytes (Meshtastic `DATA_PAYLOAD_LEN`).
 - **No Wi‑Fi or LoRa on the Car Thing itself** — it is a BLE companion/display
   for a real Meshtastic node.

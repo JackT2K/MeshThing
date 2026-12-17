@@ -6,7 +6,7 @@ Wants=bluetooth.target
 
 [Service]
 Type=simple
-ExecStart=/usr/local/bin/meshthing --listen 127.0.0.1:8787 --state-file /var/lib/meshthing/state.json --history-file /var/lib/meshthing/messages.json --history-limit 1000 --input-grab
+ExecStart=/usr/local/bin/meshthing --listen 127.0.0.1:8787 --state-file /var/lib/meshthing/state.json --history-file /var/lib/meshthing/messages.json --history-limit 1000 --settings-file /var/lib/meshthing/settings.json --input-grab
 StateDirectory=meshthing
 Restart=always
 RestartSec=2
