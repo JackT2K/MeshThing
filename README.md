@@ -2,9 +2,9 @@
 
 A self-contained firmware platform that turns a Spotify Car Thing into a
 touchscreen + knob **Meshtastic client**. It connects over **Bluetooth LE** to
-any stock Meshtastic node  and
-turns the Car Thing into a proper mesh messaging terminal: channels, direct
-messages, node roster, delivery tracking and radio status.
+any stock Meshtastic node and turns the Car Thing into a proper mesh messaging
+terminal: channels, direct messages, node roster, delivery tracking and radio
+status.
 
 No custom firmware is needed on the Meshtastic radio. The Car Thing speaks the
 official Meshtastic BLE Phone API (the same protocol as the phone apps) and
@@ -12,22 +12,22 @@ runs a Chromium kiosk UI.
 
 ![Chats](docs/screenshots/chats.png)
 
-| On-screen keyboard | Nodes | Radio |
-| --- | --- | --- |
-| ![Keyboard](docs/screenshots/keyboard.png) | ![Nodes](docs/screenshots/nodes.png) | ![Radio](docs/screenshots/radio-mock.png) |
+| On-screen keyboard | Nodes | Radio | Settings |
+| --- | --- | --- | --- |
+| ![Keyboard](docs/screenshots/keyboard.png) | ![Nodes](docs/screenshots/nodes.png) | ![Radio](docs/screenshots/radio-mock.png) | ![Settings](docs/screenshots/settings.png) |
 
 > **Status.** The daemon, protocol client, BLE transport, HTTP/SSE API and
 > kiosk UI are implemented and covered by automated tests (including the race
 > detector and a headless‑Chromium UI smoke test against the built‑in mock
 > node). It has also been brought up **live on a physical Spotify Car Thing
-> running Thing Labs firmware connected to a stock Meshtastic node Meshtastic node**:
-> scanning, legacy passkey pairing, encrypted GATT access, full config sync
-> (full node and channel sync), the Chromium 69 kiosk UI, rolling message history,
-> a live send on the private a private secondary channel channel, the Settings page
-> (brightness, auto brightness, UI preferences, maintenance), and Meshtastic
-> node admin reads/writes over BLE were verified. The prebuilt custom image
-> (Thing Labs 8.9.2 base + MeshThing + boot splash) is tested on the physical
-> Car Thing, including warm-reboot recovery via GPIO493. See
+> running Thing Labs firmware connected to a stock Meshtastic node**: scanning,
+> legacy passkey pairing, encrypted GATT access, full config sync (nodes,
+> channels and radio config), the Chromium 69 kiosk UI, rolling message
+> history, live channel and direct messaging, the Settings page (brightness,
+> auto brightness, UI preferences, maintenance), and Meshtastic node admin
+> reads/writes over BLE were verified. The prebuilt custom image (Thing Labs
+> 8.9.2 base + MeshThing + boot splash) is tested on the physical Car Thing,
+> including warm-reboot recovery via GPIO493. See
 > [Status & known limitations](#status--known-limitations).
 
 ---
@@ -47,7 +47,7 @@ runs a Chromium kiosk UI.
                                                                  │ BLE GATT (BlueZ / D-Bus)
                                                    ┌─────────────▼─────────────┐
                                                    │  Stock Meshtastic node    │
-                                                   │  Stock Meshtastic node  │
+                                                   │  Stock Meshtastic node    │
                                                    │  (LoRa mesh underneath)   │
                                                    └───────────────────────────┘
 ```
@@ -538,12 +538,13 @@ Not covered by automated tests: real BlueZ D‑Bus calls and real evdev devices
 ## Status & known limitations
 
 - **Hardware status.** BLE scanning, pairing, encryption, GATT sync, the
-  kiosk UI, rolling history, Settings (brightness, auto brightness,
-  maintenance) and live send on the private a private secondary channel channel are verified on
-  a physical Car Thing with **Thing Labs 8.9.2 firmware / the prebuilt custom
-  image** and a **stock Meshtastic node** node. Other Car Thing images (thing-revived,
-  bridgething, NixOS-superbird, …) use different Bluetooth/Bluetoothd setups
-  and are untested; the image-independent parts are the daemon, client and UI.
+  kiosk UI, rolling history, Settings (brightness, auto brightness, UI
+  preferences, maintenance), live channel/DM messaging and node admin
+  reads/writes are verified on a physical Car Thing with **Thing Labs 8.9.2
+  firmware / the prebuilt custom image** and a stock Meshtastic node. Other
+  Car Thing images (thing-revived, bridgething, NixOS-superbird, …) use
+  different Bluetooth/Bluetoothd setups and are untested; the image-independent
+  parts are the daemon, client and UI.
   Warm reboots are auto-recovered on the custom image via GPIO493; a dead
   Bluetooth controller after a warm reboot without the launcher still needs a
   power cycle.
@@ -563,10 +564,10 @@ Not covered by automated tests: real BlueZ D‑Bus calls and real evdev devices
   Incoming encrypted packets the node does not decrypt for us are ignored; PKI
   DMs addressed to us arrive decrypted via the phone API and work.
 - **Node config changes restart the node.** Applying admin settings over BLE
-  causes the Heltec test node to reboot roughly 40 s later to persist them;
-  MeshThing warns in the UI, shows the link dropping and re-syncs the config
-  after reconnecting. Changes like region/preset/hop limit affect the mesh and
-  Bluetooth pairing-mode/PIN changes can require re-pairing.
+  can make the node restart to persist them; MeshThing warns in the UI, shows
+  the link dropping and re-syncs the config after reconnecting. Changes like
+  region/preset/hop limit affect the mesh and Bluetooth pairing-mode/PIN
+  changes can require re-pairing.
 - **Message history** is a rolling log (default 1000 messages, configurable
   with `--history-file` / `--history-limit`): saved to
   `/home/meshthing/messages.json` on Thing Labs, `/var/lib/meshthing/messages.json`
