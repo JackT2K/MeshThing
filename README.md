@@ -112,6 +112,8 @@ Useful flags:
 | `--pin` | `123456` | BLE pairing PIN / passkey |
 | `--adapter` | `hci0` | BlueZ adapter id |
 | `--state-file` | – | remember last address/PIN for auto-reconnect |
+| `--history-file` | – | persist a rolling message log to this JSON file (survives reboots; enabled on Car Thing installs) |
+| `--history-limit` | `1000` | number of messages kept in RAM and in the rolling log (50..5000) |
 | `--input` | on | bridge Linux evdev buttons/knob to the UI |
 | `--input-devices` | auto | explicit comma-separated `/dev/input/eventN` list |
 | `--input-map` | – | JSON overrides for evdev → action mapping |
@@ -205,6 +207,11 @@ What `install-thinglabs.sh` does:
   page during boot;
 - adds a `[program:meshthing]` supervisord entry (priority 80, before Chromium)
   running `/home/meshthing/meshthing-start.sh`;
+- starts `bluetoothd` before MeshThing (priority 70 vs 80) and rewrites
+  `/etc/start_bluetoothd.sh` to `exec` bluetoothd directly instead of piping
+  it through a shell loop, so supervisord can restart it cleanly without
+  leaving an orphan holding `org.bluez` (backup:
+  `/home/meshthing/start_bluetoothd.sh.orig`);
 - backs up the original supervisord config to
   `/home/meshthing/supervisord.conf.orig` (root filesystem is remounted rw for
   the edit and back to ro afterwards).
@@ -243,7 +250,8 @@ Other Thing Labs notes from bring-up:
 - **FromNum notifications.** BlueZ 5.49 notifications on this image did not
   reliably wake the reader, so the BLE transport also polls `fromradio` every
   50 ms as a fallback. Syncing 200+ nodes takes roughly 20–45 s over BLE; that
-  is normal.
+  is normal, and SSE state pushes are coalesced to 300 ms during config sync
+  so the kiosk stays responsive while the DB streams in.
 - **Kernel device list:** `event0` = `gpio-keys` (back = `KEY_ESC`, presets =
   `KEY_1`..`KEY_4`, knob press = `KEY_ENTER`), `event1` = `rotary@0`
   (`REL_HWHEEL`), `event2` = `aml_vkeypad`, `event3` = `tlsc6x` touchscreen
@@ -313,7 +321,10 @@ composer, and the on-screen QWERTY/numeric keyboard.
   comma/period/space) navigable by knob and by touch.
 - **Nodes** — self node first, then most recently heard; short-name avatar,
   ID, role, battery/voltage (shows `⚡ powered` above 100%), SNR, hops,
-  coordinates, relative last-heard. Select a node to open a DM thread.
+  coordinates, relative last-heard. Select a node to open a DM thread. The
+  roster is **virtualized** (only the visible ~10 rows are in the DOM, with
+  a cheap signature check so unchanged telemetry does not trigger rebuilds),
+  which keeps 200+ node meshes smooth on the Car Thing's S905D2/Chromium 69.
 - **Radio** — connection state, error banner, BLE scan list (Meshtastic nodes
   flagged and sorted first), address/PIN entry with on-screen keyboard,
   Connect / Disconnect, and node info (firmware, region, modem preset, hop
@@ -423,8 +434,13 @@ Not covered by automated tests: real BlueZ D‑Bus calls and real evdev devices
   admin settings changes and MQTT proxy are not implemented. Incoming
   encrypted packets the node does not decrypt for us are ignored; PKI DMs
   addressed to us arrive decrypted via the phone API and work.
-- **No message history across restarts.** Messages are kept in RAM (last 400);
-  nodes/channels/config are re-downloaded from the node on every connect.
+- **Message history** is a rolling log (default 1000 messages, configurable
+  with `--history-file` / `--history-limit`): saved to
+  `/home/meshthing/messages.json` on Thing Labs (or `/var/lib/meshthing/` in
+  the generic unit) and loaded at startup, so chats survive reboots. Nodes,
+  channels and config are still re-downloaded from the node on every connect.
+  Pending ACK state is not persisted; messages interrupted by a restart keep
+  their last saved status.
 - **Message payload limit** is 233 UTF‑8 bytes (Meshtastic `DATA_PAYLOAD_LEN`).
 - **No Wi‑Fi or LoRa on the Car Thing itself** — it is a BLE companion/display
   for a real Meshtastic node.

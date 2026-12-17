@@ -33,6 +33,9 @@ type Config struct {
 	// reconnects after a reboot (useful for a kiosk appliance). An explicit
 	// Address flag always wins over the stored value.
 	StateFile string
+	// HistoryFile, when set, persists a rolling log of messages (JSON).
+	HistoryFile  string
+	HistoryLimit int
 }
 
 type persistedState struct {
@@ -360,7 +363,12 @@ func (a *App) Run(ctx context.Context) error {
 // it ends. On an unexpected end it records the error and waits before the
 // supervisor retries.
 func (a *App) serve(parent, sctx context.Context, tr transport.Transport, mode string) {
-	client := mesh.New(tr, mesh.Options{Mode: mode, OnChange: a.notify})
+	client := mesh.New(tr, mesh.Options{
+		Mode:         mode,
+		OnChange:     a.notify,
+		HistoryPath:  a.cfg.HistoryFile,
+		HistoryLimit: a.cfg.HistoryLimit,
+	})
 	a.mu.Lock()
 	a.client = client
 	a.mu.Unlock()
@@ -426,6 +434,14 @@ func (a *App) publishLoop(ctx context.Context) {
 			return
 		case <-a.dirty:
 		}
+		// Coalesce aggressively while a big node DB is streaming in so the
+		// kiosk is not flooded with large JSON snapshots during config sync.
+		delay := 45 * time.Millisecond
+		a.mu.Lock()
+		if a.client != nil && !a.client.Ready() {
+			delay = 300 * time.Millisecond
+		}
+		a.mu.Unlock()
 	debounce:
 		for {
 			select {
@@ -433,7 +449,7 @@ func (a *App) publishLoop(ctx context.Context) {
 				return
 			case <-a.dirty:
 				continue
-			case <-time.After(40 * time.Millisecond):
+			case <-time.After(delay):
 				break debounce
 			}
 		}

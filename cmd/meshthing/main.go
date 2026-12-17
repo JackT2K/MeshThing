@@ -34,6 +34,8 @@ func main() {
 		btName       = flag.String("bt-name", "MeshThing", "local name used for the BlueZ pairing agent")
 		scanTimeout  = flag.Duration("scan-timeout", 6*time.Second, "default BLE scan duration")
 		stateFile    = flag.String("state-file", "", "remember the last BLE address/PIN in this JSON file for auto-reconnect")
+		historyFile  = flag.String("history-file", "", "persist a rolling message log to this JSON file (survives reboots)")
+		historyLimit = flag.Int("history-limit", 1000, "number of messages kept in RAM and in the history file (50..5000)")
 		enableInput  = flag.Bool("input", true, "bridge Linux evdev buttons/knob to the UI")
 		inputDevices = flag.String("input-devices", "", "comma-separated evdev device paths (default: auto-discover)")
 		inputMap     = flag.String("input-map", "", "JSON file mapping 'type:code' to UI actions")
@@ -69,13 +71,15 @@ func main() {
 
 	b := bus.New()
 	cfg := app.Config{
-		Mock:        *mock,
-		AdapterID:   *adapter,
-		Address:     *addr,
-		Pin:         *pin,
-		BTName:      *btName,
-		ScanTimeout: *scanTimeout,
-		StateFile:   *stateFile,
+		Mock:         *mock,
+		AdapterID:    *adapter,
+		Address:      *addr,
+		Pin:          *pin,
+		BTName:       *btName,
+		ScanTimeout:  *scanTimeout,
+		StateFile:    *stateFile,
+		HistoryFile:  *historyFile,
+		HistoryLimit: *historyLimit,
 	}
 	a := app.New(cfg, b, logger)
 	srv := server.New(a, b, logger)

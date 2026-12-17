@@ -43,6 +43,18 @@ if [ ! -f /home/meshthing/supervisord.conf.orig ]; then
   cp -p /etc/supervisord.conf /home/meshthing/supervisord.conf.orig
 fi
 
+# The stock start script pipes bluetoothd through a shell loop, so supervisord
+# tracks the shell instead of bluetoothd (restarts can orphan the daemon and
+# cause "Unable to get on D-Bus" respawn loops). Exec bluetoothd directly.
+if [ ! -f /home/meshthing/start_bluetoothd.sh.orig ]; then
+  cp -p /etc/start_bluetoothd.sh /home/meshthing/start_bluetoothd.sh.orig
+fi
+cat > /etc/start_bluetoothd.sh <<'BTD'
+#!/bin/sh
+exec /usr/libexec/bluetooth/bluetoothd -n -d --plugin=gap,deviceinfo 2>&1
+BTD
+chmod 0755 /etc/start_bluetoothd.sh
+
 python3 - <<'PY'
 import re
 p = '/etc/supervisord.conf'
@@ -59,8 +71,15 @@ if n != 1:
     raise SystemExit('unexpected /etc/supervisord.conf: chromium command not found')
 s = s2
 
+# Start bluetoothd before the meshthing launcher (lower priority starts first).
+def set_priority(text, name, value):
+    pat = re.compile(r'(\[program:' + name + r'\]\n(?:[^\[]*\n)*?priority=)(\d+)')
+    return pat.sub(lambda m: m.group(1) + value, text, count=1)
+
+s = set_priority(s, 'bluetoothd', '70')
+
 block = '''[program:meshthing]
-command=/home/meshthing/meshthing-start.sh --listen 127.0.0.1:8787 --state-file /home/meshthing/state.json --input-grab --input-devices /dev/input/event0,/dev/input/event1 --verbose
+command=/home/meshthing/meshthing-start.sh --listen 127.0.0.1:8787 --state-file /home/meshthing/state.json --history-file /home/meshthing/messages.json --history-limit 1000 --input-grab --input-devices /dev/input/event0,/dev/input/event1 --verbose
 directory=/home/meshthing
 numprocs=1
 autorestart=true

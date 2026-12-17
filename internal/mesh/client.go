@@ -2,9 +2,13 @@ package mesh
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math/rand"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -31,6 +35,12 @@ type Options struct {
 	Mode     string // "ble" or "mock", shown in the UI
 	OnChange func() // called (outside locks) whenever state may have changed
 	Now      func() time.Time
+
+	// HistoryPath, when set, persists a rolling message log to this JSON file
+	// and loads it on startup. HistoryLimit is the number of messages kept
+	// (RAM + disk), default 1000, clamped to 50..5000.
+	HistoryPath  string
+	HistoryLimit int
 }
 
 type pendingAck struct {
@@ -64,10 +74,18 @@ type Client struct {
 	configAttempts int
 	packetSeq      uint32
 	rng            *rand.Rand
+	msgLimit       int
+	historyPath    string
+	historyLimit   int
+	historyDirty   chan struct{}
+	historyStop    chan struct{}
+	historyDone    chan struct{}
 }
 
 const (
-	maxStoredMessages = 400
+	defaultStoredMessages = 1000
+	minHistoryLimit       = 50
+	maxHistoryLimit       = 5000
 	// configIdleRetry is how long the client waits without receiving any
 	// FromRadio packet before resending WantConfig. Dumps of large node DBs
 	// (80+ nodes over BLE) take several seconds; retrying on a fixed timer
@@ -85,20 +103,59 @@ func New(tr transport.Transport, opts Options) *Client {
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
-	return &Client{
-		tr:        tr,
-		recv:      tr.Recv(),
-		opts:      opts,
-		now:       opts.Now,
-		link:      "configuring",
-		channels:  map[int32]Channel{},
-		nodes:     map[uint32]*Node{},
-		pending:   map[uint32]*pendingAck{},
-		rng:       rand.New(rand.NewSource(time.Now().UnixNano())),
-		hopLimit:  3,
-		configID:  0,
-		packetSeq: 0,
+	limit := opts.HistoryLimit
+	if limit <= 0 {
+		limit = defaultStoredMessages
 	}
+	if limit < minHistoryLimit {
+		limit = minHistoryLimit
+	}
+	if limit > maxHistoryLimit {
+		limit = maxHistoryLimit
+	}
+	historyPath := strings.TrimSpace(opts.HistoryPath)
+	c := &Client{
+		tr:           tr,
+		recv:         tr.Recv(),
+		opts:         opts,
+		now:          opts.Now,
+		link:         "configuring",
+		channels:     map[int32]Channel{},
+		nodes:        map[uint32]*Node{},
+		pending:      map[uint32]*pendingAck{},
+		rng:          rand.New(rand.NewSource(time.Now().UnixNano())),
+		hopLimit:     3,
+		msgLimit:     limit,
+		historyPath:  historyPath,
+		historyLimit: limit,
+	}
+	if historyPath != "" {
+		c.historyDirty = make(chan struct{}, 1)
+		if loaded, err := loadHistoryFile(historyPath); err == nil {
+			if len(loaded) > limit {
+				loaded = loaded[len(loaded)-limit:]
+			}
+			c.msgs = loaded
+		} else if !os.IsNotExist(err) {
+			slog.Warn("could not load message history", "path", historyPath, "err", err)
+		}
+	}
+	return c
+}
+
+func loadHistoryFile(path string) ([]Message, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	if len(data) == 0 {
+		return nil, nil
+	}
+	var msgs []Message
+	if err := json.Unmarshal(data, &msgs); err != nil {
+		return nil, fmt.Errorf("parse message history: %w", err)
+	}
+	return msgs, nil
 }
 
 func (c *Client) changed() {
@@ -118,6 +175,15 @@ func (c *Client) Ready() bool {
 // It always sends the WantConfig request first, retrying until the node
 // answers with ConfigCompleteId, then keeps the link alive with heartbeats.
 func (c *Client) Run(ctx context.Context) error {
+	if c.historyPath != "" {
+		c.historyStop = make(chan struct{})
+		c.historyDone = make(chan struct{})
+		go c.historyLoop()
+		defer func() {
+			close(c.historyStop)
+			<-c.historyDone
+		}()
+	}
 	c.mu.Lock()
 	c.link = "configuring"
 	c.mu.Unlock()
@@ -573,15 +639,90 @@ func (c *Client) setMsgStatusLocked(id uint32, status, detail string) {
 	if m.Status == "delivered" && status != "delivered" {
 		return
 	}
+	if m.Status == status && m.StatusDetail == detail {
+		return
+	}
 	m.Status = status
 	m.StatusDetail = detail
+	c.markHistoryDirtyLocked()
 }
 
 func (c *Client) appendMsgLocked(msg Message) {
 	c.msgs = append(c.msgs, msg)
-	if len(c.msgs) > maxStoredMessages {
-		c.msgs = append([]Message(nil), c.msgs[len(c.msgs)-maxStoredMessages:]...)
+	if len(c.msgs) > c.msgLimit {
+		c.msgs = append([]Message(nil), c.msgs[len(c.msgs)-c.msgLimit:]...)
 	}
+	c.markHistoryDirtyLocked()
+}
+
+func (c *Client) markHistoryDirtyLocked() {
+	if c.historyPath == "" || c.historyDirty == nil {
+		return
+	}
+	select {
+	case c.historyDirty <- struct{}{}:
+	default:
+	}
+}
+
+// historyLoop debounces disk writes and flushes on shutdown.
+func (c *Client) historyLoop() {
+	defer close(c.historyDone)
+	for {
+		select {
+		case <-c.historyStop:
+			c.flushHistory()
+			return
+		case <-c.historyDirty:
+			// Coalesce bursts (e.g. config sync / multiple status changes).
+		debounce:
+			for {
+				select {
+				case <-c.historyStop:
+					c.flushHistory()
+					return
+				case <-c.historyDirty:
+					continue
+				case <-time.After(400 * time.Millisecond):
+					break debounce
+				}
+			}
+			c.flushHistory()
+		}
+	}
+}
+
+func (c *Client) flushHistory() {
+	if c.historyPath == "" {
+		return
+	}
+	c.mu.Lock()
+	msgs := append([]Message(nil), c.msgs...)
+	limit := c.historyLimit
+	c.mu.Unlock()
+	if len(msgs) > limit {
+		msgs = msgs[len(msgs)-limit:]
+	}
+	if err := writeHistoryFile(c.historyPath, msgs); err != nil {
+		slog.Warn("could not persist message history", "path", c.historyPath, "err", err)
+	}
+}
+
+func writeHistoryFile(path string, msgs []Message) error {
+	data, err := json.Marshal(msgs)
+	if err != nil {
+		return err
+	}
+	if dir := filepath.Dir(path); dir != "" && dir != "." {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
 }
 
 func (c *Client) nextPacketIDLocked() uint32 {

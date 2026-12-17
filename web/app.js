@@ -32,6 +32,9 @@
     thread: null,        // "ch:<index>" or "dm:<nodeNum>"
     threadIdx: 0,
     nodeIdx: 0,
+    nodeSig: '',
+    nodeRenderedIdx: -1,
+    nodesScrollPending: false,
     radioSel: 0,
     extraDmPeers: new Set(),
     composerDraft: '',
@@ -326,38 +329,104 @@
     els.sendBtn.textContent = ui.sending ? '…' : 'SEND';
   }
 
-  function renderNodes() {
+  const NODE_ROW_H = 60; // 54px node row + 6px gap
+
+  function nodesSignature(nodes) {
+    let h = nodes.length >>> 0;
+    for (let i = 0; i < nodes.length; i++) {
+      const n = nodes[i];
+      let bat = -1;
+      if (n.battery !== undefined && n.battery !== null) bat = n.battery;
+      h = (Math.imul(h, 31) + (n.num >>> 0)) >>> 0;
+      h = (Math.imul(h, 31) + (n.last_heard >>> 0)) >>> 0;
+      h = (Math.imul(h, 31) + bat + 2) >>> 0;
+      h = (Math.imul(h, 31) + Math.round((n.snr || 0) * 10) + 1000) >>> 0;
+      h = (Math.imul(h, 31) + (n.short_name ? n.short_name.length : 0) +
+        (n.long_name ? n.long_name.length : 0) + (n.role ? n.role.length * 7 : 0)) >>> 0;
+      h = (Math.imul(h, 31) + (typeof n.hops_away === 'number' ? n.hops_away + 3 : 0)) >>> 0;
+      if (typeof n.latitude === 'number' && typeof n.longitude === 'number') {
+        h = (Math.imul(h, 31) + Math.round((n.latitude + n.longitude) * 10000)) >>> 0;
+      }
+      if (n.is_self) h = (Math.imul(h, 31) + 5) >>> 0;
+    }
+    return h + ':' + nodes.length;
+  }
+
+  function nodeRowHTML(n, i) {
+    const h = hue(n.num);
+    const avatarStyle = `background:hsl(${h}, 42%, 22%);color:hsl(${h}, 82%, 78%);border-color:hsl(${h}, 42%, 34%)`;
+    const meta = [];
+    if (n.role) meta.push(esc(n.role));
+    if (n.battery !== undefined && n.battery !== null) meta.push(esc(n.battery > 100 ? '⚡ powered' : `${n.battery}% battery`));
+    if (n.snr) meta.push(`SNR ${esc(fmtSnr(n.snr))}`);
+    if (typeof n.hops_away === 'number' && n.hops_away >= 0) {
+      meta.push(n.hops_away === 0 ? 'direct' : `${n.hops_away} hop${n.hops_away === 1 ? '' : 's'}`);
+    }
+    if (typeof n.latitude === 'number' && typeof n.longitude === 'number') {
+      meta.push(`${n.latitude.toFixed(4)}, ${n.longitude.toFixed(4)}`);
+    }
+    meta.push(`<span data-reltime="${Number(n.last_heard) || 0}">${esc(relTime(n.last_heard))}</span>`);
+    return `<div class="node ${i === ui.nodeIdx ? 'sel' : ''}" data-node-idx="${i}">
+      <div class="avatar" style="${avatarStyle}">${esc(n.short_name || '??')}</div>
+      <div class="node-main">
+        <div><span class="node-name">${esc(n.long_name || `!${hexNum(n.num)}`)}</span><span class="node-id">${esc(n.user_id || `!${hexNum(n.num)}`)}${n.is_self ? ' · this node' : ''}</span></div>
+        <div class="node-meta">${meta.join('<span class="dot-sep">·</span>')}</div>
+      </div>
+      <div class="node-side">${n.is_self ? '<span class="tag self">YOU</span>' : '<span class="dm-hint">Message ›</span>'}</div>
+    </div>`;
+  }
+
+  function ensureNodeVisible(nodes) {
+    const el = els.nodesList;
+    const top = 8 + ui.nodeIdx * NODE_ROW_H; // 8px container top padding
+    const viewTop = el.scrollTop;
+    const viewBottom = viewTop + (el.clientHeight || 384);
+    if (top < viewTop + 4) {
+      el.scrollTop = Math.max(0, top - 8);
+    } else if (top + 54 > viewBottom - 4) {
+      el.scrollTop = top + 54 + 12 - (el.clientHeight || 384);
+    }
+  }
+
+  // Only the visible window of the (often 200+ entry) node roster is in the
+  // DOM. This keeps scrolling and knob navigation fast on the Car Thing's
+  // Chromium 69 / S905D2.
+  function renderNodesWindow() {
+    const nodes = state.nodes || [];
+    if (!nodes.length) return;
+    const el = els.nodesList;
+    const padTop = 8;
+    const scrollTop = el.scrollTop;
+    const viewH = el.clientHeight || 384;
+    const first = clamp(Math.floor((scrollTop - padTop) / NODE_ROW_H) - 2, 0, Math.max(0, nodes.length - 1));
+    const count = Math.ceil(viewH / NODE_ROW_H) + 5;
+    const last = Math.min(nodes.length, first + count);
+    const rows = [];
+    for (let i = first; i < last; i++) {
+      rows.push(`<div class="v-row">${nodeRowHTML(nodes[i], i)}</div>`);
+    }
+    const before = first * NODE_ROW_H;
+    const after = Math.max(0, (nodes.length - last) * NODE_ROW_H);
+    el.innerHTML = `<div class="v-spacer" style="height:${before}px"></div>` + rows.join('') +
+      `<div class="v-spacer" style="height:${after}px"></div>`;
+  }
+
+  function renderNodes(force) {
     const nodes = state.nodes || [];
     if (!nodes.length) {
       els.nodesList.innerHTML = `<div class="empty-state"><div class="big">✦</div>No nodes yet.<br>Connect a radio to discover the mesh.</div>`;
+      ui.nodeSig = '';
+      ui.nodeRenderedIdx = -1;
       return;
     }
     ui.nodeIdx = clamp(ui.nodeIdx, 0, nodes.length - 1);
-    els.nodesList.innerHTML = nodes.map((n, i) => {
-      const h = hue(n.num);
-      const avatarStyle = `background:hsl(${h}, 42%, 22%);color:hsl(${h}, 82%, 78%);border-color:hsl(${h}, 42%, 34%)`;
-      const meta = [];
-      if (n.role) meta.push(esc(n.role));
-      if (n.battery !== undefined && n.battery !== null) meta.push(esc(n.battery > 100 ? '⚡ powered' : `${n.battery}% battery`));
-      if (n.snr) meta.push(`SNR ${esc(fmtSnr(n.snr))}`);
-      if (typeof n.hops_away === 'number' && n.hops_away >= 0) {
-        meta.push(n.hops_away === 0 ? 'direct' : `${n.hops_away} hop${n.hops_away === 1 ? '' : 's'}`);
-      }
-      if (typeof n.latitude === 'number' && typeof n.longitude === 'number') {
-        meta.push(`${n.latitude.toFixed(4)}, ${n.longitude.toFixed(4)}`);
-      }
-      meta.push(`<span data-reltime="${Number(n.last_heard) || 0}">${esc(relTime(n.last_heard))}</span>`);
-      return `<div class="node ${i === ui.nodeIdx ? 'sel' : ''}" data-node-idx="${i}">
-        <div class="avatar" style="${avatarStyle}">${esc(n.short_name || '??')}</div>
-        <div class="node-main">
-          <div><span class="node-name">${esc(n.long_name || `!${hexNum(n.num)}`)}</span><span class="node-id">${esc(n.user_id || `!${hexNum(n.num)}`)}${n.is_self ? ' · this node' : ''}</span></div>
-          <div class="node-meta">${meta.join('<span class="dot-sep">·</span>')}</div>
-        </div>
-        <div class="node-side">${n.is_self ? '<span class="tag self">YOU</span>' : '<span class="dm-hint">Message ›</span>'}</div>
-      </div>`;
-    }).join('');
-    const sel = els.nodesList.querySelector('.node.sel');
-    if (sel) sel.scrollIntoView({ block: 'nearest' });
+    const sig = nodesSignature(nodes);
+    if (!force && sig === ui.nodeSig && ui.nodeIdx === ui.nodeRenderedIdx) return;
+    const changed = sig !== ui.nodeSig;
+    ui.nodeSig = sig;
+    ui.nodeRenderedIdx = ui.nodeIdx;
+    if (changed) ensureNodeVisible(nodes);
+    renderNodesWindow();
   }
 
   function dotClass(s) {
@@ -435,22 +504,26 @@
   function render() {
     if (!state) return;
     renderHeader();
-    const threads = buildThreads();
-    if (!ui.thread || !threads.some((t) => t.key === ui.thread)) {
-      ui.thread = threads[0] ? threads[0].key : 'ch:0';
-    }
-    ui.threadIdx = Math.max(0, threads.findIndex((t) => t.key === ui.thread));
-
     for (const tab of els.tabs) tab.classList.toggle('active', tab.dataset.tab === ui.tab);
     els.viewChats.classList.toggle('hidden', ui.tab !== 'chats');
     els.viewNodes.classList.toggle('hidden', ui.tab !== 'nodes');
     els.viewRadio.classList.toggle('hidden', ui.tab !== 'radio');
-
     renderTabStatus();
-    renderThreads(threads);
-    renderThreadPane(threads);
-    renderNodes();
-    renderRadio();
+
+    // Only refresh the visible tab; hidden views are rebuilt when switched to.
+    if (ui.tab === 'chats') {
+      const threads = buildThreads();
+      if (!ui.thread || !threads.some((t) => t.key === ui.thread)) {
+        ui.thread = threads[0] ? threads[0].key : 'ch:0';
+      }
+      ui.threadIdx = Math.max(0, threads.findIndex((t) => t.key === ui.thread));
+      renderThreads(threads);
+      renderThreadPane(threads);
+    } else if (ui.tab === 'nodes') {
+      renderNodes(false);
+    } else if (ui.tab === 'radio') {
+      renderRadio();
+    }
     if (ui.kb) renderKeyboard();
   }
 
@@ -595,7 +668,8 @@
     if (!nodes.length) return;
     if (act === 'up' || act === 'down') {
       ui.nodeIdx = (clamp(ui.nodeIdx, 0, nodes.length - 1) + (act === 'down' ? 1 : -1) + nodes.length) % nodes.length;
-      renderNodes();
+      ensureNodeVisible(nodes);
+      renderNodes(true);
     } else if (act === 'select') {
       const n = nodes[clamp(ui.nodeIdx, 0, nodes.length - 1)];
       if (n && !n.is_self) openDm(n.num);
@@ -904,9 +978,19 @@
     const nodes = state.nodes || [];
     const n = nodes[clamp(idx, 0, nodes.length - 1)];
     ui.nodeIdx = idx;
-    if (n && n.is_self) { renderNodes(); toast('That is this node'); return; }
+    if (n && n.is_self) { renderNodes(true); toast('That is this node'); return; }
     if (n) openDm(n.num);
   });
+
+  els.nodesList.addEventListener('scroll', () => {
+    if (ui.tab !== 'nodes' || ui.nodesScrollPending) return;
+    ui.nodesScrollPending = true;
+    const raf = window.requestAnimationFrame || ((cb) => setTimeout(cb, 50));
+    raf(() => {
+      ui.nodesScrollPending = false;
+      if (ui.tab === 'nodes') renderNodesWindow();
+    });
+  }, { passive: true });
 
   els.composerBox.addEventListener('click', openComposer);
   els.sendBtn.addEventListener('click', sendMessage);

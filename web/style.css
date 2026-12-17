@@ -340,13 +340,17 @@ code {
   height: 100%;
   overflow-y: auto;
   padding: 8px 10px 12px;
-  display: flex;
-  flex-direction: column;
+  display: block;
 }
-.node + .node { margin-top: 6px; }
+.v-row { height: 60px; padding-bottom: 6px; box-sizing: border-box; }
+.v-row .node { height: 54px; }
+.v-spacer { width: 100%; }
+.nodes .empty-state { margin-top: 80px; }
 
 .node {
   flex: none;
+  height: 54px;
+  box-sizing: border-box;
   display: flex;
   align-items: center;
   padding: 8px 12px;

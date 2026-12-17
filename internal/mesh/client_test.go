@@ -2,7 +2,11 @@ package mesh
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -659,3 +663,83 @@ func repeatRune(r rune, n int) string {
 func u32ptr(v uint32) *uint32   { return &v }
 func i32ptr(v int32) *int32     { return &v }
 func f32ptr(v float32) *float32 { return &v }
+
+func TestHistoryPersistsAcrossRestart(t *testing.T) {
+	dir := t.TempDir()
+	hist := filepath.Join(dir, "state", "messages.json")
+	tr := newFakeTransport()
+	nowFn := time.Now
+	c := New(tr, Options{Mode: "test", Now: nowFn, HistoryPath: hist, HistoryLimit: 50})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- c.Run(ctx) }()
+
+	// Consume the initial WantConfig request.
+	select {
+	case <-tr.sent:
+	case <-time.After(2 * time.Second):
+		t.Fatal("no WantConfig request")
+	}
+
+	// More messages than the history limit: only the newest 50 are kept.
+	const total = 55
+	for i := 1; i <= total; i++ {
+		tr.recv <- textPacket(testAliceNum, BroadcastAddr, 0, uint32(0x1000+i), fmt.Sprintf("m%02d", i), 1700000000+uint32(i), 0, 0, 0)
+	}
+	waitFor(t, 3*time.Second, func() bool {
+		msgs := c.Snapshot().Messages
+		return len(msgs) == 50 && msgs[len(msgs)-1].Text == "m55"
+	})
+
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("client did not stop")
+	}
+	if _, err := os.Stat(hist); err != nil {
+		t.Fatalf("history file not written: %v", err)
+	}
+	data, err := os.ReadFile(hist)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved []Message
+	if err := json.Unmarshal(data, &saved); err != nil {
+		t.Fatalf("history file is not valid JSON: %v", err)
+	}
+	if len(saved) != 50 {
+		t.Fatalf("saved %d messages, want 50 (rolling limit)", len(saved))
+	}
+	if saved[0].Text != "m06" || saved[len(saved)-1].Text != "m55" {
+		t.Errorf("rolling window = %q..%q, want m06..m55", saved[0].Text, saved[len(saved)-1].Text)
+	}
+
+	// A fresh client (next boot) loads the persisted log into its state.
+	c2 := New(newFakeTransport(), Options{Mode: "test", HistoryPath: hist, HistoryLimit: 50})
+	st := c2.Snapshot()
+	if len(st.Messages) != 50 {
+		t.Fatalf("restored %d messages, want 50", len(st.Messages))
+	}
+	if st.Messages[0].Text != "m06" || st.Messages[49].Text != "m55" {
+		t.Errorf("restored window = %q..%q", st.Messages[0].Text, st.Messages[49].Text)
+	}
+	if st.Messages[0].From != testAliceNum || st.Messages[0].ID != 0x1006 {
+		t.Errorf("restored message fields lost: %+v", st.Messages[0])
+	}
+
+	// Outgoing messages with delivery status also round-trip.
+	c3 := New(newFakeTransport(), Options{Mode: "test", HistoryPath: hist, HistoryLimit: 3})
+	if got := len(c3.Snapshot().Messages); got != 50 { // 3 is clamped up to minHistoryLimit 50
+		t.Errorf("clamped low limit kept %d, want 50", got)
+	}
+
+	// A corrupt history file is ignored rather than preventing startup.
+	if err := os.WriteFile(hist, []byte("{broken"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c4 := New(newFakeTransport(), Options{Mode: "test", HistoryPath: hist})
+	if got := len(c4.Snapshot().Messages); got != 0 {
+		t.Errorf("corrupt history produced %d messages, want 0", got)
+	}
+}
