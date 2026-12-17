@@ -80,7 +80,7 @@ if n != 1:
     raise SystemExit('bluetoothd program not found in supervisord.conf')
 
 block = '''[program:meshthing]
-command=/usr/share/meshthing/meshthing-start.sh --listen 127.0.0.1:8787 --state-file /var/lib/meshthing/state.json --history-file /var/lib/meshthing/messages.json --history-limit 1000 --settings-file /var/lib/meshthing/settings.json --input-grab --input-devices /dev/input/event0,/dev/input/event1 --verbose
+command=/usr/share/meshthing/meshthing-start.sh --listen 127.0.0.1:8787 --state-file /var/lib/meshthing/state.json --history-file /var/lib/meshthing/messages.json --history-limit 1000 --settings-file /var/lib/meshthing/settings.json --prefs-file /var/lib/meshthing/prefs.json --input-grab --input-devices /dev/input/event0,/dev/input/event1 --verbose
 directory=/usr/share/meshthing
 numprocs=1
 autorestart=true

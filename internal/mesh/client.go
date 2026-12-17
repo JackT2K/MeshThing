@@ -81,6 +81,19 @@ type Client struct {
 	historyFlush   chan chan struct{}
 	historyStop    chan struct{}
 	historyDone    chan struct{}
+	runDone        chan struct{}
+
+	// Node configuration cache (from FromRadio.Config) and admin protocol.
+	deviceCfg      *pb.Config_DeviceConfig
+	positionCfg    *pb.Config_PositionConfig
+	powerCfg       *pb.Config_PowerConfig
+	displayCfg     *pb.Config_DisplayConfig
+	loraCfg        *pb.Config_LoRaConfig
+	bluetoothCfg   *pb.Config_BluetoothConfig
+	selfUser       *pb.User
+	pendingAdmin   map[uint32]chan adminReply
+	adminPasskey   []byte
+	adminPasskeyAt time.Time
 }
 
 const (
@@ -124,11 +137,13 @@ func New(tr transport.Transport, opts Options) *Client {
 		channels:     map[int32]Channel{},
 		nodes:        map[uint32]*Node{},
 		pending:      map[uint32]*pendingAck{},
+		pendingAdmin: map[uint32]chan adminReply{},
 		rng:          rand.New(rand.NewSource(time.Now().UnixNano())),
 		hopLimit:     3,
 		msgLimit:     limit,
 		historyPath:  historyPath,
 		historyLimit: limit,
+		runDone:      make(chan struct{}),
 	}
 	if historyPath != "" {
 		c.historyDirty = make(chan struct{}, 1)
@@ -177,6 +192,7 @@ func (c *Client) Ready() bool {
 // It always sends the WantConfig request first, retrying until the node
 // answers with ConfigCompleteId, then keeps the link alive with heartbeats.
 func (c *Client) Run(ctx context.Context) error {
+	defer close(c.runDone)
 	if c.historyPath != "" {
 		c.historyStop = make(chan struct{})
 		c.historyDone = make(chan struct{})
@@ -365,6 +381,9 @@ func (c *Client) applyNodeInfoLocked(n *pb.NodeInfo) {
 		return
 	}
 	node := c.ensureNodeLocked(n.Num)
+	if n.Num == c.myNum && n.GetUser() != nil {
+		c.selfUser = proto.Clone(n.GetUser()).(*pb.User)
+	}
 	c.applyUserLocked(node, n.GetUser())
 	if pos := n.GetPosition(); pos != nil {
 		applyPosition(node, pos)
@@ -463,6 +482,32 @@ func (c *Client) applyConfigLocked(cfg *pb.Config) {
 	if cfg == nil {
 		return
 	}
+	switch v := cfg.PayloadVariant.(type) {
+	case *pb.Config_Lora:
+		if v.Lora != nil {
+			c.loraCfg = proto.Clone(v.Lora).(*pb.Config_LoRaConfig)
+		}
+	case *pb.Config_Device:
+		if v.Device != nil {
+			c.deviceCfg = proto.Clone(v.Device).(*pb.Config_DeviceConfig)
+		}
+	case *pb.Config_Position:
+		if v.Position != nil {
+			c.positionCfg = proto.Clone(v.Position).(*pb.Config_PositionConfig)
+		}
+	case *pb.Config_Power:
+		if v.Power != nil {
+			c.powerCfg = proto.Clone(v.Power).(*pb.Config_PowerConfig)
+		}
+	case *pb.Config_Display:
+		if v.Display != nil {
+			c.displayCfg = proto.Clone(v.Display).(*pb.Config_DisplayConfig)
+		}
+	case *pb.Config_Bluetooth:
+		if v.Bluetooth != nil {
+			c.bluetoothCfg = proto.Clone(v.Bluetooth).(*pb.Config_BluetoothConfig)
+		}
+	}
 	if l := cfg.GetLora(); l != nil {
 		if l.HopLimit > 0 {
 			c.hopLimit = l.HopLimit
@@ -532,6 +577,8 @@ func (c *Client) handlePacketLocked(p *pb.MeshPacket) {
 			applyMetrics(node, dm)
 			node.LastHeard = uint32(now.Unix())
 		}
+	case pb.PortNum_ADMIN_APP:
+		c.handleAdminLocked(p, dec, now)
 	}
 }
 
@@ -618,6 +665,12 @@ func (c *Client) handleRoutingLocked(p *pb.MeshPacket, dec *pb.Data) {
 		c.setMsgStatusLocked(reqID, "failed", detail)
 	}
 	delete(c.pending, reqID)
+	if ch := c.pendingAdmin[reqID]; ch != nil {
+		select {
+		case ch <- adminReply{ack: errCode == pb.Routing_NONE, errCode: int32(errCode)}:
+		default:
+		}
+	}
 }
 
 func (c *Client) findMsgLocked(id uint32) *Message {
@@ -698,6 +751,37 @@ func (c *Client) historyLoop() {
 			c.flushHistory()
 		}
 	}
+}
+
+// SetHistoryLimit changes how many messages are retained (RAM and disk).
+func (c *Client) SetHistoryLimit(limit int) {
+	if limit < minHistoryLimit {
+		limit = minHistoryLimit
+	}
+	if limit > maxHistoryLimit {
+		limit = maxHistoryLimit
+	}
+	c.mu.Lock()
+	changed := c.msgLimit != limit
+	c.msgLimit = limit
+	c.historyLimit = limit
+	if len(c.msgs) > limit {
+		c.msgs = append([]Message(nil), c.msgs[len(c.msgs)-limit:]...)
+		c.markHistoryDirtyLocked()
+	} else if changed {
+		c.markHistoryDirtyLocked()
+	}
+	c.mu.Unlock()
+	if changed {
+		c.changed()
+	}
+}
+
+// MessageCount returns the number of retained messages.
+func (c *Client) MessageCount() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.msgs)
 }
 
 // ClearHistory removes all stored messages from RAM and the rolling log.

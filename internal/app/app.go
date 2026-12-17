@@ -39,6 +39,8 @@ type Config struct {
 	HistoryLimit int
 	// SettingsFile persists display settings (auto brightness + manual level).
 	SettingsFile string
+	// PrefsFile persists local UI preferences (timezone, timeouts, chat layout...).
+	PrefsFile string
 	// Version is the daemon/build version shown in the Settings page.
 	Version string
 }
@@ -86,6 +88,7 @@ type App struct {
 	wake        chan struct{}
 	clockSynced atomic.Bool
 	display     *display.Manager
+	prefs       Prefs
 	version     string
 	startedAt   time.Time
 }
@@ -117,6 +120,8 @@ func New(cfg Config, b *bus.Bus, log *slog.Logger) *App {
 		wake:  make(chan struct{}, 1),
 	}
 	a.display = display.New(cfg.SettingsFile, log)
+	a.prefs = loadPrefs(cfg.PrefsFile, cfg.HistoryLimit)
+	a.prefs, _ = normalizePrefs(a.prefs, cfg.HistoryLimit)
 	a.version = cfg.Version
 	if a.version == "" {
 		a.version = "dev"
@@ -131,6 +136,9 @@ func New(cfg Config, b *bus.Bus, log *slog.Logger) *App {
 				a.target = st.Address
 				if pin := strings.TrimSpace(st.Pin); pin != "" {
 					a.pin = pin
+				}
+				if a.target != "" && !a.prefs.AutoConnect {
+					a.paused = true
 				}
 			}
 		}
@@ -320,7 +328,7 @@ func (a *App) Run(ctx context.Context) error {
 			continue
 		}
 
-		if target == "" {
+		if target == "" || paused {
 			a.setLink("disconnected", "")
 			if !a.wait(ctx, 0) {
 				return nil
@@ -380,11 +388,14 @@ func (a *App) Run(ctx context.Context) error {
 // it ends. On an unexpected end it records the error and waits before the
 // supervisor retries.
 func (a *App) serve(parent, sctx context.Context, tr transport.Transport, mode string) {
+	a.mu.Lock()
+	histLimit := a.prefs.HistoryLimit
+	a.mu.Unlock()
 	client := mesh.New(tr, mesh.Options{
 		Mode:         mode,
 		OnChange:     a.notify,
 		HistoryPath:  a.cfg.HistoryFile,
-		HistoryLimit: a.cfg.HistoryLimit,
+		HistoryLimit: histLimit,
 	})
 	a.mu.Lock()
 	a.client = client
@@ -567,12 +578,22 @@ type SettingsInfo struct {
 	UptimeSeconds int64  `json:"uptime_seconds"`
 	SavedAddress  string `json:"saved_address,omitempty"`
 	Mock          bool   `json:"mock"`
+	Prefs         Prefs  `json:"prefs"`
+	Link          string `json:"link"`
+	LinkError     string `json:"link_error,omitempty"`
+	ClockSynced   bool   `json:"clock_synced"`
+	HistoryCount  int    `json:"history_count"`
+	StorageFreeMB int64  `json:"storage_free_mb,omitempty"`
 }
 
 // Settings returns display + system info for the Settings page.
 func (a *App) Settings() SettingsInfo {
 	a.mu.Lock()
 	target := a.target
+	prefs := a.prefs
+	link := a.link
+	linkErr := a.linkErr
+	client := a.client
 	a.mu.Unlock()
 	if a.cfg.Mock {
 		target = ""
@@ -581,6 +602,13 @@ func (a *App) Settings() SettingsInfo {
 	if a.display != nil {
 		info = a.display.Info()
 	}
+	histCount := 0
+	if client != nil {
+		snap := client.Snapshot()
+		link = snap.Link
+		linkErr = snap.LinkError
+		histCount = len(snap.Messages)
+	}
 	return SettingsInfo{
 		Info:          info,
 		Version:       a.version,
@@ -588,7 +616,89 @@ func (a *App) Settings() SettingsInfo {
 		UptimeSeconds: int64(time.Since(a.startedAt).Seconds()),
 		SavedAddress:  target,
 		Mock:          a.cfg.Mock,
+		Prefs:         prefs,
+		Link:          link,
+		LinkError:     linkErr,
+		ClockSynced:   a.clockSynced.Load(),
+		HistoryCount:  histCount,
+		StorageFreeMB: a.storageFreeMB(),
 	}
+}
+
+// Prefs returns the current local UI preferences.
+func (a *App) Prefs() Prefs {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.prefs
+}
+
+// UpdatePrefs validates and persists a partial preference change.
+func (a *App) UpdatePrefs(patch PrefsPatch) (Prefs, error) {
+	a.mu.Lock()
+	next := a.prefs
+	if patch.ScreenTimeoutSecs != nil {
+		next.ScreenTimeoutSecs = *patch.ScreenTimeoutSecs
+	}
+	if patch.ClockFormat != nil {
+		next.ClockFormat = *patch.ClockFormat
+	}
+	if patch.UtcOffsetMinutes != nil {
+		next.UtcOffsetMinutes = *patch.UtcOffsetMinutes
+	}
+	if patch.HistoryLimit != nil {
+		next.HistoryLimit = *patch.HistoryLimit
+	}
+	if patch.AutoConnect != nil {
+		next.AutoConnect = *patch.AutoConnect
+	}
+	if patch.KnobReverse != nil {
+		next.KnobReverse = *patch.KnobReverse
+	}
+	if patch.ShowMetadata != nil {
+		next.ShowMetadata = *patch.ShowMetadata
+	}
+	if patch.CompactChat != nil {
+		next.CompactChat = *patch.CompactChat
+	}
+	if patch.FontScale != nil {
+		next.FontScale = *patch.FontScale
+	}
+	normalized, err := normalizePrefs(next, a.cfg.HistoryLimit)
+	if err != nil {
+		cur := a.prefs
+		a.mu.Unlock()
+		return cur, err
+	}
+	old := a.prefs
+	a.prefs = normalized
+	client := a.client
+	wake := false
+	if patch.AutoConnect != nil && *patch.AutoConnect && a.paused && a.target != "" {
+		a.paused = false
+		wake = true
+	}
+	a.mu.Unlock()
+
+	if err := savePrefsFile(a.cfg.PrefsFile, normalized); err != nil {
+		a.log.Warn("could not save preferences", "path", a.cfg.PrefsFile, "err", err)
+		return normalized, err
+	}
+	if normalized.HistoryLimit != old.HistoryLimit && client != nil {
+		client.SetHistoryLimit(normalized.HistoryLimit)
+	}
+	if wake {
+		a.wakeup()
+	}
+	a.notify()
+	return normalized, nil
+}
+
+// SetIdle dims/restores the screen for the idle timeout.
+func (a *App) SetIdle(idle bool) SettingsInfo {
+	if a.display != nil {
+		a.display.SetIdle(idle)
+	}
+	return a.Settings()
 }
 
 // UpdateDisplay applies a brightness / auto-brightness change.

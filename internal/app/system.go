@@ -1,0 +1,132 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"meshthing/internal/mesh"
+)
+
+func (a *App) storageFreeMB() int64 {
+	dir := ""
+	for _, f := range []string{a.cfg.SettingsFile, a.cfg.PrefsFile, a.cfg.HistoryFile, a.cfg.StateFile} {
+		if strings.TrimSpace(f) != "" {
+			dir = filepath.Dir(f)
+			break
+		}
+	}
+	if dir == "" || dir == "." {
+		dir = "/"
+	}
+	var st syscall.Statfs_t
+	if err := syscall.Statfs(dir, &st); err != nil {
+		return 0
+	}
+	return int64(st.Bavail) * int64(st.Bsize) / (1024 * 1024)
+}
+
+// NodeSettings returns the current Meshtastic node configuration form schema.
+func (a *App) NodeSettings() mesh.NodeSettingsInfo {
+	a.mu.Lock()
+	client := a.client
+	a.mu.Unlock()
+	if client == nil {
+		return mesh.NodeSettingsInfo{Reason: "Connect to a Meshtastic node to view and edit its settings."}
+	}
+	return client.NodeSettings()
+}
+
+// UpdateNodeSettings writes one Meshtastic node configuration section via admin messages.
+func (a *App) UpdateNodeSettings(ctx context.Context, section string, values map[string]any) (mesh.NodeSettingsInfo, error) {
+	a.mu.Lock()
+	client := a.client
+	a.mu.Unlock()
+	if client == nil {
+		return mesh.NodeSettingsInfo{Reason: "Not connected to a Meshtastic node."}, errors.New("not connected to a Meshtastic node")
+	}
+	info, err := client.UpdateNodeSettings(ctx, section, values)
+	if err != nil {
+		a.log.Warn("node settings update failed", "section", section, "err", err)
+	}
+	return info, err
+}
+
+// RestartBluetooth power-cycles the local BlueZ adapter with the same LE
+// settings MeshThing needs (LE enabled, Secure Connections off for passkey
+// pairing), then reconnects to the saved node.
+func (a *App) RestartBluetooth() error {
+	if a.cfg.Mock {
+		return errors.New("Bluetooth restart is not available in mock mode")
+	}
+	a.log.Info("restart bluetooth adapter requested", "adapter", a.cfg.AdapterID)
+	idx := strings.TrimPrefix(a.cfg.AdapterID, "hci")
+	if _, err := strconv.Atoi(idx); err != nil {
+		idx = "0"
+	}
+	a.mu.Lock()
+	prevPaused := a.paused
+	a.paused = true
+	cancel := a.cancel
+	a.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	time.Sleep(400 * time.Millisecond)
+	defer func() {
+		a.mu.Lock()
+		a.paused = prevPaused
+		a.mu.Unlock()
+		a.wakeup()
+	}()
+
+	steps := [][]string{
+		{"--index", idx, "power", "off"},
+		{"--index", idx, "le", "on"},
+		{"--index", idx, "sc", "off"},
+		{"--index", idx, "power", "on"},
+	}
+	for _, args := range steps {
+		ctx, c := context.WithTimeout(context.Background(), 4*time.Second)
+		out, err := exec.CommandContext(ctx, "btmgmt", args...).CombinedOutput()
+		c()
+		if err != nil {
+			msg := strings.TrimSpace(string(out))
+			if msg != "" {
+				return fmt.Errorf("btmgmt %s: %v (%s)", strings.Join(args, " "), err, msg)
+			}
+			return fmt.Errorf("btmgmt %s: %w", strings.Join(args, " "), err)
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+	return nil
+}
+
+// FactoryReset clears MeshThing's local state: pairing, saved node, message
+// history, display settings and UI preferences. The caller normally reboots
+// afterwards (the HTTP server schedules that).
+func (a *App) FactoryReset() error {
+	a.log.Info("factory reset requested")
+	if err := a.ForgetNode(); err != nil {
+		a.log.Warn("factory reset: could not forget node", "err", err)
+	}
+	if err := a.ClearHistory(); err != nil {
+		a.log.Warn("factory reset: could not clear history", "err", err)
+	}
+	a.mu.Lock()
+	a.prefs = defaultPrefs(a.cfg.HistoryLimit)
+	a.mu.Unlock()
+	if err := savePrefsFile(a.cfg.PrefsFile, a.prefs); err != nil {
+		a.log.Warn("factory reset: could not reset preferences", "err", err)
+	}
+	if a.display != nil {
+		a.display.ResetSettings()
+	}
+	return nil
+}

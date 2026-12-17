@@ -31,6 +31,13 @@ type Backend interface {
 	ClearHistory() error
 	ForgetNode() error
 	Reboot() error
+	Prefs() app.Prefs
+	UpdatePrefs(patch app.PrefsPatch) (app.Prefs, error)
+	SetIdle(idle bool) app.SettingsInfo
+	NodeSettings() mesh.NodeSettingsInfo
+	UpdateNodeSettings(ctx context.Context, section string, values map[string]any) (mesh.NodeSettingsInfo, error)
+	RestartBluetooth() error
+	FactoryReset() error
 }
 
 // Server wires HTTP handlers to a Backend and the event bus.
@@ -68,6 +75,11 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/scan", s.handleScan)
 	s.mux.HandleFunc("GET /api/settings", s.handleSettings)
 	s.mux.HandleFunc("POST /api/settings", s.handleUpdateSettings)
+	s.mux.HandleFunc("POST /api/display/idle", s.handleDisplayIdle)
+	s.mux.HandleFunc("GET /api/prefs", s.handlePrefs)
+	s.mux.HandleFunc("POST /api/prefs", s.handleUpdatePrefs)
+	s.mux.HandleFunc("GET /api/node-settings", s.handleNodeSettings)
+	s.mux.HandleFunc("POST /api/node-settings", s.handleUpdateNodeSettings)
 	s.mux.HandleFunc("POST /api/maintenance", s.handleMaintenance)
 }
 
@@ -218,6 +230,64 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, info)
 }
 
+func (s *Server) handleDisplayIdle(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Idle bool `json:"idle"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("invalid JSON: %w", err))
+		return
+	}
+	writeJSON(w, http.StatusOK, s.backend.SetIdle(req.Idle))
+}
+
+func (s *Server) handlePrefs(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.backend.Prefs())
+}
+
+func (s *Server) handleUpdatePrefs(w http.ResponseWriter, r *http.Request) {
+	var patch app.PrefsPatch
+	if err := decodeJSON(r, &patch); err != nil {
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("invalid JSON: %w", err))
+		return
+	}
+	prefs, err := s.backend.UpdatePrefs(patch)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, prefs)
+}
+
+func (s *Server) handleNodeSettings(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.backend.NodeSettings())
+}
+
+func (s *Server) handleUpdateNodeSettings(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Section string         `json:"section"`
+		Values  map[string]any `json:"values"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("invalid JSON: %w", err))
+		return
+	}
+	if req.Section == "" {
+		writeErr(w, http.StatusBadRequest, errors.New("missing settings section"))
+		return
+	}
+	info, err := s.backend.UpdateNodeSettings(r.Context(), req.Section, req.Values)
+	if err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			status = http.StatusGatewayTimeout
+		}
+		writeJSON(w, status, map[string]any{"error": err.Error(), "node_settings": info})
+		return
+	}
+	writeJSON(w, http.StatusOK, info)
+}
+
 func (s *Server) handleMaintenance(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Action string `json:"action"`
@@ -239,6 +309,24 @@ func (s *Server) handleMaintenance(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	case "restart_bluetooth":
+		if err := s.backend.RestartBluetooth(); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	case "factory_reset":
+		if err := s.backend.FactoryReset(); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		go func() {
+			time.Sleep(1200 * time.Millisecond)
+			if err := s.backend.Reboot(); err != nil {
+				s.log.Warn("reboot after factory reset failed", "err", err)
+			}
+		}()
 	case "reboot":
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 		// Let the HTTP response flush before the device goes down.

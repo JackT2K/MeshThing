@@ -58,6 +58,7 @@ type Info struct {
 	HasAmbient     bool   `json:"has_ambient"`
 	Ambient        *int   `json:"ambient,omitempty"`     // raw clear-channel ALS value
 	AmbientLux     *int   `json:"ambient_lux,omitempty"` // computed lux if available
+	Idle           bool   `json:"idle,omitempty"`        // dimmed by the screen timeout
 }
 
 // Manager owns backlight and ALS state.
@@ -73,6 +74,8 @@ type Manager struct {
 	settingsPath  string
 
 	settings Settings
+
+	idle bool
 
 	currentRaw int
 	ambientRaw int
@@ -230,7 +233,7 @@ func (m *Manager) Tick() {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if !m.hasAmbient {
+	if m.idle || !m.hasAmbient {
 		return
 	}
 	raw, ok := m.readAmbientRawLocked()
@@ -287,6 +290,7 @@ func (m *Manager) Update(req UpdateRequest) (Info, error) {
 		return Info{}, ErrUnsupported
 	}
 	m.mu.Lock()
+	m.idle = false
 	if req.AutoBrightness != nil {
 		want := *req.AutoBrightness
 		if want && !m.hasAmbient {
@@ -333,8 +337,68 @@ func (m *Manager) Update(req UpdateRequest) (Info, error) {
 	return info, nil
 }
 
+// SetIdle dims the screen for the idle timeout and restores the configured
+// brightness (manual or automatic) when woken.
+func (m *Manager) SetIdle(idle bool) Info {
+	if m == nil {
+		return Info{}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.supported {
+		return m.infoLocked()
+	}
+	if m.idle == idle {
+		return m.infoLocked()
+	}
+	m.idle = idle
+	if idle {
+		raw := rawFromPercent(MinBrightnessPercent, m.maxBrightness)
+		if m.writeBrightnessLocked(raw) {
+			m.currentRaw = raw
+		}
+		return m.infoLocked()
+	}
+	if m.settings.AutoBrightness && m.hasAmbient {
+		m.TickLocked()
+	} else {
+		raw := rawFromPercent(m.settings.Brightness, m.maxBrightness)
+		if m.writeBrightnessLocked(raw) {
+			m.currentRaw = raw
+		}
+	}
+	return m.infoLocked()
+}
+
+// ResetSettings restores defaults (auto brightness on, default manual level).
+func (m *Manager) ResetSettings() Info {
+	if m == nil {
+		return Info{}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.idle = false
+	m.settings = Settings{AutoBrightness: true, Brightness: DefaultBrightnessPercent}
+	m.clampSettingsLocked()
+	m.saveSettingsLocked()
+	if m.supported {
+		if m.settings.AutoBrightness && m.hasAmbient {
+			m.TickLocked()
+		} else {
+			raw := rawFromPercent(m.settings.Brightness, m.maxBrightness)
+			if m.writeBrightnessLocked(raw) {
+				m.currentRaw = raw
+			}
+		}
+	}
+	return m.infoLocked()
+}
+
 // TickLocked is Tick without locking; caller holds m.mu.
 func (m *Manager) TickLocked() {
+	if m.idle {
+		return
+	}
 	raw, ok := m.readAmbientRawLocked()
 	if !ok {
 		return
@@ -390,6 +454,7 @@ func (m *Manager) infoLocked() Info {
 		Backlight:      m.blName,
 		AutoBrightness: m.settings.AutoBrightness,
 		Brightness:     m.settings.Brightness,
+		Idle:           m.idle,
 		HasAmbient:     m.hasAmbient,
 	}
 	if !m.supported {

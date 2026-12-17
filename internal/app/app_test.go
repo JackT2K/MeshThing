@@ -224,3 +224,71 @@ func TestPersistedAddressRestored(t *testing.T) {
 func writeFile(path, content string) error {
 	return os.WriteFile(path, []byte(content), 0o600)
 }
+
+func TestPrefsPersistenceAndAutoConnectPause(t *testing.T) {
+	dir := t.TempDir()
+	statePath := filepath.Join(dir, "state.json")
+	prefsPath := filepath.Join(dir, "prefs.json")
+	a := New(Config{Mock: false, StateFile: statePath, PrefsFile: prefsPath}, bus.New(), testLogger())
+	if p := a.Prefs(); !p.AutoConnect || p.ClockFormat != "24h" || p.HistoryLimit != 1000 {
+		t.Fatalf("default prefs unexpected: %+v", p)
+	}
+	if err := a.Connect("aa:bb:cc:dd:ee:ff", "654321"); err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+	auto := false
+	timeout := 30
+	tz := 330
+	limit := 500
+	clock := "12h"
+	font := "large"
+	compact := true
+	meta := false
+	reverse := true
+	got, err := a.UpdatePrefs(PrefsPatch{
+		AutoConnect: &auto, ScreenTimeoutSecs: &timeout, UtcOffsetMinutes: &tz,
+		HistoryLimit: &limit, ClockFormat: &clock, FontScale: &font,
+		CompactChat: &compact, ShowMetadata: &meta, KnobReverse: &reverse,
+	})
+	if err != nil {
+		t.Fatalf("UpdatePrefs: %v", err)
+	}
+	if got.AutoConnect || got.ScreenTimeoutSecs != 30 || got.UtcOffsetMinutes != 330 ||
+		got.HistoryLimit != 500 || got.ClockFormat != "12h" || got.FontScale != "large" ||
+		!got.CompactChat || got.ShowMetadata || !got.KnobReverse {
+		t.Fatalf("updated prefs = %+v", got)
+	}
+
+	// A new daemon instance restores prefs and stays paused when auto-connect is off.
+	b := New(Config{Mock: false, StateFile: statePath, PrefsFile: prefsPath}, bus.New(), testLogger())
+	_, target, pin, paused := b.sessionParams()
+	if target != "AA:BB:CC:DD:EE:FF" || pin != "654321" || !paused {
+		t.Errorf("restored params: target=%q pin=%q paused=%v", target, pin, paused)
+	}
+	if p := b.Prefs(); p.ClockFormat != "12h" || p.UtcOffsetMinutes != 330 || p.ScreenTimeoutSecs != 30 || p.AutoConnect {
+		t.Errorf("restored prefs = %+v", p)
+	}
+	// An explicit --addr still connects at startup regardless of auto-connect prefs.
+	c := New(Config{Mock: false, StateFile: statePath, PrefsFile: prefsPath, Address: "11:22:33:44:55:66"}, bus.New(), testLogger())
+	if _, target, _, paused := c.sessionParams(); target != "11:22:33:44:55:66" || paused {
+		t.Errorf("explicit address params: target=%q paused=%v", target, paused)
+	}
+
+	// Enabling auto-connect while paused clears the pause flag.
+	on := true
+	if _, err := b.UpdatePrefs(PrefsPatch{AutoConnect: &on}); err != nil {
+		t.Fatalf("enable auto-connect: %v", err)
+	}
+	if _, _, _, paused := b.sessionParams(); paused {
+		t.Errorf("paused should be false after enabling auto-connect")
+	}
+
+	badClock := "bogus"
+	if _, err := c.UpdatePrefs(PrefsPatch{ClockFormat: &badClock}); err == nil {
+		t.Errorf("invalid clock format should be rejected")
+	}
+	badLimit := 99999
+	if _, err := c.UpdatePrefs(PrefsPatch{HistoryLimit: &badLimit}); err == nil {
+		t.Errorf("invalid history limit should be rejected")
+	}
+}

@@ -456,3 +456,50 @@ func TestMaintenanceEndpoints(t *testing.T) {
 		t.Errorf("reboot called %d times, want 1", backend.reboot)
 	}
 }
+
+func (f *fakeBackend) Prefs() app.Prefs {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.settings.Prefs
+}
+
+func (f *fakeBackend) UpdatePrefs(patch app.PrefsPatch) (app.Prefs, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	p := f.settings.Prefs
+	if patch.ShowMetadata != nil {
+		p.ShowMetadata = *patch.ShowMetadata
+	}
+	if patch.ClockFormat != nil {
+		p.ClockFormat = *patch.ClockFormat
+	}
+	f.settings.Prefs = p
+	return p, nil
+}
+
+func (f *fakeBackend) SetIdle(idle bool) app.SettingsInfo {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.settings.Idle = idle
+	return f.settings
+}
+
+func (f *fakeBackend) NodeSettings() mesh.NodeSettingsInfo {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return mesh.NodeSettingsInfo{}
+}
+
+func (f *fakeBackend) UpdateNodeSettings(_ context.Context, _ string, _ map[string]any) (mesh.NodeSettingsInfo, error) {
+	return mesh.NodeSettingsInfo{}, nil
+}
+
+func (f *fakeBackend) RestartBluetooth() error { return nil }
+
+func (f *fakeBackend) FactoryReset() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.forgetNode++
+	f.clearHistory++
+	return nil
+}

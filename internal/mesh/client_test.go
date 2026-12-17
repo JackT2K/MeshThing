@@ -783,3 +783,141 @@ func TestClearHistoryWipesRAMAndDisk(t *testing.T) {
 		t.Fatal("client did not stop")
 	}
 }
+
+func TestNodeSettingsAdminUpdate(t *testing.T) {
+	h := newHarness(t)
+	h.start()
+	h.completeConfig()
+
+	info := h.c.NodeSettings()
+	if !info.Available || info.NodeNum != testSelfNum {
+		t.Fatalf("NodeSettings not available: %+v", info)
+	}
+	ids := map[string]NodeSettingSection{}
+	for _, s := range info.Sections {
+		ids[s.ID] = s
+	}
+	for _, want := range []string{"owner", "lora", "device"} {
+		if _, ok := ids[want]; !ok {
+			t.Fatalf("missing section %q in %+v", want, ids)
+		}
+	}
+	if len(ids["lora"].Fields) == 0 || !ids["lora"].Reboot {
+		t.Errorf("lora section unexpected: %+v", ids["lora"])
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	type result struct {
+		info NodeSettingsInfo
+		err  error
+	}
+	resCh := make(chan result, 1)
+	go func() {
+		i, err := h.c.UpdateNodeSettings(ctx, "device", map[string]any{
+			"node_info_broadcast_secs":   float64(600),
+			"double_tap_as_button_press": true,
+			"role":                       float64(pb.Config_DeviceConfig_CLIENT),
+		})
+		resCh <- result{i, err}
+	}()
+
+	// 1. Client asks for a fresh admin session key.
+	req := h.next()
+	pkt := req.GetPacket()
+	if pkt == nil || pkt.GetDecoded() == nil || pkt.GetDecoded().GetPortnum() != pb.PortNum_ADMIN_APP {
+		t.Fatalf("first admin message = %v, want ADMIN_APP packet", req)
+	}
+	if !pkt.GetPkiEncrypted() || !pkt.GetWantAck() || pkt.GetTo() != testSelfNum {
+		t.Errorf("admin packet flags unexpected: %+v", pkt)
+	}
+	var getMsg pb.AdminMessage
+	if err := proto.Unmarshal(pkt.GetDecoded().GetPayload(), &getMsg); err != nil {
+		t.Fatalf("unmarshal get admin: %v", err)
+	}
+	if getMsg.GetGetConfigRequest() != pb.AdminMessage_DEVICE_CONFIG {
+		t.Errorf("get_config_request = %v, want DEVICE_CONFIG", getMsg.GetGetConfigRequest())
+	}
+
+	// 2. Node replies with a session passkey and config response.
+	cfgResp := &pb.AdminMessage{
+		SessionPasskey: []byte("session-key"),
+		PayloadVariant: &pb.AdminMessage_GetConfigResponse{GetConfigResponse: &pb.Config{
+			PayloadVariant: &pb.Config_Device{Device: &pb.Config_DeviceConfig{Role: pb.Config_DeviceConfig_CLIENT}},
+		}},
+	}
+	cfgPayload, err := proto.Marshal(cfgResp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.tr.recv <- &pb.FromRadio{PayloadVariant: &pb.FromRadio_Packet{Packet: &pb.MeshPacket{
+		From: testSelfNum, Id: 9001,
+		PayloadVariant: &pb.MeshPacket_Decoded{Decoded: &pb.Data{
+			Portnum: pb.PortNum_ADMIN_APP, Payload: cfgPayload, RequestId: pkt.GetId(),
+		}},
+	}}}
+
+	// 3. Client sends set_config with the passkey and modified values.
+	req2 := h.next()
+	pkt2 := req2.GetPacket()
+	if pkt2 == nil || pkt2.GetDecoded() == nil || pkt2.GetDecoded().GetPortnum() != pb.PortNum_ADMIN_APP {
+		t.Fatalf("second admin message = %v, want ADMIN_APP packet", req2)
+	}
+	var setMsg pb.AdminMessage
+	if err := proto.Unmarshal(pkt2.GetDecoded().GetPayload(), &setMsg); err != nil {
+		t.Fatalf("unmarshal set admin: %v", err)
+	}
+	if string(setMsg.GetSessionPasskey()) != "session-key" {
+		t.Errorf("session passkey = %q, want session-key", setMsg.GetSessionPasskey())
+	}
+	dev := setMsg.GetSetConfig().GetDevice()
+	if dev == nil {
+		t.Fatalf("set_config did not contain a device config")
+	}
+	if dev.GetNodeInfoBroadcastSecs() != 600 || !dev.GetDoubleTapAsButtonPress() || dev.GetRole() != pb.Config_DeviceConfig_CLIENT {
+		t.Errorf("modified device config = %+v", dev)
+	}
+
+	// 4. Node acknowledges the admin packet.
+	routing, err := proto.Marshal(&pb.Routing{Variant: &pb.Routing_ErrorReason{ErrorReason: pb.Routing_NONE}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.tr.recv <- &pb.FromRadio{PayloadVariant: &pb.FromRadio_Packet{Packet: &pb.MeshPacket{
+		From: testSelfNum, Id: 9002,
+		PayloadVariant: &pb.MeshPacket_Decoded{Decoded: &pb.Data{
+			Portnum: pb.PortNum_ROUTING_APP, Payload: routing, RequestId: pkt2.GetId(),
+		}},
+	}}}
+
+	res := <-resCh
+	if res.err != nil {
+		t.Fatalf("UpdateNodeSettings: %v", res.err)
+	}
+	var gotBroadcast any
+	for _, s := range res.info.Sections {
+		if s.ID != "device" {
+			continue
+		}
+		for _, f := range s.Fields {
+			if f.Key == "node_info_broadcast_secs" {
+				gotBroadcast = f.Value
+			}
+		}
+	}
+	if gotBroadcast != 600 {
+		t.Errorf("cached node_info_broadcast_secs = %v, want 600", gotBroadcast)
+	}
+}
+
+func TestNodeSettingsValidation(t *testing.T) {
+	h := newHarness(t)
+	h.start()
+	h.completeConfig()
+	if _, err := h.c.UpdateNodeSettings(context.Background(), "lora", map[string]any{"hop_limit": float64(99)}); err == nil {
+		t.Fatal("hop_limit 99 should be rejected")
+	}
+	if _, err := h.c.UpdateNodeSettings(context.Background(), "nope", nil); err == nil {
+		t.Fatal("unknown section should be rejected")
+	}
+}

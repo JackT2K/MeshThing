@@ -170,3 +170,68 @@ func TestUnsupportedDisplay(t *testing.T) {
 	}
 	m.Tick() // no-op, must not panic
 }
+
+func TestSetIdleDimsAndRestores(t *testing.T) {
+	blDir := setupFakeSysfs(t, 255, 80, 430, 38)
+	settingsPath := filepath.Join(t.TempDir(), "display.json")
+	m := New(settingsPath, nil)
+	autoOff := false
+	sixty := 60
+	if _, err := m.Update(UpdateRequest{AutoBrightness: &autoOff, Brightness: &sixty}); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	if got := readBrightness(t, blDir); got != 102 {
+		t.Fatalf("manual raw = %d, want 102", got)
+	}
+	info := m.SetIdle(true)
+	if !info.Idle {
+		t.Errorf("SetIdle(true) should report Idle=true")
+	}
+	// The dimmed backlight uses the minimum 5% level (inverted raw 242/255).
+	if got := readBrightness(t, blDir); got != 242 {
+		t.Errorf("idle raw = %d, want 242", got)
+	}
+	if info.Current != 5 {
+		t.Errorf("idle current = %d%%, want 5%%", info.Current)
+	}
+	// Auto ticks must not brighten the screen while idle.
+	m.Tick()
+	if got := readBrightness(t, blDir); got != 242 {
+		t.Errorf("idle Tick changed raw to %d", got)
+	}
+	info = m.SetIdle(false)
+	if info.Idle || info.Current != 60 {
+		t.Errorf("wake info = %+v, want Idle=false Current=60", info)
+	}
+	if got := readBrightness(t, blDir); got != 102 {
+		t.Errorf("wake raw = %d, want 102", got)
+	}
+}
+
+func TestResetSettingsRestoresDefaults(t *testing.T) {
+	blDir := setupFakeSysfs(t, 255, 80, 430, 38)
+	settingsPath := filepath.Join(t.TempDir(), "display.json")
+	m := New(settingsPath, nil)
+	autoOff := false
+	twenty := 20
+	if _, err := m.Update(UpdateRequest{AutoBrightness: &autoOff, Brightness: &twenty}); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	m.SetIdle(true)
+	info := m.ResetSettings()
+	if info.Idle || !info.AutoBrightness || info.Brightness != DefaultBrightnessPercent {
+		t.Errorf("reset info = %+v, want idle=false auto=true brightness=%d", info, DefaultBrightnessPercent)
+	}
+	raw, err := os.ReadFile(settingsPath)
+	if err != nil {
+		t.Fatalf("settings file missing: %v", err)
+	}
+	var saved Settings
+	if err := json.Unmarshal(raw, &saved); err != nil {
+		t.Fatalf("settings file invalid: %v", err)
+	}
+	if saved.AutoBrightness != true || saved.Brightness != DefaultBrightnessPercent {
+		t.Errorf("saved settings = %+v", saved)
+	}
+	_ = readBrightness(t, blDir)
+}

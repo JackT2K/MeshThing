@@ -79,7 +79,7 @@ def set_priority(text, name, value):
 s = set_priority(s, 'bluetoothd', '70')
 
 block = '''[program:meshthing]
-command=/home/meshthing/meshthing-start.sh --listen 127.0.0.1:8787 --state-file /home/meshthing/state.json --history-file /home/meshthing/messages.json --history-limit 1000 --settings-file /home/meshthing/settings.json --input-grab --input-devices /dev/input/event0,/dev/input/event1 --verbose
+command=/home/meshthing/meshthing-start.sh --listen 127.0.0.1:8787 --state-file /home/meshthing/state.json --history-file /home/meshthing/messages.json --history-limit 1000 --settings-file /home/meshthing/settings.json --prefs-file /home/meshthing/prefs.json --input-grab --input-devices /dev/input/event0,/dev/input/event1 --verbose
 directory=/home/meshthing
 numprocs=1
 autorestart=true
@@ -99,11 +99,16 @@ if '[program:meshthing]' not in s:
     if marker not in s:
         raise SystemExit('unexpected /etc/supervisord.conf: [program:chromium] not found')
     s = s.replace(marker, block + marker, 1)
-elif '--settings-file' not in s:
-    # Upgrade installs created before the Settings page existed.
+else:
+    # Upgrade installs created before the Settings page / preferences existed.
     m = re.search(r'(?m)^(command=/home/meshthing/meshthing-start\.sh .*)$', s)
     if m:
-        s = s[:m.start()] + m.group(1) + ' --settings-file /home/meshthing/settings.json' + s[m.end():]
+        cmd = m.group(1)
+        if '--settings-file' not in cmd:
+            cmd += ' --settings-file /home/meshthing/settings.json'
+        if '--prefs-file' not in cmd:
+            cmd += ' --prefs-file /home/meshthing/prefs.json'
+        s = s[:m.start()] + cmd + s[m.end():]
 
 # MeshThing owns backlight/auto-brightness; keep the stock ALS daemon off.
 m = re.search(r'\[program:backlight\](?:\n(?![\[]).*)*', s)

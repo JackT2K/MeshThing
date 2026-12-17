@@ -24,7 +24,26 @@
     brightnessValue: $('brightnessValue'), brightnessMode: $('brightnessMode'),
     settingsSystemInfo: $('settingsSystemInfo'),
     forgetNodeBtn: $('forgetNodeBtn'), clearHistoryBtn: $('clearHistoryBtn'), rebootBtn: $('rebootBtn'),
-    settingsHint: $('settingsHint'),
+    restartBtBtn: $('restartBtBtn'), reloadUiBtn: $('reloadUiBtn'), factoryResetBtn: $('factoryResetBtn'),
+    settingsHint: $('settingsHint'), settingsScroll: $('settingsScroll'), nodeSettingsHost: $('nodeSettingsHost'),
+    chatsBadge: $('chatsBadge'),
+    prefScreenTimeout: $('prefScreenTimeout'), prefClockFormat: $('prefClockFormat'),
+    prefUtcOffset: $('prefUtcOffset'), prefKnobReverse: $('prefKnobReverse'),
+    prefFontScale: $('prefFontScale'), prefHistoryLimit: $('prefHistoryLimit'),
+    prefAutoConnect: $('prefAutoConnect'), prefShowMetadata: $('prefShowMetadata'),
+    prefCompactChat: $('prefCompactChat'),
+  };
+
+  const DEFAULT_PREFS = {
+    screen_timeout_secs: 0,
+    clock_format: '24h',
+    utc_offset_minutes: 0,
+    history_limit: 1000,
+    auto_connect: true,
+    knob_reverse: false,
+    show_metadata: true,
+    compact_chat: false,
+    font_scale: 'normal',
   };
 
   let state = {
@@ -64,6 +83,16 @@
     confirmAction: null,
     confirmTimer: null,
     brightnessEditing: false,
+    prefs: Object.assign({}, DEFAULT_PREFS),
+    knownMsgIds: null,
+    unread: {},
+    idle: false,
+    idleTimer: null,
+    nodeSettings: null,
+    nodeSettingsKey: '',
+    nodeSettingsLoading: false,
+    nodeSettingsSeq: 0,
+    settingsDirty: false,
   };
 
   /* ---------------- utilities ---------------- */
@@ -85,10 +114,29 @@
 
   function two(n) { return n < 10 ? `0${n}` : String(n); }
 
+  function utcOffsetMs() {
+    return (Number(ui.prefs && ui.prefs.utc_offset_minutes) || 0) * 60000;
+  }
+
+  function formatClockDate(d) {
+    const h24 = d.getUTCHours();
+    const m = d.getUTCMinutes();
+    if (ui.prefs && ui.prefs.clock_format === '12h') {
+      const ap = h24 >= 12 ? 'PM' : 'AM';
+      const h = h24 % 12 || 12;
+      return `${h}:${two(m)} ${ap}`;
+    }
+    return `${two(h24)}:${two(m)}`;
+  }
+
   function fmtTime(ts) {
     if (!ts) return '';
-    const d = new Date(ts * 1000);
-    return `${two(d.getHours())}:${two(d.getMinutes())}`;
+    return formatClockDate(new Date(ts * 1000 + utcOffsetMs()));
+  }
+
+  function channelName(index) {
+    const ch = (state.channels || []).find((c) => c.index === index);
+    return (ch && ch.name) || `Channel ${Number(index) + 1}`;
   }
 
   function relTime(ts) {
@@ -196,7 +244,7 @@
     ui.tab = tab;
     render();
     if (tab === 'radio') maybeAutoScan();
-    if (tab === 'settings') startSettingsPolling();
+    if (tab === 'settings') { startSettingsPolling(); refreshNodeSettings(true); }
   }
 
   function maybeAutoScan() {
@@ -221,6 +269,19 @@
       case 'error': return { text: 'ERROR', cls: 'error' };
       default: return { text: 'OFFLINE', cls: 'offline' };
     }
+  }
+
+  function unreadTotal() {
+    let total = 0;
+    for (const key in ui.unread) total += Number(ui.unread[key]) || 0;
+    return total;
+  }
+
+  function updateChatsBadge() {
+    if (!els.chatsBadge) return;
+    const total = unreadTotal();
+    els.chatsBadge.textContent = total > 99 ? '99+' : String(total);
+    els.chatsBadge.classList.toggle('hidden', total <= 0);
   }
 
   function renderHeader() {
@@ -260,14 +321,18 @@
 
   function renderThreads(threads) {
     let html = '<div class="list-head">THREADS</div>';
-    html += threads.map((t, i) => `
+    html += threads.map((t, i) => {
+      const unread = Number(ui.unread[t.key]) || 0;
+      return `
       <div class="thread ${t.key === ui.thread ? 'sel' : ''}" data-thread-idx="${i}">
         <div class="thread-top">
           <span class="thread-title">${t.kind === 'channel' ? '#' : '@'} ${esc(t.title)}</span>
+          ${unread ? `<span class="thread-badge">${unread > 99 ? '99+' : unread}</span>` : ''}
           <span class="thread-time">${t.last ? esc(fmtTime(t.last.time)) : ''}</span>
         </div>
         <div class="thread-prev">${esc(threadPreview(t))}</div>
-      </div>`).join('');
+      </div>`;
+    }).join('');
     els.threads.innerHTML = html;
     const sel = els.threads.querySelector('.thread.sel');
     if (sel) sel.scrollIntoView({ block: 'nearest' });
@@ -283,7 +348,8 @@
     } else {
       parts.push(`<span class="status ${esc(m.status || 'sent')}">${esc(statusLabel(m))}</span>`);
     }
-    return `<div class="msg ${mine ? 'out' : 'in'}">${who}<div class="txt">${esc(m.text)}</div><div class="meta">${parts.join(' · ')}</div></div>`;
+    const meta = ui.prefs.show_metadata !== false ? `<div class="meta">${parts.join(' · ')}</div>` : '';
+    return `<div class="msg ${mine ? 'out' : 'in'}">${who}<div class="txt">${esc(m.text)}</div>${meta}</div>`;
   }
 
   function renderThreadPane(threads) {
@@ -525,6 +591,7 @@
     els.viewRadio.classList.toggle('hidden', ui.tab !== 'radio');
     els.viewSettings.classList.toggle('hidden', ui.tab !== 'settings');
     renderTabStatus();
+    updateChatsBadge();
 
     // Only refresh the visible tab; hidden views are rebuilt when switched to.
     if (ui.tab === 'chats') {
@@ -533,6 +600,8 @@
         ui.thread = threads[0] ? threads[0].key : 'ch:0';
       }
       ui.threadIdx = Math.max(0, threads.findIndex((t) => t.key === ui.thread));
+      if (ui.unread[ui.thread]) delete ui.unread[ui.thread];
+      updateChatsBadge();
       renderThreads(threads);
       renderThreadPane(threads);
     } else if (ui.tab === 'nodes') {
@@ -553,6 +622,7 @@
     if (!t) return;
     ui.threadIdx = idx;
     ui.thread = t.key;
+    if (ui.unread[t.key]) delete ui.unread[t.key];
     ui.stickBottom = true;
     render();
   }
@@ -561,6 +631,7 @@
     if (!num) return;
     ui.extraDmPeers.add(num);
     ui.thread = `dm:${num}`;
+    if (ui.unread[ui.thread]) delete ui.unread[ui.thread];
     ui.stickBottom = true;
     ui.tab = 'chats';
     render();
@@ -714,8 +785,24 @@
     }
   }
 
+  function settingsAction(act) {
+    const sc = els.settingsScroll || document.querySelector('#view-settings .settings');
+    if (!sc) return;
+    if (act === 'up') sc.scrollTop -= 70;
+    else if (act === 'down') sc.scrollTop += 70;
+    else if (act === 'left') sc.scrollTop -= 260;
+    else if (act === 'right') sc.scrollTop += 260;
+  }
+
   function action(act) {
     if (!act) return;
+    touchActivity();
+    if (ui.prefs && ui.prefs.knob_reverse) {
+      if (act === 'up') act = 'down';
+      else if (act === 'down') act = 'up';
+      else if (act === 'left') act = 'right';
+      else if (act === 'right') act = 'left';
+    }
     if (ui.kb) { kbAction(act); return; }
     if (act === 'preset1') { switchTab('chats'); return; }
     if (act === 'preset2') { switchTab('nodes'); return; }
@@ -729,6 +816,7 @@
     if (ui.tab === 'chats') chatsAction(act);
     else if (ui.tab === 'nodes') nodesAction(act);
     else if (ui.tab === 'radio') radioAction(act);
+    else if (ui.tab === 'settings') settingsAction(act);
   }
 
   /* ---------------- on-screen keyboard ---------------- */
@@ -758,7 +846,7 @@
     if (k === 'shift') return '⇧';
     if (k === 'back') return '⌫';
     if (k === 'space') return 'space';
-    if (k === 'send') return 'Send';
+    if (k === 'send') return ui.kb && ui.kb.target === 'field' ? 'Done' : 'Send';
     if (k === 'comma') return ',';
     if (k === 'dot') return '.';
     if (/^[a-z]$/.test(k)) return ui.kb && ui.kb.shift ? k.toUpperCase() : k;
@@ -786,11 +874,17 @@
     const max = state.max_message_bytes || 233;
     const bytes = byteLen(draft);
     const over = kb.target === 'composer' && bytes > max;
-    els.kbDraft.textContent = draft || (kb.target === 'composer' ? 'Type a message…' : '');
+    const placeholder = kb.target === 'composer' ? 'Type a message…' :
+      (kb.target === 'field' ? (kb.numeric ? 'Enter a number…' : 'Type here…') : '');
+    els.kbDraft.textContent = draft || placeholder;
     els.kbDraft.classList.toggle('placeholder', !draft);
     els.kbAction.textContent = kb.target === 'composer' ? 'Send' : 'Done';
     els.kbAction.classList.toggle('disabled', kb.target === 'composer' && (!draft.trim() || over));
-    els.kbCount.textContent = kb.target === 'composer' ? `${bytes}/${max}` : '';
+    if (kb.target === 'field' && kb.maxLen) {
+      els.kbCount.textContent = `${Array.from(draft).length}/${kb.maxLen}`;
+    } else {
+      els.kbCount.textContent = kb.target === 'composer' ? `${bytes}/${max}` : '';
+    }
     els.kbCount.classList.toggle('over', over);
 
     const rows = currentKbRows();
@@ -824,6 +918,29 @@
     renderKeyboard();
   }
 
+  function openFieldKeyboard(el, opts) {
+    opts = opts || {};
+    if (ui.kb) closeKeyboard(true);
+    let draft = '';
+    if (el && typeof el.value === 'string') draft = el.value;
+    else if (opts.value !== undefined) draft = String(opts.value);
+    ui.kb = {
+      target: 'field',
+      el: el || null,
+      draft,
+      maxLen: opts.maxLen || 60,
+      numeric: !!opts.numeric,
+      layer: opts.layer || (opts.numeric ? 'num' : 'abc'),
+      shift: false,
+      focus: { row: 0, col: 0 },
+      onDone: opts.onDone || null,
+    };
+    if (el && typeof el.scrollIntoView === 'function') {
+      try { el.scrollIntoView({ block: 'center' }); } catch { /* ignore */ }
+    }
+    renderKeyboard();
+  }
+
   function closeKeyboard(commit = true) {
     const kb = ui.kb;
     if (!kb) return;
@@ -837,6 +954,9 @@
       } else if (kb.target === 'pin') {
         ui.pinInput = (kb.draft || '').replace(/\D/g, '').slice(0, 6);
         els.pinInput.value = ui.pinInput;
+      } else if (kb.target === 'field') {
+        if (kb.el && typeof kb.el === 'object') kb.el.value = kb.draft || '';
+        if (kb.onDone) kb.onDone(kb.draft || '');
       }
     }
     ui.kb = null;
@@ -862,6 +982,8 @@
     } else if (kb.target === 'pin') {
       ui.pinInput = kb.draft;
       els.pinInput.value = kb.draft;
+    } else if (kb.target === 'field') {
+      if (kb.el && typeof kb.el.value === 'string') kb.el.value = kb.draft;
     }
   }
 
@@ -888,6 +1010,8 @@
     let draft = (kb.draft || '') + ch;
     if (kb.target === 'pin') draft = draft.replace(/\D/g, '').slice(0, 6);
     else if (kb.target === 'addr') draft = draft.toUpperCase().replace(/[^0-9A-F:]/g, '').slice(0, 17);
+    else if (kb.target === 'field' && kb.numeric) draft = draft.replace(/\D/g, '').slice(0, kb.maxLen || 6);
+    else if (kb.target === 'field' && kb.maxLen) draft = Array.from(draft).slice(0, kb.maxLen).join('');
     else if (draft.length > 400) draft = draft.slice(0, 400);
     kb.draft = draft;
     if (/^[a-z]$/i.test(k)) kb.shift = false;
@@ -946,6 +1070,8 @@
       ui.composerDraft = kb.draft || '';
       els.composerInput.value = ui.composerDraft;
       sendMessage();
+    } else if (kb.target === 'field') {
+      closeKeyboard(true);
     } else {
       closeKeyboard(true);
       renderRadio();
@@ -966,10 +1092,132 @@
     return `${s}s`;
   }
 
+  function utcOffsetLabel(mins) {
+    const n = Number(mins) || 0;
+    const sign = n < 0 ? '-' : '+';
+    const a = Math.abs(n);
+    return `UTC${sign}${two(Math.floor(a / 60))}:${two(a % 60)}`;
+  }
+
+  function initUtcOffsetOptions() {
+    if (!els.prefUtcOffset) return;
+    let html = '';
+    for (let m = -720; m <= 840; m += 30) {
+      html += `<option value="${m}">${utcOffsetLabel(m)}</option>`;
+    }
+    els.prefUtcOffset.innerHTML = html;
+  }
+
+  function ensureSelectOption(sel, value, label) {
+    if (!sel) return;
+    const v = String(value);
+    let found = false;
+    for (let i = 0; i < sel.options.length; i++) {
+      if (sel.options[i].value === v) { found = true; break; }
+    }
+    if (!found) {
+      const o = document.createElement('option');
+      o.value = v;
+      o.textContent = label || v;
+      sel.appendChild(o);
+    }
+    sel.value = v;
+  }
+
+  function setSwitch(btn, on) {
+    if (!btn) return;
+    btn.classList.toggle('on', !!on);
+    btn.setAttribute('aria-checked', on ? 'true' : 'false');
+  }
+
+  function syncPrefsUI(p) {
+    if (!p) return;
+    ensureSelectOption(els.prefScreenTimeout, p.screen_timeout_secs, `${p.screen_timeout_secs} seconds`);
+    ensureSelectOption(els.prefClockFormat, p.clock_format, p.clock_format);
+    ensureSelectOption(els.prefUtcOffset, p.utc_offset_minutes, utcOffsetLabel(p.utc_offset_minutes));
+    ensureSelectOption(els.prefKnobReverse, p.knob_reverse ? '1' : '0', p.knob_reverse ? 'Reversed' : 'Normal');
+    ensureSelectOption(els.prefFontScale, p.font_scale, p.font_scale);
+    ensureSelectOption(els.prefHistoryLimit, p.history_limit, `${p.history_limit} messages`);
+    setSwitch(els.prefAutoConnect, p.auto_connect);
+    setSwitch(els.prefShowMetadata, p.show_metadata);
+    setSwitch(els.prefCompactChat, p.compact_chat);
+  }
+
+  function updateIdleTimer() {
+    clearTimeout(ui.idleTimer);
+    ui.idleTimer = null;
+    if (ui.idle) return;
+    const secs = Number(ui.prefs.screen_timeout_secs) || 0;
+    if (secs > 0) ui.idleTimer = setTimeout(goIdle, secs * 1000);
+  }
+
+  function goIdle() {
+    ui.idleTimer = null;
+    ui.idle = true;
+    apiPost('/api/display/idle', { idle: true }).catch(() => {});
+  }
+
+  function touchActivity() {
+    if (ui.idle) {
+      ui.idle = false;
+      apiPost('/api/display/idle', { idle: false }).catch(() => {});
+    }
+    const secs = Number(ui.prefs && ui.prefs.screen_timeout_secs) || 0;
+    clearTimeout(ui.idleTimer);
+    ui.idleTimer = null;
+    if (secs > 0) ui.idleTimer = setTimeout(goIdle, secs * 1000);
+  }
+
+  function applyPrefs(p, opts) {
+    opts = opts || {};
+    const next = Object.assign({}, DEFAULT_PREFS, ui.prefs || {}, p || {});
+    const changed = JSON.stringify(next) !== JSON.stringify(ui.prefs || {});
+    ui.prefs = next;
+    document.body.classList.toggle('font-large', next.font_scale === 'large');
+    if (els.messages) els.messages.classList.toggle('compact', !!next.compact_chat);
+    if (changed || opts.force) {
+      syncPrefsUI(next);
+      tickClock();
+      if (changed) {
+        updateIdleTimer();
+        if (state && state.messages && ui.tab === 'chats') render();
+      }
+    }
+    if (ui.idleTimer === null && !ui.idle) updateIdleTimer();
+  }
+
+  async function savePrefs(patch) {
+    try {
+      const p = await apiPost('/api/prefs', patch);
+      if (ui.settingsInfo) ui.settingsInfo.prefs = p;
+      applyPrefs(p, {});
+      syncPrefsUI(p);
+    } catch (e) {
+      toast(e.message || 'Could not save preference');
+      syncPrefsUI(ui.prefs);
+    }
+  }
+
+  function togglePrefButton(btn, key) {
+    if (!btn) return;
+    btn.addEventListener('click', () => {
+      const patch = {};
+      patch[key] = !(ui.prefs && ui.prefs[key]);
+      applyPrefs(patch, {});
+      savePrefs(patch);
+    });
+  }
+
   function refreshSettings() {
     return fetch('/api/settings')
       .then((r) => (r.ok ? r.json() : null))
-      .then((info) => { if (info && !ui.brightnessEditing) { ui.settingsInfo = info; renderSettings(); } })
+      .then((info) => {
+        if (!info) return;
+        if (!ui.brightnessEditing) ui.settingsInfo = info;
+        if (info.prefs) applyPrefs(info.prefs, {});
+        if (!ui.brightnessEditing && ui.tab === 'settings') renderSettings();
+        if (ui.tab === 'settings') refreshNodeSettings(false);
+      })
       .catch(() => {});
   }
 
@@ -986,7 +1234,11 @@
   async function updateDisplay(patch) {
     try {
       const info = await apiPost('/api/settings', patch);
-      if (info) { ui.settingsInfo = info; renderSettings(); }
+      if (info) {
+        ui.settingsInfo = info;
+        if (info.prefs) applyPrefs(info.prefs, {});
+        renderSettings();
+      }
     } catch (e) {
       toast(e.message || 'Display settings unavailable');
       refreshSettings();
@@ -997,7 +1249,9 @@
     const defs = {
       forget_node: ['forgetNodeBtn', 'Forget node'],
       clear_history: ['clearHistoryBtn', 'Clear history'],
+      restart_bluetooth: ['restartBtBtn', 'Restart Bluetooth'],
       reboot: ['rebootBtn', 'Reboot'],
+      factory_reset: ['factoryResetBtn', 'Factory reset'],
     };
     for (const action of Object.keys(defs)) {
       const btn = els[defs[action][0]];
@@ -1009,7 +1263,9 @@
     const hints = {
       forget_node: 'Tap again to forget the saved node and remove its Bluetooth pairing.',
       clear_history: 'Tap again to delete all stored messages from this device.',
+      restart_bluetooth: 'Tap again to restart the Bluetooth adapter and reconnect to the node.',
       reboot: 'Tap again to reboot the Car Thing.',
+      factory_reset: 'Tap again to erase pairing, message history and all settings, then reboot.',
     };
     if (ui.confirmAction) {
       els.settingsHint.textContent = hints[ui.confirmAction] || '';
@@ -1035,7 +1291,7 @@
       } else if (auto) {
         els.ambientInfo.textContent = 'Auto · ambient raw ' + (info.ambient !== undefined && info.ambient !== null ? info.ambient : '—');
       } else {
-        els.ambientInfo.textContent = 'Manual brightness';
+        els.ambientInfo.textContent = 'Manual brightness' + (info.idle ? ' (screen dimmed)' : '');
       }
       els.brightnessSlider.disabled = auto;
       els.brightnessDown.disabled = auto;
@@ -1043,17 +1299,22 @@
       const shown = clamp(auto ? (info.current !== undefined ? info.current : info.brightness) : info.brightness, 5, 100);
       if (!ui.brightnessEditing) els.brightnessSlider.value = String(shown);
       els.brightnessValue.textContent = `${shown}%`;
-      els.brightnessMode.textContent = auto ? 'auto' : 'manual';
+      els.brightnessMode.textContent = info.idle ? 'dimmed' : (auto ? 'auto' : 'manual');
     }
     if (info) {
       const saved = info.saved_address
         ? info.saved_address
         : (info.mode === 'mock' ? 'mock mode' : 'none');
+      const linkText = info.link || 'unknown';
       const rows = [
         ['MeshThing', info.version || 'dev'],
         ['Mode', info.mode === 'mock' ? 'Mock simulator' : 'Bluetooth LE'],
         ['Uptime', fmtUptime(info.uptime_seconds)],
+        ['Adapter link', linkText + (info.link_error ? ` · ${info.link_error}` : '')],
+        ['Clock', info.clock_synced ? 'Synced from node' : 'Not synced'],
         ['Saved node', saved],
+        ['History', `${Number(info.history_count) || 0} messages`],
+        ['Storage free', info.storage_free_mb ? `${info.storage_free_mb} MB` : '—'],
         ['Backlight', info.supported ? ((info.backlight || 'sysfs') + (info.max_brightness ? ` · max ${info.max_brightness}` : '')) : 'not available'],
       ];
       els.settingsSystemInfo.innerHTML = rows.map(([k, v]) =>
@@ -1063,26 +1324,42 @@
   }
 
   async function runMaintenance(action) {
-    if (action === 'reboot') {
+    if (action === 'reload_ui') {
+      window.location.reload();
+      return;
+    }
+    if (action === 'reboot' || action === 'factory_reset') {
       try {
         await apiPost('/api/maintenance', { action });
         stopSettingsPolling();
-        els.settingsHint.textContent = 'Rebooting…';
+        const msg = action === 'factory_reset' ? 'Factory reset — rebooting…' : 'Rebooting…';
+        els.settingsHint.textContent = msg;
         els.settingsHint.classList.add('warn');
-        toast('Rebooting the Car Thing…', 5000);
-      } catch (e) { toast(e.message || 'Reboot failed'); }
+        toast(action === 'factory_reset' ? 'Factory reset — rebooting the Car Thing…' : 'Rebooting the Car Thing…', 5000);
+      } catch (e) { toast(e.message || 'Action failed'); }
       return;
     }
     try {
       await apiPost('/api/maintenance', { action });
-      toast(action === 'forget_node' ? 'Node forgotten' : 'Message history cleared');
+      const msgs = {
+        forget_node: 'Node forgotten',
+        clear_history: 'Message history cleared',
+        restart_bluetooth: 'Restarting Bluetooth adapter…',
+      };
+      toast(msgs[action] || 'Done');
       refreshSettings();
+      if (action === 'restart_bluetooth') {
+        ui.nodeSettingsKey = '';
+        setTimeout(() => { if (ui.tab === 'settings') { refreshSettings(); refreshNodeSettings(true); } }, 2200);
+      }
+      if (action === 'forget_node') ui.nodeSettingsKey = '';
     } catch (e) {
       toast(e.message || 'Action failed');
     }
   }
 
   function maintenanceTap(action) {
+    if (action === 'reload_ui') { runMaintenance(action); return; }
     if (ui.confirmAction !== action) {
       ui.confirmAction = action;
       clearTimeout(ui.confirmTimer);
@@ -1106,7 +1383,205 @@
     updateDisplay({ brightness: clamp(base + delta, 5, 100) });
   }
 
+  /* ---------------- Meshtastic node settings ---------------- */
+
+  function nodeFieldHTML(f) {
+    const help = f.help ? `<div class="setting-sub">${esc(f.help)}</div>` : '';
+    let control = '';
+    if (f.type === 'toggle') {
+      control = `<button class="switch node-switch ${f.value ? 'on' : ''}" type="button" role="switch" aria-checked="${f.value ? 'true' : 'false'}" data-field-key="${esc(f.key)}" data-type="toggle"><span class="knob"></span></button>`;
+    } else if (f.type === 'select') {
+      const cur = Number(f.value);
+      const opts = (f.options || []).map((o) =>
+        `<option value="${o.value}"${Number(o.value) === cur ? ' selected' : ''}>${esc(o.label)}</option>`).join('');
+      control = `<select class="select-input node-input" data-field-key="${esc(f.key)}" data-type="select">${opts}</select>`;
+    } else if (f.type === 'number') {
+      const val = Number(f.value) || 0;
+      const min = typeof f.min === 'number' ? f.min : 0;
+      const max = typeof f.max === 'number' ? f.max : 999999;
+      const step = Number(f.step) || 1;
+      const unit = f.unit || '';
+      const unitHTML = unit ? ` <small>${esc(unit)}</small>` : '';
+      control = `<div class="num-stepper" data-field-key="${esc(f.key)}" data-type="number" data-value="${val}" data-min="${min}" data-max="${max}" data-step="${step}" data-unit="${esc(unit)}">` +
+        `<button class="btn step-btn num-btn" type="button" data-delta="-1" aria-label="Decrease">−</button>` +
+        `<span class="num-value editable" role="button" tabindex="0" title="Tap to type a value">${esc(String(val))}${unitHTML}</span>` +
+        `<button class="btn step-btn num-btn" type="button" data-delta="1" aria-label="Increase">+</button></div>`;
+    } else if (f.type === 'text') {
+      const maxLen = f.key === 'short_name' ? 4 : (f.key === 'long_name' ? 39 : 60);
+      const v = f.value === undefined || f.value === null ? '' : String(f.value);
+      control = `<input class="text-input node-text node-input" type="text" readonly data-field-key="${esc(f.key)}" data-type="text" data-maxlen="${maxLen}" value="${esc(v)}">`;
+    } else {
+      control = `<span class="setting-sub">${esc(String(f.value))}</span>`;
+    }
+    return `<div class="setting-row node-field"><div class="node-field-label"><div class="setting-title">${esc(f.label)}</div>${help}</div>${control}</div>`;
+  }
+
+  function nodeSectionCardHTML(sec) {
+    const fields = (sec.fields || []).map(nodeFieldHTML).join('');
+    const help = sec.help ? `<div class="setting-sub section-help">${esc(sec.help)}</div>` : '';
+    const reboot = sec.reboot ? '<div class="banner warn-banner">Saving these settings can restart the node and briefly drop the Bluetooth link.</div>' : '';
+    return `<div class="card node-settings-card" data-section="${esc(sec.id)}">` +
+      `<h3>${esc(sec.title)}</h3>${help}${reboot}` +
+      `<div class="node-fields">${fields}</div>` +
+      `<div class="btn-row node-save-row"><button class="btn primary node-save-btn" type="button" data-section="${esc(sec.id)}">Save</button>` +
+      `<span class="node-save-status" data-status="${esc(sec.id)}"></span></div></div>`;
+  }
+
+  function renderNodeSettings() {
+    const host = els.nodeSettingsHost;
+    if (!host) return;
+    const ns = ui.nodeSettings;
+    if (!ns) {
+      host.innerHTML = '<div class="card"><h3>Meshtastic Node Settings</h3><div class="setting-sub">Loading node settings…</div></div>';
+      return;
+    }
+    if (state && state.link !== 'ready') {
+      const reason = state.link === 'configuring' ? 'Reading the node configuration…' :
+        (state.link === 'connecting' ? 'Connecting to the node…' : 'Connect to a Meshtastic node to view and edit its settings.');
+      host.innerHTML = `<div class="card"><h3>Meshtastic Node Settings</h3><div class="setting-sub">${esc(reason)}</div></div>`;
+      return;
+    }
+    if (!ns.available) {
+      host.innerHTML = `<div class="card"><h3>Meshtastic Node Settings</h3><div class="setting-sub">${esc(ns.reason || 'Connect to a Meshtastic node to view and edit its settings.')}</div></div>`;
+      return;
+    }
+    const sections = ns.sections || [];
+    if (!sections.length) {
+      host.innerHTML = '<div class="card"><h3>Meshtastic Node Settings</h3><div class="setting-sub">This node did not report any configurable settings.</div></div>';
+      return;
+    }
+    const note = '<div class="banner warn-banner node-settings-note">Changes are sent to the node over Bluetooth admin messages. The node usually restarts to apply them, so the link may drop and MeshThing reconnects automatically.</div>';
+    host.innerHTML = note + sections.map(nodeSectionCardHTML).join('');
+  }
+
+  function refreshNodeSettings(force) {
+    if (!state) return;
+    const key = `${state.link}|${state.my_node_num}`;
+    if (!force && ui.nodeSettingsKey === key && (ui.nodeSettings || ui.nodeSettingsLoading)) return;
+    ui.nodeSettingsKey = key;
+    ui.nodeSettingsLoading = true;
+    ui.nodeSettingsSeq = (ui.nodeSettingsSeq || 0) + 1;
+    const seq = ui.nodeSettingsSeq;
+    fetch('/api/node-settings')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((ns) => {
+        if (seq !== ui.nodeSettingsSeq) return;
+        ui.nodeSettingsLoading = false;
+        if (ns) {
+          ui.nodeSettings = ns;
+          if (ui.tab === 'settings') renderNodeSettings();
+        }
+      })
+      .catch(() => {
+        if (seq === ui.nodeSettingsSeq) ui.nodeSettingsLoading = false;
+      });
+  }
+
+  function updateNumberStepper(container, val) {
+    if (!container) return;
+    const min = Number(container.dataset.min);
+    const max = Number(container.dataset.max);
+    let n = Math.round(Number(val) || 0);
+    if (!isNaN(min)) n = Math.max(min, n);
+    if (!isNaN(max)) n = Math.min(max, n);
+    container.dataset.value = String(n);
+    const span = container.querySelector('.num-value');
+    if (span) {
+      const unit = container.dataset.unit || '';
+      span.innerHTML = esc(String(n)) + (unit ? ` <small>${esc(unit)}</small>` : '');
+    }
+  }
+
+  function openNumberStepper(container) {
+    if (!container) return;
+    openFieldKeyboard(container.querySelector('.num-value'), {
+      value: container.dataset.value || '',
+      maxLen: 6,
+      numeric: true,
+      layer: 'num',
+      onDone: (draft) => {
+        if (draft === '') return;
+        const v = parseInt(draft, 10);
+        if (!isNaN(v)) updateNumberStepper(container, v);
+      },
+    });
+  }
+
+  async function saveNodeSection(btn) {
+    if (!btn || btn.disabled) return;
+    const card = btn.closest('.node-settings-card');
+    if (!card) return;
+    const section = card.dataset.section;
+    const values = {};
+    card.querySelectorAll('[data-field-key]').forEach((el) => {
+      const key = el.dataset.fieldKey;
+      const type = el.dataset.type;
+      if (!key) return;
+      if (type === 'toggle') values[key] = el.getAttribute('aria-checked') === 'true';
+      else if (type === 'select') values[key] = parseInt(el.value, 10);
+      else if (type === 'number') values[key] = parseInt(el.dataset.value, 10);
+      else if (type === 'text') values[key] = el.value;
+    });
+    const status = card.querySelector('.node-save-status');
+    const oldText = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = 'Saving…';
+    if (status) { status.textContent = ''; status.classList.remove('error'); }
+    try {
+      const info = await apiPost('/api/node-settings', { section, values });
+      ui.nodeSettings = info;
+      const sec = (info.sections || []).find((x) => x.id === section);
+      if (sec) {
+        const tmp = document.createElement('div');
+        tmp.innerHTML = nodeSectionCardHTML(sec);
+        const fresh = tmp.firstElementChild;
+        if (fresh && card.parentNode) card.parentNode.replaceChild(fresh, card);
+      } else {
+        renderNodeSettings();
+      }
+      if (section === 'lora') {
+        toast('LoRa settings saved — the node may restart', 4000);
+        ui.nodeSettingsKey = '';
+        setTimeout(() => { if (ui.tab === 'settings') refreshNodeSettings(true); }, 2500);
+      } else if (section === 'bluetooth') {
+        toast('Bluetooth settings saved — reconnect may be needed', 4000);
+      } else {
+        toast('Settings saved');
+      }
+    } catch (e) {
+      btn.disabled = false;
+      btn.textContent = oldText;
+      if (status) { status.textContent = e.message || 'Save failed'; status.classList.add('error'); }
+      toast(e.message || 'Could not save node settings', 4500);
+    }
+  }
+
   /* ---------------- state / events ---------------- */
+
+  function processIncoming(next) {
+    const msgs = (next && next.messages) || [];
+    if (!ui.knownMsgIds) {
+      ui.knownMsgIds = new Set(msgs.map((m) => m.id));
+      return;
+    }
+    if (!msgs.length) {
+      if (ui.knownMsgIds.size) ui.unread = {};
+      ui.knownMsgIds = new Set();
+      return;
+    }
+    for (const m of msgs) {
+      if (ui.knownMsgIds.has(m.id)) continue;
+      ui.knownMsgIds.add(m.id);
+      if (m.mine) continue;
+      const key = m.direct ? `dm:${m.from}` : `ch:${m.channel}`;
+      if (ui.tab === 'chats' && ui.thread === key) continue;
+      ui.unread[key] = (Number(ui.unread[key]) || 0) + 1;
+      const where = m.direct ? nodeLabel(m.from) : `# ${channelName(m.channel)}`;
+      const preview = String(m.text || '').replace(/\s+/g, ' ').slice(0, 64);
+      toast(`New message · ${where}: ${preview}`, 4000);
+    }
+    ui.knownMsgIds = new Set(msgs.map((m) => m.id));
+  }
 
   function applyState(next) {
     if (!next) return;
@@ -1118,9 +1593,11 @@
         ui.tab = 'radio';
       }
     }
+    processIncoming(next);
     state = next;
     render();
     if (ui.tab === 'radio') maybeAutoScan();
+    if (ui.tab === 'settings') refreshNodeSettings(false);
   }
 
   function connectEvents() {
@@ -1135,8 +1612,8 @@
   }
 
   function tickClock() {
-    const now = new Date();
-    els.clock.textContent = `${two(now.getHours())}:${two(now.getMinutes())}`;
+    const now = new Date(Date.now() + utcOffsetMs());
+    els.clock.textContent = formatClockDate(now);
     document.querySelectorAll('[data-reltime]').forEach((el) => {
       const ts = Number(el.getAttribute('data-reltime'));
       if (ts) el.textContent = relTime(ts);
@@ -1269,7 +1746,60 @@
 
   els.forgetNodeBtn.addEventListener('click', () => maintenanceTap('forget_node'));
   els.clearHistoryBtn.addEventListener('click', () => maintenanceTap('clear_history'));
+  if (els.restartBtBtn) els.restartBtBtn.addEventListener('click', () => maintenanceTap('restart_bluetooth'));
+  if (els.reloadUiBtn) els.reloadUiBtn.addEventListener('click', () => maintenanceTap('reload_ui'));
   els.rebootBtn.addEventListener('click', () => maintenanceTap('reboot'));
+  if (els.factoryResetBtn) els.factoryResetBtn.addEventListener('click', () => maintenanceTap('factory_reset'));
+
+  if (els.prefScreenTimeout) els.prefScreenTimeout.addEventListener('change', () => {
+    savePrefs({ screen_timeout_secs: parseInt(els.prefScreenTimeout.value, 10) || 0 });
+  });
+  if (els.prefClockFormat) els.prefClockFormat.addEventListener('change', () => {
+    savePrefs({ clock_format: els.prefClockFormat.value });
+  });
+  if (els.prefUtcOffset) els.prefUtcOffset.addEventListener('change', () => {
+    savePrefs({ utc_offset_minutes: parseInt(els.prefUtcOffset.value, 10) || 0 });
+  });
+  if (els.prefKnobReverse) els.prefKnobReverse.addEventListener('change', () => {
+    savePrefs({ knob_reverse: els.prefKnobReverse.value === '1' });
+  });
+  if (els.prefFontScale) els.prefFontScale.addEventListener('change', () => {
+    savePrefs({ font_scale: els.prefFontScale.value });
+  });
+  if (els.prefHistoryLimit) els.prefHistoryLimit.addEventListener('change', () => {
+    savePrefs({ history_limit: parseInt(els.prefHistoryLimit.value, 10) || 1000 });
+  });
+  togglePrefButton(els.prefAutoConnect, 'auto_connect');
+  togglePrefButton(els.prefShowMetadata, 'show_metadata');
+  togglePrefButton(els.prefCompactChat, 'compact_chat');
+
+  if (els.nodeSettingsHost) {
+    els.nodeSettingsHost.addEventListener('click', (e) => {
+      const sw = e.target.closest('.node-switch');
+      if (sw) { setSwitch(sw, sw.getAttribute('aria-checked') !== 'true'); return; }
+      const nb = e.target.closest('.num-btn');
+      if (nb) {
+        const c = nb.closest('.num-stepper');
+        if (c) {
+          const cur = parseInt(c.dataset.value, 10) || 0;
+          const step = parseInt(c.dataset.step, 10) || 1;
+          const delta = parseInt(nb.dataset.delta, 10) || 0;
+          updateNumberStepper(c, cur + delta * step);
+        }
+        return;
+      }
+      const nv = e.target.closest('.num-value');
+      if (nv) { openNumberStepper(nv.closest('.num-stepper')); return; }
+      const ti = e.target.closest('.node-text');
+      if (ti) { openFieldKeyboard(ti, { maxLen: parseInt(ti.dataset.maxlen, 10) || 60 }); return; }
+      const saveBtn = e.target.closest('.node-save-btn');
+      if (saveBtn) { saveNodeSection(saveBtn); return; }
+    });
+  }
+
+  ['pointerdown', 'mousedown', 'touchstart', 'keydown', 'wheel'].forEach((ev) => {
+    window.addEventListener(ev, touchActivity, { passive: true });
+  });
 
   window.addEventListener('keydown', (e) => {
     if (ui.kb) {
@@ -1294,6 +1824,12 @@
 
   /* ---------------- boot ---------------- */
 
+  initUtcOffsetOptions();
+  applyPrefs(ui.prefs, { force: true });
+  fetch('/api/prefs')
+    .then((r) => (r.ok ? r.json() : null))
+    .then((p) => { if (p) applyPrefs(p, {}); })
+    .catch(() => {});
   tickClock();
   setInterval(tickClock, 1000);
   connectEvents();
