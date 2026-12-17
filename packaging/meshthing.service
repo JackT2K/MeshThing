@@ -1,0 +1,20 @@
+[Unit]
+Description=MeshThing - Meshtastic client daemon for the Car Thing
+Documentation=https://github.com/JackT2K/Meshtastic-Car-Thing
+After=bluetooth.target
+Wants=bluetooth.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/meshthing --listen 127.0.0.1:8787 --state-file /var/lib/meshthing/state.json --input-grab
+StateDirectory=meshthing
+Restart=always
+RestartSec=2
+# BlueZ pairing agents and evdev access usually require root (or membership
+# in the bluetooth/video groups). Root is the simplest choice on a dedicated
+# kiosk device.
+# Drop --input-grab from ExecStart if you want Chromium to also see raw key
+# events from the Car Thing's buttons/knob.
+
+[Install]
+WantedBy=multi-user.target

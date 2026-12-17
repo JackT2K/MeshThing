@@ -1,0 +1,725 @@
+package mesh
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math/rand"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	pb "meshthing/internal/pb"
+	"meshthing/internal/transport"
+)
+
+var (
+	// ErrNotReady is returned when sending before the node finished its
+	// configuration handshake.
+	ErrNotReady = errors.New("radio is not ready yet")
+	// ErrEmptyMessage is returned for blank text messages.
+	ErrEmptyMessage = errors.New("message is empty")
+	// ErrMessageTooLong is returned when the UTF-8 payload exceeds 233 bytes.
+	ErrMessageTooLong = fmt.Errorf("message is longer than %d bytes", MaxMessageBytes)
+)
+
+// Options configures a Client.
+type Options struct {
+	Mode     string // "ble" or "mock", shown in the UI
+	OnChange func() // called (outside locks) whenever state may have changed
+	Now      func() time.Time
+}
+
+type pendingAck struct {
+	id     uint32
+	sentAt time.Time
+}
+
+// Client speaks the Meshtastic phone API over a Transport.
+type Client struct {
+	tr   transport.Transport
+	recv <-chan *pb.FromRadio
+	opts Options
+	now  func() time.Time
+
+	mu             sync.Mutex
+	link           string // configuring, ready, disconnected
+	linkErr        string
+	myNum          uint32
+	firmware       string
+	region         string
+	modemPreset    string
+	role           string
+	hopLimit       uint32
+	channels       map[int32]Channel
+	nodes          map[uint32]*Node
+	msgs           []Message
+	pending        map[uint32]*pendingAck
+	configID       uint32
+	lastConfigReq  time.Time
+	configAttempts int
+	packetSeq      uint32
+	rng            *rand.Rand
+}
+
+const (
+	maxStoredMessages = 400
+	configRetryEvery  = 4 * time.Second
+	maxConfigAttempts = 8
+	ackTimeout        = 25 * time.Second
+)
+
+// New creates a Client bound to an already connected transport.
+func New(tr transport.Transport, opts Options) *Client {
+	if opts.Mode == "" {
+		opts.Mode = "ble"
+	}
+	if opts.Now == nil {
+		opts.Now = time.Now
+	}
+	return &Client{
+		tr:        tr,
+		recv:      tr.Recv(),
+		opts:      opts,
+		now:       opts.Now,
+		link:      "configuring",
+		channels:  map[int32]Channel{},
+		nodes:     map[uint32]*Node{},
+		pending:   map[uint32]*pendingAck{},
+		rng:       rand.New(rand.NewSource(time.Now().UnixNano())),
+		hopLimit:  3,
+		configID:  0,
+		packetSeq: 0,
+	}
+}
+
+func (c *Client) changed() {
+	if c.opts.OnChange != nil {
+		c.opts.OnChange()
+	}
+}
+
+// Ready reports whether the configuration handshake completed.
+func (c *Client) Ready() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.link == "ready"
+}
+
+// Run drives the session until ctx is cancelled or the transport closes.
+// It always sends the WantConfig request first, retrying until the node
+// answers with ConfigCompleteId, then keeps the link alive with heartbeats.
+func (c *Client) Run(ctx context.Context) error {
+	c.mu.Lock()
+	c.link = "configuring"
+	c.mu.Unlock()
+	if err := c.startConfig(); err != nil {
+		return c.failLink(err)
+	}
+	c.changed()
+
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	heartbeat := time.NewTicker(30 * time.Second)
+	defer heartbeat.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			_ = c.tr.Send(&pb.ToRadio{PayloadVariant: &pb.ToRadio_Disconnect{Disconnect: true}})
+			c.setLink("disconnected", "")
+			c.changed()
+			return ctx.Err()
+		case fr, ok := <-c.recv:
+			if !ok {
+				return c.failLink(errors.New("node disconnected"))
+			}
+			c.handleFromRadio(fr)
+			c.changed()
+		case <-ticker.C:
+			changed, err := c.tick()
+			if err != nil {
+				return c.failLink(err)
+			}
+			if changed {
+				c.changed()
+			}
+		case <-heartbeat.C:
+			if c.Ready() {
+				// Keeps serial/Bluetooth connections from idling out; new
+				// firmware understands Heartbeat, old firmware ignores it.
+				_ = c.tr.Send(&pb.ToRadio{PayloadVariant: &pb.ToRadio_Heartbeat{Heartbeat: &pb.Heartbeat{}}})
+			}
+		}
+	}
+}
+
+func (c *Client) setLink(link, errMsg string) {
+	c.mu.Lock()
+	c.link = link
+	c.linkErr = errMsg
+	c.mu.Unlock()
+}
+
+func (c *Client) failLink(err error) error {
+	c.setLink("disconnected", err.Error())
+	if c.opts.OnChange != nil {
+		c.opts.OnChange()
+	}
+	return err
+}
+
+func (c *Client) startConfig() error {
+	c.mu.Lock()
+	id := c.rng.Uint32()
+	if id == 0 {
+		id = 1
+	}
+	c.configID = id
+	c.configAttempts++
+	c.lastConfigReq = c.now()
+	c.mu.Unlock()
+	return c.tr.Send(&pb.ToRadio{PayloadVariant: &pb.ToRadio_WantConfigId{WantConfigId: id}})
+}
+
+func (c *Client) tick() (bool, error) {
+	now := c.now()
+
+	c.mu.Lock()
+	link := c.link
+	lastReq := c.lastConfigReq
+	attempts := c.configAttempts
+	c.mu.Unlock()
+
+	if link != "ready" {
+		if now.Sub(lastReq) >= configRetryEvery {
+			if attempts >= maxConfigAttempts {
+				return false, errors.New("timed out waiting for the node to send its configuration")
+			}
+			if err := c.startConfig(); err != nil {
+				return false, err
+			}
+			return true, nil
+		}
+	}
+
+	changed := false
+	c.mu.Lock()
+	for id, p := range c.pending {
+		if now.Sub(p.sentAt) < ackTimeout {
+			continue
+		}
+		if m := c.findMsgLocked(id); m != nil && m.Mine && m.Status != "delivered" && m.Status != "failed" {
+			m.Status = "no_ack"
+			m.StatusDetail = ""
+			changed = true
+		}
+		delete(c.pending, id)
+	}
+	c.mu.Unlock()
+	return changed, nil
+}
+
+func (c *Client) handleFromRadio(fr *pb.FromRadio) {
+	if fr == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	switch v := fr.PayloadVariant.(type) {
+	case *pb.FromRadio_MyInfo:
+		if mi := v.MyInfo; mi != nil {
+			c.myNum = mi.MyNodeNum
+			if mi.PioEnv != "" {
+				c.firmware = mi.PioEnv
+			}
+			if c.myNum != 0 {
+				_ = c.ensureNodeLocked(c.myNum)
+			}
+		}
+	case *pb.FromRadio_NodeInfo:
+		c.applyNodeInfoLocked(v.NodeInfo)
+	case *pb.FromRadio_Channel:
+		c.applyChannelLocked(v.Channel)
+	case *pb.FromRadio_Config:
+		c.applyConfigLocked(v.Config)
+	case *pb.FromRadio_ConfigCompleteId:
+		if v.ConfigCompleteId == c.configID && c.link != "ready" {
+			c.link = "ready"
+			c.linkErr = ""
+		}
+	case *pb.FromRadio_Packet:
+		c.handlePacketLocked(v.Packet)
+	case *pb.FromRadio_QueueStatus, *pb.FromRadio_LogRecord, *pb.FromRadio_ModuleConfig,
+		*pb.FromRadio_Metadata, *pb.FromRadio_DeviceuiConfig, *pb.FromRadio_Rebooted,
+		*pb.FromRadio_MqttClientProxyMessage, *pb.FromRadio_XmodemPacket:
+		// Not needed by this client.
+	}
+}
+
+func (c *Client) ensureNodeLocked(num uint32) *Node {
+	if n, ok := c.nodes[num]; ok {
+		return n
+	}
+	n := &Node{
+		Num:       num,
+		UserID:    fmt.Sprintf("!%08x", num),
+		LongName:  fmt.Sprintf("!%08x", num),
+		ShortName: fmt.Sprintf("%04X", num&0xFFFF),
+		HopsAway:  -1,
+		IsSelf:    num == c.myNum,
+	}
+	c.nodes[num] = n
+	return n
+}
+
+func (c *Client) applyNodeInfoLocked(n *pb.NodeInfo) {
+	if n == nil || n.Num == 0 {
+		return
+	}
+	node := c.ensureNodeLocked(n.Num)
+	c.applyUserLocked(node, n.GetUser())
+	if pos := n.GetPosition(); pos != nil {
+		applyPosition(node, pos)
+	}
+	if dm := n.GetDeviceMetrics(); dm != nil {
+		applyMetrics(node, dm)
+	}
+	node.Snr = n.Snr
+	if n.LastHeard != 0 {
+		node.LastHeard = n.LastHeard
+	}
+	node.HopsAway = int32(n.GetHopsAway())
+	node.ViaMqtt = n.ViaMqtt
+	node.IsFavorite = n.IsFavorite
+	node.IsSelf = n.Num == c.myNum
+}
+
+func (c *Client) applyUserLocked(node *Node, u *pb.User) {
+	if u == nil {
+		return
+	}
+	if u.LongName != "" {
+		node.LongName = u.LongName
+	}
+	if u.ShortName != "" {
+		node.ShortName = u.ShortName
+	}
+	if u.Id != "" {
+		node.UserID = u.Id
+	}
+	if name, ok := pb.HardwareModel_name[int32(u.HwModel)]; ok && u.HwModel != 0 {
+		node.HwModel = name
+	}
+	if name, ok := pb.Config_DeviceConfig_Role_name[int32(u.Role)]; ok {
+		node.Role = cleanEnum(name, "")
+	}
+}
+
+func applyPosition(node *Node, pos *pb.Position) {
+	if pos == nil {
+		return
+	}
+	latI, lonI := pos.GetLatitudeI(), pos.GetLongitudeI()
+	if latI != 0 || lonI != 0 {
+		lat := float64(latI) / 1e7
+		lon := float64(lonI) / 1e7
+		node.Latitude = &lat
+		node.Longitude = &lon
+	}
+	if alt := pos.GetAltitude(); alt != 0 {
+		node.Altitude = &alt
+	}
+}
+
+func applyMetrics(node *Node, dm *pb.DeviceMetrics) {
+	if dm == nil {
+		return
+	}
+	if bl := dm.GetBatteryLevel(); bl != 0 {
+		b := int(bl)
+		node.Battery = &b
+	}
+	if v := dm.GetVoltage(); v != 0 {
+		node.Voltage = v
+	}
+}
+
+func (c *Client) applyChannelLocked(ch *pb.Channel) {
+	if ch == nil {
+		return
+	}
+	if ch.Role == pb.Channel_DISABLED {
+		delete(c.channels, ch.Index)
+		return
+	}
+	name := ""
+	if s := ch.GetSettings(); s != nil {
+		name = s.Name
+	}
+	primary := ch.Role == pb.Channel_PRIMARY || ch.Index == 0
+	if name == "" {
+		if primary {
+			name = "Primary"
+		} else {
+			name = fmt.Sprintf("Channel %d", ch.Index+1)
+		}
+	}
+	role := "secondary"
+	if primary {
+		role = "primary"
+	}
+	c.channels[ch.Index] = Channel{Index: ch.Index, Name: name, Role: role, Primary: primary}
+}
+
+func (c *Client) applyConfigLocked(cfg *pb.Config) {
+	if cfg == nil {
+		return
+	}
+	if l := cfg.GetLora(); l != nil {
+		if l.HopLimit > 0 {
+			c.hopLimit = l.HopLimit
+		}
+		c.region = cleanEnum(pb.Config_LoRaConfig_RegionCode_name[int32(l.Region)], "REGION_")
+		if l.UsePreset {
+			c.modemPreset = cleanEnum(pb.Config_LoRaConfig_ModemPreset_name[int32(l.ModemPreset)], "")
+		} else {
+			c.modemPreset = "custom"
+		}
+	}
+	if d := cfg.GetDevice(); d != nil {
+		c.role = cleanEnum(pb.Config_DeviceConfig_Role_name[int32(d.Role)], "")
+	}
+}
+
+func cleanEnum(name, prefix string) string {
+	name = strings.TrimPrefix(name, prefix)
+	name = strings.ReplaceAll(name, "_", " ")
+	if name == "UNSET" {
+		return ""
+	}
+	return name
+}
+
+func (c *Client) handlePacketLocked(p *pb.MeshPacket) {
+	if p == nil {
+		return
+	}
+	dec := p.GetDecoded()
+	if dec == nil {
+		// Encrypted packets that are not addressed to us cannot be decoded by
+		// the phone API. The node only forwards decrypted traffic for us.
+		return
+	}
+	now := c.now()
+	from := p.From
+
+	switch dec.Portnum {
+	case pb.PortNum_TEXT_MESSAGE_APP:
+		c.handleTextLocked(p, dec, now)
+	case pb.PortNum_ROUTING_APP:
+		c.handleRoutingLocked(p, dec)
+	case pb.PortNum_NODEINFO_APP:
+		var u pb.User
+		if err := proto.Unmarshal(dec.Payload, &u); err != nil || from == 0 {
+			return
+		}
+		node := c.ensureNodeLocked(from)
+		node.LastHeard = uint32(now.Unix())
+		c.applyUserLocked(node, &u)
+	case pb.PortNum_POSITION_APP:
+		var pos pb.Position
+		if err := proto.Unmarshal(dec.Payload, &pos); err != nil || from == 0 {
+			return
+		}
+		node := c.ensureNodeLocked(from)
+		applyPosition(node, &pos)
+		node.LastHeard = uint32(now.Unix())
+	case pb.PortNum_TELEMETRY_APP:
+		var tel pb.Telemetry
+		if err := proto.Unmarshal(dec.Payload, &tel); err != nil || from == 0 {
+			return
+		}
+		if dm := tel.GetDeviceMetrics(); dm != nil {
+			node := c.ensureNodeLocked(from)
+			applyMetrics(node, dm)
+			node.LastHeard = uint32(now.Unix())
+		}
+	}
+}
+
+func (c *Client) handleTextLocked(p *pb.MeshPacket, dec *pb.Data, now time.Time) {
+	from, to := p.From, p.To
+	text := string(dec.Payload)
+	if strings.TrimSpace(text) == "" {
+		return
+	}
+	if from == 0 {
+		return
+	}
+	// Ignore echoes of messages we sent ourselves; they are already stored
+	// locally with delivery status.
+	if from == c.myNum && c.findMsgLocked(p.Id) != nil {
+		return
+	}
+	broadcast := to == BroadcastAddr || to == 0
+	if !broadcast && to != c.myNum && from != c.myNum {
+		return
+	}
+	// Drop duplicates (same sender and packet id) from retransmissions.
+	if p.Id != 0 {
+		for i := range c.msgs {
+			if c.msgs[i].ID == p.Id && c.msgs[i].From == from {
+				return
+			}
+		}
+	}
+	ts := now.Unix()
+	if p.RxTime != nil && *p.RxTime > 0 {
+		ts = int64(*p.RxTime)
+	}
+	msg := Message{
+		ID:      p.Id,
+		From:    from,
+		To:      to,
+		Channel: p.Channel,
+		Text:    text,
+		Time:    ts,
+		RxSnr:   p.RxSnr,
+		Hops:    hopsFromPacket(p),
+		Direct:  !broadcast,
+		Mine:    from == c.myNum,
+	}
+	c.appendMsgLocked(msg)
+	if from != c.myNum {
+		node := c.ensureNodeLocked(from)
+		node.LastHeard = uint32(now.Unix())
+	}
+}
+
+func hopsFromPacket(p *pb.MeshPacket) *int32 {
+	if p.HopStart == 0 {
+		return nil
+	}
+	h := int32(p.HopStart) - int32(p.HopLimit)
+	if h < 0 {
+		h = 0
+	}
+	return &h
+}
+
+func (c *Client) handleRoutingLocked(p *pb.MeshPacket, dec *pb.Data) {
+	var routing pb.Routing
+	if err := proto.Unmarshal(dec.Payload, &routing); err != nil {
+		return
+	}
+	reqID := dec.RequestId
+	if reqID == 0 {
+		reqID = dec.ReplyId
+	}
+	if reqID == 0 {
+		reqID = p.Id
+	}
+	if reqID == 0 {
+		return
+	}
+	errCode := routing.GetErrorReason()
+	if errCode == pb.Routing_NONE {
+		c.setMsgStatusLocked(reqID, "delivered", "")
+	} else {
+		detail := strings.ToLower(strings.ReplaceAll(errCode.String(), "_", " "))
+		c.setMsgStatusLocked(reqID, "failed", detail)
+	}
+	delete(c.pending, reqID)
+}
+
+func (c *Client) findMsgLocked(id uint32) *Message {
+	if id == 0 {
+		return nil
+	}
+	for i := len(c.msgs) - 1; i >= 0; i-- {
+		if c.msgs[i].ID == id {
+			return &c.msgs[i]
+		}
+	}
+	return nil
+}
+
+func (c *Client) setMsgStatusLocked(id uint32, status, detail string) {
+	m := c.findMsgLocked(id)
+	if m == nil || !m.Mine {
+		return
+	}
+	// Never downgrade a confirmed delivery.
+	if m.Status == "delivered" && status != "delivered" {
+		return
+	}
+	m.Status = status
+	m.StatusDetail = detail
+}
+
+func (c *Client) appendMsgLocked(msg Message) {
+	c.msgs = append(c.msgs, msg)
+	if len(c.msgs) > maxStoredMessages {
+		c.msgs = append([]Message(nil), c.msgs[len(c.msgs)-maxStoredMessages:]...)
+	}
+}
+
+func (c *Client) nextPacketIDLocked() uint32 {
+	for i := 0; i < 16; i++ {
+		// Same scheme as the official Python client: a 10-bit counter in the
+		// low bits and 22 random bits above it.
+		c.packetSeq = (c.packetSeq + 1) & 0x3FF
+		id := c.packetSeq | ((c.rng.Uint32() & 0x3FFFFF) << 10)
+		if id == 0 {
+			continue
+		}
+		if _, busy := c.pending[id]; busy {
+			continue
+		}
+		if c.findMsgLocked(id) != nil {
+			continue
+		}
+		return id
+	}
+	c.packetSeq = (c.packetSeq + 1) & 0x3FF
+	return c.packetSeq
+}
+
+// SendText sends a text message either to a channel (req.Dest == 0 or
+// BroadcastAddr) or as a direct message to req.Dest. Direct messages are
+// always acknowledged by the destination node and sent on the primary channel.
+func (c *Client) SendText(req SendRequest) (uint32, error) {
+	text := strings.TrimSpace(req.Text)
+	if text == "" {
+		return 0, ErrEmptyMessage
+	}
+	if len([]byte(text)) > MaxMessageBytes {
+		return 0, ErrMessageTooLong
+	}
+	now := c.now()
+
+	c.mu.Lock()
+	if c.link != "ready" {
+		c.mu.Unlock()
+		return 0, ErrNotReady
+	}
+	to := req.Dest
+	channel := req.Channel
+	direct := to != 0 && to != BroadcastAddr
+	if direct {
+		if to == c.myNum {
+			c.mu.Unlock()
+			return 0, errors.New("cannot send a direct message to this node")
+		}
+		channel = 0 // Meshtastic direct messages go over the primary channel
+	} else {
+		to = BroadcastAddr
+		c.ensurePrimaryChannelLocked()
+		if _, ok := c.channels[int32(channel)]; !ok {
+			c.mu.Unlock()
+			return 0, fmt.Errorf("unknown channel %d", channel)
+		}
+	}
+	wantAck := direct || req.WantAck
+	hopLimit := c.hopLimit
+	if hopLimit == 0 {
+		hopLimit = 3
+	}
+	id := c.nextPacketIDLocked()
+	pkt := &pb.MeshPacket{
+		To:       to,
+		Channel:  channel,
+		Id:       id,
+		WantAck:  wantAck,
+		HopLimit: hopLimit,
+		Priority: pb.MeshPacket_RELIABLE,
+		PayloadVariant: &pb.MeshPacket_Decoded{Decoded: &pb.Data{
+			Portnum: pb.PortNum_TEXT_MESSAGE_APP,
+			Payload: []byte(text),
+		}},
+	}
+	c.appendMsgLocked(Message{
+		ID:      id,
+		From:    c.myNum,
+		To:      to,
+		Channel: channel,
+		Text:    text,
+		Time:    now.Unix(),
+		Direct:  direct,
+		Mine:    true,
+		Status:  "sending",
+	})
+	if wantAck {
+		c.pending[id] = &pendingAck{id: id, sentAt: now}
+	}
+	c.mu.Unlock()
+
+	err := c.tr.Send(&pb.ToRadio{PayloadVariant: &pb.ToRadio_Packet{Packet: pkt}})
+
+	c.mu.Lock()
+	if err != nil {
+		c.setMsgStatusLocked(id, "failed", err.Error())
+		delete(c.pending, id)
+	} else if m := c.findMsgLocked(id); m != nil && m.Status == "sending" {
+		m.Status = "sent"
+	}
+	c.mu.Unlock()
+	c.changed()
+	return id, err
+}
+
+func (c *Client) ensurePrimaryChannelLocked() {
+	if _, ok := c.channels[0]; !ok {
+		c.channels[0] = Channel{Index: 0, Name: "Primary", Role: "primary", Primary: true}
+	}
+}
+
+// Snapshot returns a deep-enough copy of the current state for JSON encoding.
+func (c *Client) Snapshot() State {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	st := State{
+		Mode:            c.opts.Mode,
+		Link:            c.link,
+		LinkError:       c.linkErr,
+		MyNodeNum:       c.myNum,
+		Firmware:        c.firmware,
+		Region:          c.region,
+		ModemPreset:     c.modemPreset,
+		HopLimit:        c.hopLimit,
+		Role:            c.role,
+		MaxMessageBytes: MaxMessageBytes,
+	}
+
+	c.ensurePrimaryChannelLocked()
+	channels := make([]Channel, 0, len(c.channels))
+	for _, ch := range c.channels {
+		channels = append(channels, ch)
+	}
+	sort.Slice(channels, func(i, j int) bool { return channels[i].Index < channels[j].Index })
+	st.Channels = channels
+
+	nodes := make([]Node, 0, len(c.nodes))
+	for _, n := range c.nodes {
+		cp := *n
+		nodes = append(nodes, cp)
+	}
+	sort.SliceStable(nodes, func(i, j int) bool {
+		if nodes[i].IsSelf != nodes[j].IsSelf {
+			return nodes[i].IsSelf
+		}
+		if nodes[i].LastHeard != nodes[j].LastHeard {
+			return nodes[i].LastHeard > nodes[j].LastHeard
+		}
+		return nodes[i].Num < nodes[j].Num
+	})
+	st.Nodes = nodes
+	st.Messages = append([]Message(nil), c.msgs...)
+	return st
+}

@@ -1,0 +1,191 @@
+// Package server exposes the kiosk web UI and a small JSON/SSE API.
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"time"
+
+	"meshthing/internal/bus"
+	"meshthing/internal/mesh"
+	"meshthing/internal/transport"
+	"meshthing/web"
+)
+
+// Backend is implemented by *app.App.
+type Backend interface {
+	State() mesh.State
+	SendText(req mesh.SendRequest) (uint32, error)
+	Connect(address, pin string) error
+	Disconnect() error
+	Scan(ctx context.Context, timeout time.Duration) ([]transport.DeviceInfo, error)
+}
+
+// Server wires HTTP handlers to a Backend and the event bus.
+type Server struct {
+	backend Backend
+	bus     *bus.Bus
+	log     *slog.Logger
+	mux     *http.ServeMux
+}
+
+// New builds the HTTP server.
+func New(backend Backend, b *bus.Bus, log *slog.Logger) *Server {
+	if log == nil {
+		log = slog.Default()
+	}
+	s := &Server{backend: backend, bus: b, log: log, mux: http.NewServeMux()}
+	s.routes()
+	return s
+}
+
+// Handler returns the root HTTP handler.
+func (s *Server) Handler() http.Handler { return s.mux }
+
+func (s *Server) routes() {
+	static := http.FileServer(http.FS(web.FS))
+	s.mux.Handle("GET /", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		static.ServeHTTP(w, r)
+	}))
+	s.mux.HandleFunc("GET /api/state", s.handleState)
+	s.mux.HandleFunc("GET /api/events", s.handleEvents)
+	s.mux.HandleFunc("POST /api/send", s.handleSend)
+	s.mux.HandleFunc("POST /api/connect", s.handleConnect)
+	s.mux.HandleFunc("POST /api/disconnect", s.handleDisconnect)
+	s.mux.HandleFunc("GET /api/scan", s.handleScan)
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeErr(w http.ResponseWriter, status int, err error) {
+	writeJSON(w, status, map[string]string{"error": err.Error()})
+}
+
+func decodeJSON(r *http.Request, v any) error {
+	defer r.Body.Close()
+	dec := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 64<<10))
+	return dec.Decode(v)
+}
+
+func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.backend.State())
+}
+
+func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		writeErr(w, http.StatusInternalServerError, errors.New("streaming unsupported"))
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Type", "text/event-stream")
+	h.Set("Cache-Control", "no-store")
+	h.Set("Connection", "keep-alive")
+	h.Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+
+	ch, cancel := s.bus.Subscribe()
+	defer cancel()
+
+	sendState := func() {
+		data, err := json.Marshal(map[string]any{"type": "state", "state": s.backend.State()})
+		if err == nil {
+			fmt.Fprintf(w, "data: %s\n\n", data)
+			flusher.Flush()
+		}
+	}
+	sendState()
+
+	keepalive := time.NewTicker(15 * time.Second)
+	defer keepalive.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case msg, ok := <-ch:
+			if !ok {
+				return
+			}
+			fmt.Fprintf(w, "data: %s\n\n", msg)
+			flusher.Flush()
+		case <-keepalive.C:
+			fmt.Fprint(w, ": keepalive\n\n")
+			flusher.Flush()
+		}
+	}
+}
+
+func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
+	var req mesh.SendRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("invalid JSON: %w", err))
+		return
+	}
+	id, err := s.backend.SendText(req)
+	if err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, mesh.ErrNotReady) {
+			status = http.StatusServiceUnavailable
+		}
+		writeErr(w, status, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"id": id})
+}
+
+func (s *Server) handleConnect(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Address string `json:"address"`
+		Pin     string `json:"pin"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("invalid JSON: %w", err))
+		return
+	}
+	if err := s.backend.Connect(req.Address, req.Pin); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleDisconnect(w http.ResponseWriter, r *http.Request) {
+	if err := s.backend.Disconnect(); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleScan(w http.ResponseWriter, r *http.Request) {
+	timeout := 6 * time.Second
+	if v := r.URL.Query().Get("timeout"); v != "" {
+		if secs, err := strconv.ParseFloat(v, 64); err == nil && secs > 0 && secs <= 25 {
+			timeout = time.Duration(secs * float64(time.Second))
+		}
+	}
+	devices, err := s.backend.Scan(r.Context(), timeout)
+	if err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			status = http.StatusGatewayTimeout
+		}
+		writeErr(w, status, err)
+		return
+	}
+	if devices == nil {
+		devices = []transport.DeviceInfo{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"devices": devices})
+}

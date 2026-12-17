@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=800, initial-scale=1, user-scalable=no">
+  <title>MeshThing</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div id="app">
+    <header class="topbar">
+      <div class="brand">MESH<span>THING</span></div>
+      <button class="link-badge" id="linkBadge" type="button" title="Open Radio">
+        <span class="dot"></span><span id="linkText">OFFLINE</span>
+      </button>
+      <div class="me" id="meInfo">Not connected</div>
+      <div class="clock" id="clock">--:--</div>
+    </header>
+
+    <main id="main">
+      <section class="view" id="view-chats">
+        <div class="chats">
+          <aside class="threads" id="threads"></aside>
+          <div class="thread-pane">
+            <div class="thread-head" id="threadHead"></div>
+            <div class="messages" id="messages"></div>
+            <div class="composer">
+              <div class="composer-box placeholder" id="composerBox">Message…</div>
+              <div class="char-count" id="charCount"></div>
+              <button class="send-btn" id="sendBtn" type="button" title="Send">SEND</button>
+            </div>
+            <input id="composerInput" class="hidden-input" type="text" autocomplete="off"
+                   autocorrect="off" autocapitalize="sentences" spellcheck="false"
+                   inputmode="none" aria-label="Message text" tabindex="-1">
+          </div>
+        </div>
+      </section>
+
+      <section class="view hidden" id="view-nodes">
+        <div class="nodes" id="nodesList"></div>
+      </section>
+
+      <section class="view hidden" id="view-radio">
+        <div class="radio">
+          <div class="card" id="radioConnCard">
+            <h3>Connection</h3>
+            <div id="radioConnStatus"></div>
+            <div id="radioBleControls">
+              <div class="field-row">
+                <div class="field">
+                  <label for="addrInput">Node address</label>
+                  <input id="addrInput" type="text" autocomplete="off" autocorrect="off"
+                         autocapitalize="characters" spellcheck="false" inputmode="none"
+                         placeholder="AA:BB:CC:DD:EE:FF">
+                </div>
+                <div class="field pin-field">
+                  <label for="pinInput">PIN</label>
+                  <input id="pinInput" type="text" autocomplete="off" autocorrect="off"
+                         autocapitalize="off" spellcheck="false" inputmode="none"
+                         placeholder="123456" maxlength="6">
+                </div>
+              </div>
+              <div class="btn-row">
+                <button class="btn" id="scanBtn" type="button">Scan</button>
+                <button class="btn primary" id="connectBtn" type="button">Connect</button>
+                <button class="btn danger" id="disconnectBtn" type="button">Disconnect</button>
+              </div>
+              <div class="hint" id="scanMsg"></div>
+              <div class="scan-results" id="scanResults"></div>
+            </div>
+            <div id="radioMockNote" class="banner hidden">
+              <b>Mock mode.</b> A simulated Meshtastic node is running inside the daemon, so you can try chats,
+              nodes and delivery status without a radio. Start <code>meshthing</code> without <code>--mock</code>
+              to use Bluetooth LE.
+            </div>
+          </div>
+
+          <div class="card" id="radioNodeCard">
+            <h3>Node</h3>
+            <div id="radioNodeInfo"></div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <nav class="tabbar">
+      <button class="tab active" data-tab="chats" type="button"><span>Chats</span><kbd>1</kbd></button>
+      <button class="tab" data-tab="nodes" type="button"><span>Nodes</span><kbd>2</kbd></button>
+      <button class="tab" data-tab="radio" type="button"><span>Radio</span><kbd>3</kbd></button>
+      <div class="tab-status" id="tabStatus"></div>
+    </nav>
+
+    <div class="keyboard hidden" id="keyboard">
+      <div class="kb-top">
+        <div class="kb-draft" id="kbDraft"></div>
+        <div class="kb-count" id="kbCount"></div>
+        <button class="kb-action" id="kbAction" type="button">Send</button>
+        <button class="kb-close" id="kbClose" type="button">Close</button>
+      </div>
+      <div class="kb-rows" id="kbRows"></div>
+    </div>
+
+    <div class="toast hidden" id="toast"></div>
+  </div>
+  <script src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,477 @@
+// Package app supervises the BLE/mock connection lifecycle and exposes the
+// backend used by the HTTP server and kiosk UI.
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"meshthing/internal/bus"
+	"meshthing/internal/mesh"
+	"meshthing/internal/transport"
+)
+
+// Config holds startup options for the supervisor.
+type Config struct {
+	Mock        bool
+	AdapterID   string
+	Address     string
+	Pin         string
+	BTName      string
+	ScanTimeout time.Duration
+	// StateFile, when set, remembers the last BLE address/PIN so the daemon
+	// reconnects after a reboot (useful for a kiosk appliance). An explicit
+	// Address flag always wins over the stored value.
+	StateFile string
+}
+
+type persistedState struct {
+	Address string `json:"address"`
+	Pin     string `json:"pin,omitempty"`
+}
+
+func loadPersistedState(path string) (persistedState, bool) {
+	if strings.TrimSpace(path) == "" {
+		return persistedState{}, false
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return persistedState{}, false
+	}
+	var st persistedState
+	if err := json.Unmarshal(data, &st); err != nil {
+		return persistedState{}, false
+	}
+	st.Address = strings.ToUpper(strings.TrimSpace(st.Address))
+	if _, err := net.ParseMAC(st.Address); err != nil {
+		return persistedState{}, false
+	}
+	return st, true
+}
+
+// App owns the current Meshtastic client session and reconnects as needed.
+type App struct {
+	cfg Config
+	bus *bus.Bus
+	log *slog.Logger
+
+	mu      sync.Mutex
+	target  string // MAC address, "mock", or ""
+	pin     string
+	paused  bool // set by Disconnect in mock mode
+	link    string
+	linkErr string
+	client  *mesh.Client
+	cancel  context.CancelFunc
+
+	dirty chan struct{}
+	wake  chan struct{}
+}
+
+// New creates an App. Call Run to start supervising connections.
+func New(cfg Config, b *bus.Bus, log *slog.Logger) *App {
+	if cfg.AdapterID == "" {
+		cfg.AdapterID = "hci0"
+	}
+	if cfg.Pin == "" {
+		cfg.Pin = "123456"
+	}
+	if cfg.BTName == "" {
+		cfg.BTName = "MeshThing"
+	}
+	if cfg.ScanTimeout <= 0 {
+		cfg.ScanTimeout = transport.ScanTimeout
+	}
+	if log == nil {
+		log = slog.Default()
+	}
+	a := &App{
+		cfg:   cfg,
+		bus:   b,
+		log:   log,
+		pin:   cfg.Pin,
+		link:  "disconnected",
+		dirty: make(chan struct{}, 1),
+		wake:  make(chan struct{}, 1),
+	}
+	if cfg.Mock {
+		a.target = "mock"
+	} else {
+		a.target = strings.ToUpper(strings.TrimSpace(cfg.Address))
+		if a.target == "" {
+			if st, ok := loadPersistedState(cfg.StateFile); ok {
+				a.target = st.Address
+				if pin := strings.TrimSpace(st.Pin); pin != "" {
+					a.pin = pin
+				}
+			}
+		}
+	}
+	return a
+}
+
+func (a *App) persistState(address, pin string) {
+	if a.cfg.Mock || strings.TrimSpace(a.cfg.StateFile) == "" {
+		return
+	}
+	data, err := json.MarshalIndent(persistedState{Address: address, Pin: pin}, "", "  ")
+	if err != nil {
+		return
+	}
+	if dir := filepath.Dir(a.cfg.StateFile); dir != "" && dir != "." {
+		_ = os.MkdirAll(dir, 0o755)
+	}
+	if err := os.WriteFile(a.cfg.StateFile, data, 0o600); err != nil {
+		a.log.Warn("could not persist connection settings", "path", a.cfg.StateFile, "err", err)
+	}
+}
+
+func (a *App) mode() string {
+	if a.cfg.Mock {
+		return "mock"
+	}
+	return "ble"
+}
+
+func (a *App) notify() {
+	select {
+	case a.dirty <- struct{}{}:
+	default:
+	}
+}
+
+func (a *App) wakeup() {
+	select {
+	case a.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (a *App) setLink(link, errMsg string) {
+	a.mu.Lock()
+	if a.link == link && a.linkErr == errMsg {
+		a.mu.Unlock()
+		return
+	}
+	a.link = link
+	a.linkErr = errMsg
+	a.mu.Unlock()
+	a.notify()
+}
+
+// State returns the full UI snapshot, combining supervisor link state with the
+// active client's mesh state.
+func (a *App) State() mesh.State {
+	a.mu.Lock()
+	client := a.client
+	link := a.link
+	linkErr := a.linkErr
+	target := a.target
+	a.mu.Unlock()
+
+	var st mesh.State
+	if client != nil {
+		st = client.Snapshot()
+	} else {
+		st = mesh.State{
+			Channels: []mesh.Channel{{Index: 0, Name: "Primary", Role: "primary", Primary: true}},
+			Nodes:    []mesh.Node{},
+			Messages: []mesh.Message{},
+		}
+	}
+	st.Mode = a.mode()
+	st.Link = link
+	if st.Link == "" {
+		st.Link = "disconnected"
+	}
+	if st.Link == "configuring" && client != nil && client.Ready() {
+		st.Link = "ready"
+	}
+	st.LinkError = linkErr
+	if st.Mode == "mock" {
+		st.TargetAddr = ""
+	} else {
+		st.TargetAddr = target
+	}
+	if st.Channels == nil {
+		st.Channels = []mesh.Channel{}
+	}
+	if len(st.Channels) == 0 {
+		st.Channels = []mesh.Channel{{Index: 0, Name: "Primary", Role: "primary", Primary: true}}
+	}
+	if st.Nodes == nil {
+		st.Nodes = []mesh.Node{}
+	}
+	if st.Messages == nil {
+		st.Messages = []mesh.Message{}
+	}
+	return st
+}
+
+func (a *App) sessionParams() (mock bool, target, pin string, paused bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.cfg.Mock, a.target, a.pin, a.paused
+}
+
+// Run supervises the connection until ctx is cancelled.
+func (a *App) Run(ctx context.Context) error {
+	go a.publishLoop(ctx)
+	defer a.setLink("disconnected", "")
+
+	for {
+		if ctx.Err() != nil {
+			return nil
+		}
+		// Discard a wake token left over from a previous iteration.
+		select {
+		case <-a.wake:
+		default:
+		}
+
+		mock, target, pin, paused := a.sessionParams()
+		if mock {
+			if paused {
+				a.setLink("disconnected", "")
+				if !a.wait(ctx, 0) {
+					return nil
+				}
+				continue
+			}
+			sctx, cancel := context.WithCancel(ctx)
+			a.mu.Lock()
+			a.cancel = cancel
+			a.mu.Unlock()
+			a.serve(ctx, sctx, transport.NewMock(), "mock")
+			cancel()
+			if ctx.Err() != nil {
+				return nil
+			}
+			continue
+		}
+
+		if target == "" {
+			a.setLink("disconnected", "")
+			if !a.wait(ctx, 0) {
+				return nil
+			}
+			continue
+		}
+
+		a.setLink("connecting", "")
+		sctx, cancel := context.WithCancel(ctx)
+		a.mu.Lock()
+		a.cancel = cancel
+		a.mu.Unlock()
+
+		dctx, dcancel := context.WithTimeout(sctx, 45*time.Second)
+		tr, err := transport.Dial(dctx, transport.BLEOptions{
+			AdapterID: a.cfg.AdapterID,
+			Address:   target,
+			Pin:       pin,
+			LocalName: a.cfg.BTName,
+		})
+		dcancel()
+		if err != nil {
+			cancel()
+			if ctx.Err() != nil {
+				return nil
+			}
+			if sctx.Err() != nil {
+				// Superseded by a newer Connect() or Disconnect().
+				continue
+			}
+			a.setLink("error", err.Error())
+			if !a.wait(ctx, 5*time.Second) {
+				return nil
+			}
+			continue
+		}
+		if sctx.Err() != nil {
+			tr.Close()
+			cancel()
+			continue
+		}
+		a.serve(ctx, sctx, tr, "ble")
+		cancel()
+		if ctx.Err() != nil {
+			return nil
+		}
+	}
+}
+
+// serve runs one client session on an established transport and blocks until
+// it ends. On an unexpected end it records the error and waits before the
+// supervisor retries.
+func (a *App) serve(parent, sctx context.Context, tr transport.Transport, mode string) {
+	client := mesh.New(tr, mesh.Options{Mode: mode, OnChange: a.notify})
+	a.mu.Lock()
+	a.client = client
+	a.mu.Unlock()
+	a.setLink("configuring", "")
+
+	errCh := make(chan error, 1)
+	go func() { errCh <- client.Run(sctx) }()
+	var err error
+	select {
+	case err = <-errCh:
+	case <-sctx.Done():
+		err = <-errCh
+	}
+	_ = tr.Close()
+
+	a.mu.Lock()
+	if a.client == client {
+		a.client = nil
+	}
+	a.mu.Unlock()
+
+	if parent.Err() != nil {
+		return
+	}
+	if sctx.Err() != nil {
+		// Cancelled by Connect()/Disconnect(); let the supervisor loop decide
+		// what to do next without reporting an error or waiting.
+		return
+	}
+	if err == nil {
+		err = errors.New("connection closed")
+	}
+	a.setLink("error", err.Error())
+	_ = a.wait(parent, 5*time.Second)
+}
+
+func (a *App) wait(ctx context.Context, d time.Duration) bool {
+	if d <= 0 {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-a.wake:
+			return true
+		}
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-a.wake:
+		return true
+	case <-timer.C:
+		return true
+	}
+}
+
+func (a *App) publishLoop(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-a.dirty:
+		}
+	debounce:
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-a.dirty:
+				continue
+			case <-time.After(40 * time.Millisecond):
+				break debounce
+			}
+		}
+		a.bus.Emit("state", map[string]any{"state": a.State()})
+	}
+}
+
+// Connect requests a (re)connection to a BLE address, or resumes mock mode.
+func (a *App) Connect(address, pin string) error {
+	address = strings.ToUpper(strings.TrimSpace(address))
+	pin = strings.TrimSpace(pin)
+	if pin == "" {
+		pin = a.cfg.Pin
+	}
+	if !a.cfg.Mock {
+		if address == "" {
+			return errors.New("enter a Bluetooth address or pick a node from Scan")
+		}
+		if _, err := net.ParseMAC(address); err != nil {
+			return fmt.Errorf("invalid Bluetooth address %q", address)
+		}
+	}
+	a.mu.Lock()
+	if a.cfg.Mock {
+		a.target = "mock"
+	} else {
+		a.target = address
+	}
+	a.pin = pin
+	a.paused = false
+	cancel := a.cancel
+	a.mu.Unlock()
+	if !a.cfg.Mock {
+		a.persistState(address, pin)
+	}
+	if cancel != nil {
+		cancel()
+	}
+	a.wakeup()
+	a.mu.Lock()
+	if a.link == "error" {
+		a.link = "connecting"
+		a.linkErr = ""
+	}
+	a.mu.Unlock()
+	a.notify()
+	return nil
+}
+
+// Disconnect drops the current link and prevents automatic reconnection until
+// Connect is called again.
+func (a *App) Disconnect() error {
+	a.mu.Lock()
+	a.target = ""
+	a.paused = true
+	cancel := a.cancel
+	a.mu.Unlock()
+	if !a.cfg.Mock {
+		a.persistState("", "")
+	}
+	if cancel != nil {
+		cancel()
+	}
+	a.wakeup()
+	a.setLink("disconnected", "")
+	return nil
+}
+
+// Scan performs a BLE scan for nearby devices.
+func (a *App) Scan(ctx context.Context, timeout time.Duration) ([]transport.DeviceInfo, error) {
+	if a.cfg.Mock {
+		return nil, errors.New("scanning is only available in Bluetooth mode")
+	}
+	if timeout <= 0 || timeout > 30*time.Second {
+		timeout = a.cfg.ScanTimeout
+	}
+	return transport.ScanBLE(ctx, a.cfg.AdapterID, timeout)
+}
+
+// SendText sends a message through the current session.
+func (a *App) SendText(req mesh.SendRequest) (uint32, error) {
+	a.mu.Lock()
+	client := a.client
+	a.mu.Unlock()
+	if client == nil {
+		return 0, mesh.ErrNotReady
+	}
+	return client.SendText(req)
+}

@@ -1,0 +1,14 @@
+[Unit]
+Description=MeshThing kiosk (Chromium)
+After=graphical.target meshthing.service
+Wants=meshthing.service
+
+[Service]
+Type=simple
+EnvironmentFile=-/etc/default/meshthing-kiosk
+ExecStart=/usr/local/bin/meshthing-kiosk
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=graphical.target

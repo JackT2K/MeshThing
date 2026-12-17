@@ -1,0 +1,381 @@
+# MeshThing — Meshtastic on the Spotify Car Thing
+
+A self-contained firmware platform that turns a Spotify Car Thing into a
+touchscreen + knob **Meshtastic client**. It connects over **Bluetooth LE** to
+any stock Meshtastic node  and
+turns the Car Thing into a proper mesh messaging terminal: channels, direct
+messages, node roster, delivery tracking and radio status.
+
+No custom firmware is needed on the Meshtastic radio. The Car Thing speaks the
+official Meshtastic BLE Phone API (the same protocol as the phone apps) and
+runs a Chromium kiosk UI.
+
+![Chats](docs/screenshots/chats.png)
+
+| On-screen keyboard | Nodes | Radio |
+| --- | --- | --- |
+| ![Keyboard](docs/screenshots/keyboard.png) | ![Nodes](docs/screenshots/nodes.png) | ![Radio](docs/screenshots/radio-mock.png) |
+
+> **Status.** The daemon, protocol client, BLE transport, HTTP/SSE API and
+> kiosk UI are implemented and covered by automated tests (including the race
+> detector and a headless‑Chromium UI smoke test against the built‑in mock
+> node). The BlueZ BLE transport compiles and mirrors the Meshtastic GATT
+> specification, but it has **not yet been exercised on a physical Car Thing +
+> radio** — treat on‑device BLE pairing as the remaining bring‑up step. See
+> [Status & known limitations](#status--known-limitations).
+
+---
+
+## How it works
+
+```
+ ┌────────────────────────── Spotify Car Thing (Amlogic S905D2, Linux) ─────────────────────────┐
+ │                                                                                              │
+ │   Chromium kiosk (800×480 touch UI)          meshthing daemon (static Go binary)             │
+ │   ┌───────────────────────────────┐  SSE/HTTP  ┌──────────────────────────────┐              │
+ │   │  Chats · Nodes · Radio        │◄──────────►│  supervisor / auto-reconnect │              │
+ │   │  on-screen keyboard, knob     │            │  Meshtastic phone API client │              │
+ │   └───────────────────────────────┘            │  evdev knob/button bridge    │              │
+ │                                                └──────────────┬───────────────┘              │
+ └───────────────────────────────────────────────────────────────┼──────────────────────────────┘
+                                                                 │ BLE GATT (BlueZ / D-Bus)
+                                                   ┌─────────────▼─────────────┐
+                                                   │  Stock Meshtastic node    │
+                                                   │  Stock Meshtastic node  │
+                                                   │  (LoRa mesh underneath)   │
+                                                   └───────────────────────────┘
+```
+
+- **One static binary.** `meshthing` embeds the web UI, talks to BlueZ over the
+  system D‑Bus (no cgo, no Python/Node on the device) and serves the UI on
+  `127.0.0.1:8787`.
+- **BLE only.** The Car Thing has no Wi‑Fi and no LoRa radio; Bluetooth 4.2
+  (BR/EDR + BLE, via the Cypress/Infineon CYW20706) is its only radio. ESP32‑S3
+  and nRF52840 Meshtastic boards are BLE‑only, so BLE is the one common link.
+- **Stock node, no custom radio firmware.** The daemon connects as a BLE central
+  to the node's Meshtastic GATT service, performs `want_config`, syncs nodes,
+  channels and LoRa config, then sends/receives `TEXT_MESSAGE_APP` packets and
+  correlates `ROUTING_APP` ACKs for delivery status.
+- **One BLE client at a time.** A Meshtastic node accepts a single BLE
+  connection; close the phone app while the Car Thing is connected.
+
+### Meshtastic BLE protocol used
+
+| Purpose | UUID |
+| --- | --- |
+| Mesh service | `6ba1b218-15a8-461f-9fa8-5dcae273eafd` |
+| `toradio` (write, request) | `f75c76d2-129e-4dad-a1dd-7866124401e7` |
+| `fromradio` (read, one packet per read; empty = drained) | `2c55e69e-4993-11ed-b878-0242ac120002` |
+| `fromnum` (notify wake counter) | `ed9da18c-a800-4f66-a670-aa7547e34453` |
+
+Pairing uses a BlueZ agent registered by the daemon. Default PIN is `123456`;
+if your node shows a random PIN on its screen, enter it in **Radio → PIN**
+before connecting. `fromradio` is drained on every `fromnum` notification, after
+every write, and on a short safety timer.
+
+---
+
+## Quick start (no hardware needed)
+
+Requires Go 1.22+ (developed on Go 1.27) to build; the resulting binary has no
+runtime dependencies.
+
+```bash
+make build
+./bin/meshthing --mock --input=false
+# open http://127.0.0.1:8787
+```
+
+`--mock` starts a simulated Meshtastic node with four nodes, two channels, a
+greeting message, auto‑ACK for direct messages and canned replies. It is the
+fastest way to explore the UI or develop on a laptop. You can also run
+`make run-mock`.
+
+### Real BLE on a Linux desktop / Car Thing
+
+```bash
+# needs BlueZ + a system D-Bus, and typically root or bluetooth group
+sudo ./bin/meshthing --verbose
+# open http://127.0.0.1:8787, go to Radio, Scan, pick your node, Connect
+# or pass --addr AA:BB:CC:DD:EE:FF directly
+```
+
+Useful flags:
+
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `--listen` | `127.0.0.1:8787` | HTTP/SSE listen address |
+| `--mock` | off | use the built-in simulated node |
+| `--addr` | – | BLE address to connect to at startup |
+| `--pin` | `123456` | BLE pairing PIN / passkey |
+| `--adapter` | `hci0` | BlueZ adapter id |
+| `--state-file` | – | remember last address/PIN for auto-reconnect |
+| `--input` | on | bridge Linux evdev buttons/knob to the UI |
+| `--input-devices` | auto | explicit comma-separated `/dev/input/eventN` list |
+| `--input-map` | – | JSON overrides for evdev → action mapping |
+| `--input-grab` | off | grab input devices exclusively (prevents double events) |
+| `--input-probe` | – | print input device names + events, then exit (Ctrl+C) |
+| `--verbose` | off | debug logging |
+| `--version` | – | print version |
+
+---
+
+## Running on the Car Thing
+
+The Car Thing needs a community Linux image because Spotify's stock OS cannot
+run third-party software. The daemon is image-agnostic: it needs **systemd (or
+any init), BlueZ, a Chromium‑based kiosk, and evdev** — which
+[thing-revived](https://github.com/andremmfaria/thing-revived) (Yocto +
+Chromium 147 kiosk), [bridgething](https://github.com/JoeyEamigh/bridgething),
+[NixOS‑superbird](https://github.com/joeyeamigh/nixos-superbird) and similar
+images provide.
+
+### 1. Build for the Car Thing
+
+The S905D2 is a 64‑bit Cortex‑A53; some community root filesystems (e.g.
+llizardOS) are 32‑bit ARMv7. Build whichever matches your image:
+
+```bash
+make dist            # dist/meshthing-arm64, dist/meshthing-armv7, dist/meshthing-amd64
+```
+
+Binaries are static (`CGO_ENABLED=0`), stripped, ~11 MB.
+
+### 2. Install
+
+```bash
+# from your workstation
+scp dist/meshthing-arm64 packaging/* root@<carthing>:/tmp/   # or copy via USB/SD
+
+# on the Car Thing
+chmod +x /tmp/install-carthing.sh
+/tmp/install-carthing.sh            # add --kiosk to also install the generic Chromium kiosk unit
+```
+
+That installs:
+
+- `/usr/local/bin/meshthing`
+- `/etc/systemd/system/meshthing.service` (runs `--state-file /var/lib/meshthing/state.json --input-grab`)
+- `/usr/local/bin/meshthing-kiosk` + `meshthing-kiosk.service` (if `--kiosk`)
+
+Then:
+
+```bash
+systemctl daemon-reload
+systemctl enable --now meshthing.service
+journalctl -u meshthing -f
+```
+
+Open `http://127.0.0.1:8787` on the device (or start the kiosk). In **Radio**,
+tap **Scan**, pick your Meshtastic node, check the PIN and **Connect**. The
+address/PIN are saved to `/var/lib/meshthing/state.json`, so after a reboot the
+daemon reconnects automatically.
+
+**Kiosk integration.** If your image already launches Chromium kiosk for its
+own UI (thing-revived, bridgething, DeskThing, …), don't install the generic
+kiosk unit — point the existing kiosk's URL/launcher at
+`http://127.0.0.1:8787` instead (e.g. patch the image's kiosk service or use its
+app/URL setting). `wayland`/DRM/EGL flags for the Car Thing panel are best
+taken from the image's existing kiosk command line. The bundled
+`meshthing-kiosk.sh` is a generic fallback for images with a working Chromium.
+
+### 3. Knob and buttons (evdev)
+
+The Car Thing's knob, back button and preset buttons are Linux evdev devices;
+the daemon bridges them to the UI over SSE, so no browser key mapping is
+required.
+
+Default mapping (editable with `--input-map`):
+
+| Input | Action |
+| --- | --- |
+| Knob rotate / arrow keys | `up` / `down` — move selection in Chats, Nodes, Radio and the on-screen keyboard |
+| Knob press / `Enter` | `select` — open composer, send DM, connect to highlighted node, press key |
+| Back button / `Esc` | `back` — close keyboard, leave a tab |
+| Preset 1–4 (`1`–`4`) | Chats / Nodes / Radio / Compose |
+| Right arrow | open composer (Chats) |
+
+Because the exact evdev codes emitted by each Car Thing image/device tree can
+differ, the fastest way to check yours is:
+
+```bash
+meshthing --input-probe
+# press every button and turn the knob; note the "type=… code=…" lines
+```
+
+Then create an override map, e.g. `/etc/meshthing/input.json`:
+
+```json
+{
+  "1:103": "up",
+  "1:108": "down",
+  "1:28": "select",
+  "1:1": "back",
+  "1:2": "preset1",
+  "2:7": "rot:down"
+}
+```
+
+(`type 1` = `EV_KEY`, `type 2` = `EV_REL`; `rot:X` means positive rotation emits
+`X` and negative rotation emits the opposite direction.) Pass
+`--input-map /etc/meshthing/input.json`, or `--input-devices
+/dev/input/eventN,...` to select devices explicitly. With `--input-grab` the
+daemon takes exclusive control of the knob/buttons so Chromium never sees
+duplicate arrow/Enter key events; touch and physical keyboards are left alone.
+Without `--input-grab`, touch and virtual keys still work — knob presses may
+just be processed twice if Chromium also receives them.
+
+The UI can always be driven by touch alone: tap threads, bubbles, tabs, the
+composer, and the on-screen QWERTY/numeric keyboard.
+
+---
+
+## Features
+
+- **Chats** — channel threads plus direct-message threads, unread previews,
+  sender colours, SNR/hop metadata, timestamps, and own-message delivery state:
+  `sending… → sent → ✓ delivered`, or `failed: <routing error>` / `no ack`.
+- **Sending** — channel broadcast or direct message (`want_ack` on DMs, sent on
+  the primary channel as Meshtastic expects), 233-byte UTF-8 limit, byte
+  counter, on-screen keyboard (letters, Shift, digits/symbols, backspace,
+  comma/period/space) navigable by knob and by touch.
+- **Nodes** — self node first, then most recently heard; short-name avatar,
+  ID, role, battery/voltage (shows `⚡ powered` above 100%), SNR, hops,
+  coordinates, relative last-heard. Select a node to open a DM thread.
+- **Radio** — connection state, error banner, BLE scan list (Meshtastic nodes
+  flagged and sorted first), address/PIN entry with on-screen keyboard,
+  Connect / Disconnect, and node info (firmware, region, modem preset, hop
+  limit, role, channels).
+- **Resilience** — startup auto-connect from `--addr`/state file, exponential-ish
+  reconnect (5 s), config handshake retries, 30 s heartbeat, link-loss
+  detection, and a serialized BLE drain loop.
+- **Mock mode** for full UI/protocol development without hardware.
+
+### HTTP / SSE API
+
+The daemon exposes a small localhost API used by the kiosk UI:
+
+| Endpoint | Description |
+| --- | --- |
+| `GET /` | embedded kiosk UI (`index.html`, `app.js`, `style.css`) |
+| `GET /api/state` | current `mesh.State` snapshot (JSON) |
+| `GET /api/events` | SSE stream: `{"type":"state","state":{…}}` and `{"type":"input","action":"…"}` |
+| `POST /api/send` | `{"text":…,"channel":0,"dest":0}` — `dest:0` = channel broadcast; `dest:<nodeNum>` = DM |
+| `POST /api/connect` | `{"address":"AA:BB:CC:DD:EE:FF","pin":"123456"}` |
+| `POST /api/disconnect` | drop link and stop auto-reconnect |
+| `GET /api/scan?timeout=6` | BLE scan: `{"devices":[{address,name,rssi,meshtastic},…]}` |
+
+It listens on `127.0.0.1` by default; do not expose it to untrusted networks
+(it has no authentication, by design for a device-local kiosk).
+
+---
+
+## Repository layout
+
+```
+cmd/meshthing/         daemon entrypoint, flags, signal handling
+internal/app/          connection supervisor, link state, state-file persistence
+internal/mesh/         Meshtastic phone API client: handshake, nodes, channels, messaging, ACKs
+internal/transport/    Transport interface; BlueZ BLE implementation (Linux); mock node
+internal/input/        evdev knob/button bridge + --input-probe (Linux)
+internal/server/       HTTP handlers, SSE hub, embedded static files
+internal/bus/          tiny in-process pub/sub used by SSE
+internal/pb/           generated Go protobufs (Meshtastic protobufs, GPL-3.0)
+proto/meshtastic/      vendored .proto definitions for regeneration
+web/                   kiosk UI (vanilla HTML/CSS/JS, on-screen keyboard)
+packaging/             systemd units, kiosk launcher, install-carthing.sh
+scripts/gen-proto.sh   regenerate internal/pb with protoc
+docs/screenshots/      UI screenshots
+```
+
+The generated protobuf package is committed; `make proto` (needs `protoc` +
+`protoc-gen-go`) regenerates it only when updating proto definitions. Refresh
+protos by copying the needed files from
+[meshtastic/protobufs](https://github.com/meshtastic/protobufs) into
+`proto/meshtastic/`.
+
+---
+
+## Testing
+
+```bash
+make test    # go test ./...
+make race    # go test -race ./...
+```
+
+Covered:
+
+- `internal/mesh` — handshake/config retry (stale config-complete rejected),
+  broadcast and direct sends, packet fields and hop limit, ACK → `delivered`,
+  NAK with routing reason, ACK timeout → `no_ack` (injected clock), validation
+  (empty / exactly 233 bytes / multi-byte over limit / unknown channel / DM to
+  self), incoming text/hops/SNR, duplicate suppression, own-echo suppression,
+  DM filtering, NODEINFO/POSITION/TELEMETRY updates, transport close, and an
+  end-to-end run against the mock transport.
+- `internal/app` — mock lifecycle, bus state events, Disconnect/Connect,
+  validation errors, BLE idle state, persisted address/PIN restore and flags
+  precedence.
+- `internal/server` — all REST endpoints and errors, embedded static files
+  with `no-store`, SSE initial state + forwarded state/input events.
+- `internal/input` — default mapping, key/rotation handling, autorepeat rules,
+  JSON override merge, invalid map handling.
+- UI — exercised in headless Chromium (Playwright) at 800×480 against the mock
+  daemon: composer → on-screen keyboard → send → reply, threads, nodes → DM,
+  Radio views, address/PIN on-screen editing, error toasts; no console errors.
+
+Not covered by automated tests: real BlueZ D‑Bus calls and real evdev devices
+(no hardware in the build environment).
+
+---
+
+## Status & known limitations
+
+- **Hardware bring-up pending.** BLE pairing/scanning/GATT access is
+  implemented against the BlueZ D‑Bus API and Meshtastic's published GATT
+  layout, but has not been run against a physical Car Thing + node yet. If
+  your image's BlueZ/adapter differs, check `journalctl -u meshthing -f` and
+  `--verbose` output; likely tweaks are the adapter id (`--adapter hci1` etc.),
+  running as root, and the pairing PIN.
+- **Single BLE client.** Only one central can be connected to a Meshtastic
+  node over BLE at a time; the phone app and the Car Thing cannot both be
+  attached. (A node can simultaneously run Wi‑Fi/MQTT when BLE isn't in use,
+  but this client uses BLE.)
+- **Messages only.** This client handles text chats, node roster/config and
+  delivery status. Position/telemetry packets update node info but are not
+  plotted on a map; waypoints, traceroute, telemetry graphs, firmware OTA,
+  admin settings changes and MQTT proxy are not implemented. Incoming
+  encrypted packets the node does not decrypt for us are ignored; PKI DMs
+  addressed to us arrive decrypted via the phone API and work.
+- **No message history across restarts.** Messages are kept in RAM (last 400);
+  nodes/channels/config are re-downloaded from the node on every connect.
+- **Message payload limit** is 233 UTF‑8 bytes (Meshtastic `DATA_PAYLOAD_LEN`).
+- **No Wi‑Fi or LoRa on the Car Thing itself** — it is a BLE companion/display
+  for a real Meshtastic node.
+- **Car Thing stock OS is not supported**; a rooted/community Linux image is
+  required, and modifying the device is at your own risk.
+- Kiosk flags may need adapting per image (Chromium build/display stack).
+- The `--input-grab` unit may need adjusting if your image exposes the knob via
+  different devices; use `--input-probe` and `--input-map`.
+
+### Troubleshooting
+
+| Symptom | Things to check |
+| --- | --- |
+| `bluetooth adapter hci0 not available` | `bluetoothd` running? adapter id (`hciconfig -a` / `bluetoothctl list`)? `--adapter` flag? |
+| Scan returns nothing | node powered and advertising; adapter powered (`bluetoothctl power on`); try `--verbose`; deselect phone app on the node |
+| Pairing fails / auth error | PIN shown on the node: enter it in Radio → PIN; remove stale bond (`bluetoothctl remove AA:…`) and retry; defaults `123456` |
+| `device … not found` on Connect | power/range; run Scan first so BlueZ caches the device |
+| UI shows LINKING forever | check daemon log; node may reject config (another BLE client connected); config retries run for ~32 s then report an error |
+| Knob does nothing | run `meshthing --input-probe`; add `--input-map` overrides; or use touch |
+| Knob moves selection twice | run with `--input-grab` (default in the systemd unit) |
+| `sending…` sticks / `no ack` | DM ACKs need the destination node to be reachable; the radio might still deliver the message — check `no ack` vs `failed` |
+
+---
+
+## License
+
+GPL-3.0. The generated protobuf code in `internal/pb` is derived from
+[meshtastic/protobufs](https://github.com/meshtastic/protobufs) (GPL-3.0), and
+this project interoperates with Meshtastic® firmware. Meshtastic is a
+registered trademark of Meshtastic LLC. Not affiliated with Spotify; “Car
+Thing” refers to the discontinued hardware.
