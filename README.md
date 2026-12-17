@@ -322,7 +322,10 @@ composer, and the on-screen QWERTY/numeric keyboard.
 - **Sending** — channel broadcast or direct message (`want_ack` on DMs, sent on
   the primary channel as Meshtastic expects), 233-byte UTF-8 limit, byte
   counter, on-screen keyboard (letters, Shift, digits/symbols, backspace,
-  comma/period/space) navigable by knob and by touch.
+  comma/period/space) navigable by knob and by touch. With the keyboard open the
+  rotary wheel walks the keys in reading order — left-to-right across a row,
+  then onto the next row (reversing the wheel walks backwards; pressing the
+  knob types the highlighted key).
 - **Nodes** — self node first, then most recently heard; short-name avatar,
   ID, role, battery/voltage (shows `⚡ powered` above 100%), SNR, hops,
   coordinates, relative last-heard. Select a node to open a DM thread. The
@@ -337,7 +340,9 @@ composer, and the on-screen QWERTY/numeric keyboard.
   - **Auto brightness** toggle using the Car Thing's TMD2772 ambient light
     sensor (smoothed curve with hysteresis; the stock `sp-als-backlight`
     daemon is disabled so MeshThing owns the backlight), plus a manual
-    **brightness** slider (5–100 %) with −/+ buttons. Settings persist in
+    **brightness** slider (5–100 %, left = dim, right = bright) with −/+
+    buttons. The `aml-bl` backlight sysfs value is inverted (lower raw value =
+    brighter), which the display manager accounts for. Settings persist in
     `settings.json`.
   - **System & Maintenance** card: MeshThing version, mode, uptime, saved
     node, backlight device; two-tap-confirmed actions: **Forget node**

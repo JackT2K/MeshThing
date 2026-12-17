@@ -52,8 +52,9 @@ func TestManualBrightnessAndPersistence(t *testing.T) {
 	if !info.AutoBrightness {
 		t.Errorf("default should be auto brightness")
 	}
-	if info.Brightness != 31 || info.Current != 31 {
-		t.Errorf("initial brightness = %d current=%d, want 31/31", info.Brightness, info.Current)
+	// aml-bl is inverted: raw 80/255 = 69% brightness.
+	if info.Brightness != 69 || info.Current != 69 || info.RawBrightness != 80 {
+		t.Errorf("initial brightness = %d current=%d raw=%d, want 69/69/80", info.Brightness, info.Current, info.RawBrightness)
 	}
 
 	autoOff := false
@@ -65,8 +66,9 @@ func TestManualBrightnessAndPersistence(t *testing.T) {
 	if info.AutoBrightness || info.Brightness != 60 || info.Current != 60 {
 		t.Errorf("after manual update: %+v", info)
 	}
-	if got := readBrightness(t, blDir); got != 153 {
-		t.Errorf("sysfs brightness = %d, want 153", got)
+	// 60% brightness maps to inverted raw 255 - 153 = 102.
+	if got := readBrightness(t, blDir); got != 102 {
+		t.Errorf("sysfs brightness = %d, want 102", got)
 	}
 	raw, _ := os.ReadFile(settingsPath)
 	var saved Settings
@@ -80,12 +82,12 @@ func TestManualBrightnessAndPersistence(t *testing.T) {
 	// Clamping: below min -> 5%, above max -> 100%.
 	low := 1
 	info, _ = m.Update(UpdateRequest{Brightness: &low})
-	if info.Brightness != MinBrightnessPercent || readBrightness(t, blDir) != 13 {
+	if info.Brightness != MinBrightnessPercent || readBrightness(t, blDir) != 242 {
 		t.Errorf("low clamp: %+v raw=%d", info, readBrightness(t, blDir))
 	}
 	high := 250
 	info, _ = m.Update(UpdateRequest{Brightness: &high})
-	if info.Brightness != 100 || readBrightness(t, blDir) != 255 {
+	if info.Brightness != 100 || readBrightness(t, blDir) != 1 {
 		t.Errorf("high clamp: %+v raw=%d", info, readBrightness(t, blDir))
 	}
 
@@ -128,8 +130,8 @@ func TestAutoBrightnessCurveAndSmoothing(t *testing.T) {
 	for i := 0; i < 60; i++ {
 		m.Tick()
 	}
-	if got := readBrightness(t, blDir); got < 250 || got > 255 {
-		t.Errorf("bright ambient brightness = %d, want near 255", got)
+	if got := readBrightness(t, blDir); got < 1 || got > 5 {
+		t.Errorf("bright ambient raw brightness = %d, want near 1", got)
 	}
 
 	// Darkness floors at about autoMinPercent.

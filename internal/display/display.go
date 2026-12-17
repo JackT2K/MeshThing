@@ -96,8 +96,8 @@ func New(settingsPath string, log *slog.Logger) *Manager {
 	}
 	m.discover(sysRoot)
 	if m.supported {
-		m.currentRaw = m.readInt(m.brightnessPath())
-		if m.currentRaw > 0 {
+		if raw, ok := m.readRawBrightness(); ok {
+			m.currentRaw = raw
 			m.settings.Brightness = percentOf(m.currentRaw, m.maxBrightness)
 		}
 		m.refreshAmbientLocked()
@@ -278,14 +278,7 @@ func autoTargetRaw(ambientRaw, max int) int {
 		f = 1
 	}
 	pct := autoMinPercent + (100-autoMinPercent)*math.Pow(f, 0.7)
-	raw := int(math.Round(pct / 100 * float64(max)))
-	if raw < 1 {
-		raw = 1
-	}
-	if raw > max {
-		raw = max
-	}
-	return raw
+	return rawFromPercent(int(math.Round(pct)), max)
 }
 
 // Update applies a settings change and persists it.
@@ -327,13 +320,7 @@ func (m *Manager) Update(req UpdateRequest) (Info, error) {
 	}
 	m.clampSettingsLocked()
 	if !m.settings.AutoBrightness {
-		raw := int(math.Round(float64(m.settings.Brightness) / 100 * float64(m.maxBrightness)))
-		if raw < 1 {
-			raw = 1
-		}
-		if raw > m.maxBrightness {
-			raw = m.maxBrightness
-		}
+		raw := rawFromPercent(m.settings.Brightness, m.maxBrightness)
 		if m.writeBrightnessLocked(raw) {
 			m.currentRaw = raw
 		}
@@ -422,12 +409,16 @@ func (m *Manager) infoLocked() Info {
 	return info
 }
 
-func (m *Manager) refreshCurrentLocked() {
+func (m *Manager) readRawBrightness() (int, bool) {
 	if !m.supported {
-		return
+		return 0, false
 	}
-	if v := m.readInt(m.brightnessPath()); v > 0 {
-		m.currentRaw = v
+	return readIntOk(m.brightnessPath())
+}
+
+func (m *Manager) refreshCurrentLocked() {
+	if raw, ok := m.readRawBrightness(); ok {
+		m.currentRaw = raw
 	}
 }
 
@@ -479,11 +470,15 @@ func (m *Manager) writeBrightnessLocked(raw int) bool {
 	return true
 }
 
+// The Car Thing's aml-bl backlight is wired inverted: a lower sysfs value is
+// brighter (0/1 = maximum light, max_brightness = dimmest). percentOf and
+// rawFromPercent convert between the UI's intuitive 0..100 % (higher =
+// brighter) and the raw sysfs value.
 func percentOf(raw, max int) int {
 	if max <= 0 {
 		return 0
 	}
-	p := int(math.Round(float64(raw) * 100 / float64(max)))
+	p := int(math.Round(float64(max-raw) * 100 / float64(max)))
 	if p < 0 {
 		p = 0
 	}
@@ -491,6 +486,26 @@ func percentOf(raw, max int) int {
 		p = 100
 	}
 	return p
+}
+
+func rawFromPercent(pct, max int) int {
+	if max <= 0 {
+		return 0
+	}
+	if pct < 0 {
+		pct = 0
+	}
+	if pct > 100 {
+		pct = 100
+	}
+	raw := max - int(math.Round(float64(pct)*float64(max)/100))
+	if raw < 1 { // avoid 0, which some backlight drivers treat as "off"
+		raw = 1
+	}
+	if raw > max {
+		raw = max
+	}
+	return raw
 }
 
 func readIntOk(path string) (int, bool) {

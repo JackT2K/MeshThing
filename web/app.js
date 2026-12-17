@@ -869,8 +869,8 @@
     const kb = ui.kb;
     if (!kb || !k) return;
     if (k === 'shift') { kb.shift = !kb.shift; renderKeyboard(); return; }
-    if (k === '123') { kb.layer = 'num'; kb.shift = false; renderKeyboard(); return; }
-    if (k === 'abc') { kb.layer = 'abc'; kb.shift = false; renderKeyboard(); return; }
+    if (k === '123') { kb.layer = 'num'; kb.shift = false; kb.focus = { row: 0, col: 0 }; renderKeyboard(); return; }
+    if (k === 'abc') { kb.layer = 'abc'; kb.shift = false; kb.focus = { row: 0, col: 0 }; renderKeyboard(); return; }
     if (k === 'back') {
       kb.draft = Array.from(kb.draft || '').slice(0, -1).join('');
       syncKbDraft();
@@ -895,21 +895,28 @@
     renderKeyboard();
   }
 
-  function kbMove(dr, dc) {
+  // Advance/retreat one key in reading order: left-to-right across a row,
+  // then to the start of the next row (wrapping at the end/beginning).
+  function kbStep(delta) {
     const kb = ui.kb;
     if (!kb) return;
     const rows = currentKbRows();
+    const counts = rows.map((r) => r.length);
+    let total = 0;
+    for (const n of counts) total += n;
+    if (!total) return;
     const f = kb.focus || { row: 0, col: 0 };
-    let row = clamp(f.row, 0, rows.length - 1);
-    let col = clamp(f.col, 0, rows[row].length - 1);
-    if (dr !== 0) {
-      row = (row + dr + rows.length) % rows.length;
-      col = clamp(col, 0, rows[row].length - 1);
+    const curRow = clamp(f.row, 0, rows.length - 1);
+    const curCol = clamp(f.col, 0, rows[curRow].length - 1);
+    let idx = curCol;
+    for (let r = 0; r < curRow; r++) idx += counts[r];
+    idx = ((idx + delta) % total + total) % total;
+    let row = 0;
+    while (row < counts.length - 1 && idx >= counts[row]) {
+      idx -= counts[row];
+      row++;
     }
-    if (dc !== 0) {
-      col = (col + dc + rows[row].length) % rows[row].length;
-    }
-    kb.focus = { row, col };
+    kb.focus = { row, col: idx };
     renderKeyboard();
   }
 
@@ -927,10 +934,9 @@
     if (!ui.kb) return;
     if (act === 'back') { closeKeyboard(true); return; }
     if (act === 'select') { pressFocusedKey(); return; }
-    if (act === 'up') { kbMove(-1, 0); return; }
-    if (act === 'down') { kbMove(1, 0); return; }
-    if (act === 'left') { kbMove(0, -1); return; }
-    if (act === 'right') { kbMove(0, 1); return; }
+    // Rotary wheel (up/down) walks keys left-to-right then onto the next row.
+    if (act === 'up' || act === 'left') { kbStep(-1); return; }
+    if (act === 'down' || act === 'right') { kbStep(1); return; }
   }
 
   function kbDone() {
@@ -1269,10 +1275,8 @@
     if (ui.kb) {
       if (e.key === 'Enter') { e.preventDefault(); kbDone(); return; }
       if (e.key === 'Escape') { e.preventDefault(); closeKeyboard(true); return; }
-      if (e.key === 'ArrowUp') { e.preventDefault(); kbMove(-1, 0); return; }
-      if (e.key === 'ArrowDown') { e.preventDefault(); kbMove(1, 0); return; }
-      if (e.key === 'ArrowLeft') { e.preventDefault(); kbMove(0, -1); return; }
-      if (e.key === 'ArrowRight') { e.preventDefault(); kbMove(0, 1); return; }
+      if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') { e.preventDefault(); kbStep(-1); return; }
+      if (e.key === 'ArrowDown' || e.key === 'ArrowRight') { e.preventDefault(); kbStep(1); return; }
       return; // printable keys go to the focused input
     }
     const map = {
