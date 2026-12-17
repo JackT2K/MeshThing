@@ -29,6 +29,7 @@
 
   const ui = {
     tab: 'chats',
+    autoRadioChecked: false,
     thread: null,        // "ch:<index>" or "dm:<nodeNum>"
     threadIdx: 0,
     nodeIdx: 0,
@@ -932,8 +933,17 @@
 
   function applyState(next) {
     if (!next) return;
+    if (!ui.autoRadioChecked) {
+      ui.autoRadioChecked = true;
+      // First run on a freshly flashed image: no saved node yet, so open the
+      // Radio tab and start scanning instead of showing an empty chat list.
+      if (next.mode === 'ble' && next.link === 'disconnected' && !next.target_addr) {
+        ui.tab = 'radio';
+      }
+    }
     state = next;
     render();
+    if (ui.tab === 'radio') maybeAutoScan();
   }
 
   function connectEvents() {

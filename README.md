@@ -353,6 +353,65 @@ It listens on `127.0.0.1` by default; do not expose it to untrusted networks
 
 ---
 
+## Prebuilt custom image (Thing Labs 8.9.2 base)
+
+For easy setup, `scripts/build-custom-image.sh` builds a ready-to-flash restore
+zip from the Thing Labs 8.9.2 firmware image, with MeshThing baked in and a
+custom boot splash:
+
+![MeshThing boot logo](branding/bootlogo-preview.png)
+
+```bash
+# once: extract the Thing Labs 8.9.2 restore zip (8.9.2-thinglabs.zip) to /tmp/thinglabs892
+# build (host needs root for loop mount, plus unzip/zip/python3/e2fsprogs):
+sudo ./scripts/build-custom-image.sh /tmp/8.9.2-thinglabs.zip \
+     dist/meshthing-arm64 MeshThing-CarThing-ThingLabs-8.9.2.zip
+```
+
+What the image changes vs. the stock Thing Labs 8.9.2 restore folder:
+
+- adds `/usr/share/meshthing/` to `system_a.ext2` and `system_b.ext2` (the
+  arm64 daemon, the Car Thing launcher `meshthing-start.sh`, the kiosk wrapper
+  `chrome-start.sh`, and copies of the original config files in `orig/`);
+- patches `/etc/supervisord.conf` to run `meshthing` at priority 80 (before
+  Chromium), starts Chromium through the waiting wrapper, and starts
+  `bluetoothd` at priority 70;
+- rewrites `/etc/start_bluetoothd.sh` to `exec bluetoothd` directly;
+- replaces the `bootup_spotify` BMP in both copies of the `AML_RES!` boot-logo
+  partition with the MeshThing splash (`branding/bootlogo.bmp`, 480×800 RGB565
+  portrait stored rotated for the panel; CRC updated in the resource table);
+- fixes filesystem bookkeeping offline with `e2fsck -fy` (the factory image is
+  dumped "not clean") and keeps every other partition (`boot_*`, `dtbo_*`,
+  `fip_*`, `vbmeta_*`, `env`, `misc`, `bootloader`, `env.txt`) unchanged.
+
+Persistent state lives on the device's settings/data partitions:
+`/var/lib/meshthing/state.json` (saved node address/PIN) and
+`/var/lib/meshthing/messages.json` (rolling message log). The image ships with
+no saved node, so on first boot the UI opens the **Radio** tab and starts
+scanning automatically; pick your node, enter the PIN shown on it, and connect.
+
+To change the boot logo, edit `scripts/make_bootlogo.py`, run it with Pillow
+installed to regenerate `branding/bootlogo.bmp`, and rebuild the image.
+
+**Flashing:** extract the output zip into a folder, put the Car Thing into USB
+mode (hold preset buttons **1 + 4** while plugging USB-C power), then either use
+[Terbium](https://terbium.app/) → *Restore Local Folder* or the CLI:
+
+```bash
+python3 -m pip install git+https://github.com/superna9999/pyamlboot
+git clone https://github.com/ThingLabsOSS/superbird-tool
+sudo python3 superbird-tool/superbird_tool.py --restore_device ./MeshThing-CarThing folder
+```
+
+`--restore_device` enters burn mode, writes the partitions, and resets user
+data (it does a factory reset unless `--dont_reset` is passed). On the first
+cold boot after flashing the custom logo is displayed until Chromium loads the
+MeshThing UI. Note the Thing Labs base image contains proprietary components,
+so check redistribution terms before sharing the full repacked zip; the
+builder script and overlay files are the clean way to reproduce it.
+
+---
+
 ## Repository layout
 
 ```
