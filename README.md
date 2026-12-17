@@ -452,9 +452,59 @@ Bluetooth power-cycle + `btattach` restart when `hci0` init fails).
 To change the boot logo, edit `scripts/make_bootlogo.py`, run it with Pillow
 installed to regenerate `branding/bootlogo.bmp`, and rebuild the image.
 
-**Flashing:** extract the output zip into a folder, put the Car Thing into USB
-mode (hold preset buttons **1 + 4** while plugging USB-C power), then either use
-[Terbium](https://terbium.app/) → *Restore Local Folder* or the CLI:
+### Flashing with Terbium (browser)
+
+The image uses the same Thing Labs restore-folder layout that Terbium expects,
+so it works with Terbium's **Restore Local Folder** flow.
+
+Requirements:
+
+- Desktop Chrome, Chromium, or Edge (Terbium needs WebUSB + File System
+  Access API).
+- A data-capable USB-C cable connected to the Car Thing's USB-C power port.
+- **Windows:** install the Terbium USB driver from PowerShell:
+  ```powershell
+  irm https://driver.terbium.app/get | iex
+  ```
+- **Linux:** if Terbium cannot see the device, install the udev rules and
+  retry:
+  ```bash
+  curl -fsSL https://terbium.app/install-rules | bash
+  ```
+
+Steps:
+
+1. Download the image zip and **extract it to a folder** you can easily find.
+   Keep all extracted files together (do not point Terbium at the zip).
+2. Open [terbium.app](https://terbium.app/) in Chrome/Chromium/Edge and follow
+   the intro prompts.
+3. Put the Car Thing into USB burn mode: unplug USB-C, hold the top preset
+   buttons **1 and 4** (first and last of the four top buttons), plug USB-C
+   into the computer while holding, and keep holding for about 2 seconds. The
+   screen stays dark in burn mode.
+4. In Terbium, select the device listed as **GX-CHIP**, then click **Connect**.
+5. The device briefly reconnects into burn mode. Select the device now shown as
+   **unknown device from Amlogic, Inc** (or similar), then click **Connect**
+   again.
+6. Click **Restore Local Folder**, select the extracted image folder, and allow
+   file access when the browser asks (**View files**).
+7. Click **Select** to start flashing. Wait about 5–10 minutes and keep
+   USB/power connected until it completes.
+8. When finished, unplug the Car Thing and plug it back in normally to boot
+   MeshThing.
+
+If Terbium cannot connect, confirm the extracted folder has the restore files
+at its top level (such as `boot_a.dump`, `env.txt`, `system_a.ext2`), retry
+entering burn mode, or check the Windows driver / Linux udev rules above. If
+Terbium gets stuck while extracting, extract the zip yourself and use **Restore
+Local Folder** instead of passing the zip directly.
+
+### Flashing with superbird_tool (CLI alternative)
+
+1. Extract the image zip into a folder.
+2. Put the Car Thing into USB mask-ROM mode: unplug USB-C power, then hold
+   preset buttons **1 + 4** while plugging USB-C back in to the computer.
+3. Install the dependencies and restore the extracted folder:
 
 ```bash
 python3 -m pip install git+https://github.com/superna9999/pyamlboot
@@ -462,12 +512,15 @@ git clone https://github.com/ThingLabsOSS/superbird-tool
 sudo python3 superbird-tool/superbird_tool.py --restore_device ./MeshThing-CarThing folder
 ```
 
-`--restore_device` enters burn mode, writes the partitions, and resets user
-data (it does a factory reset unless `--dont_reset` is passed). On the first
-cold boot after flashing the custom logo is displayed until Chromium loads the
-MeshThing UI. Note the Thing Labs base image contains proprietary components,
-so check redistribution terms before sharing the full repacked zip; the
-builder script and overlay files are the clean way to reproduce it.
+If the restore times out at `env import` / `bulkcmd` (known quirk), power-cycle
+back into mask-ROM mode and retry. `--restore_device` enters burn mode, writes
+the partitions, and resets user data (it does a factory reset unless
+`--dont_reset` is passed). On the first cold boot after flashing the custom
+logo is displayed until Chromium loads the MeshThing UI.
+
+Note the Thing Labs base image contains proprietary components, so check
+redistribution terms before sharing the full repacked zip; the builder script
+and overlay files are the clean way to reproduce it.
 
 ---
 
