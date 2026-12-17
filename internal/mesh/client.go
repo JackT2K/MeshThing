@@ -60,6 +60,7 @@ type Client struct {
 	pending        map[uint32]*pendingAck
 	configID       uint32
 	lastConfigReq  time.Time
+	lastActivity   time.Time
 	configAttempts int
 	packetSeq      uint32
 	rng            *rand.Rand
@@ -67,8 +68,12 @@ type Client struct {
 
 const (
 	maxStoredMessages = 400
-	configRetryEvery  = 4 * time.Second
-	maxConfigAttempts = 8
+	// configIdleRetry is how long the client waits without receiving any
+	// FromRadio packet before resending WantConfig. Dumps of large node DBs
+	// (80+ nodes over BLE) take several seconds; retrying on a fixed timer
+	// would restart the dump and it would never finish.
+	configIdleRetry   = 6 * time.Second
+	maxConfigAttempts = 15
 	ackTimeout        = 25 * time.Second
 )
 
@@ -137,6 +142,9 @@ func (c *Client) Run(ctx context.Context) error {
 			if !ok {
 				return c.failLink(errors.New("node disconnected"))
 			}
+			c.mu.Lock()
+			c.lastActivity = c.now()
+			c.mu.Unlock()
 			c.handleFromRadio(fr)
 			c.changed()
 		case <-ticker.C:
@@ -195,7 +203,14 @@ func (c *Client) tick() (bool, error) {
 	c.mu.Unlock()
 
 	if link != "ready" {
-		if now.Sub(lastReq) >= configRetryEvery {
+		c.mu.Lock()
+		lastActivity := c.lastActivity
+		c.mu.Unlock()
+		idleSince := lastReq
+		if lastActivity.After(idleSince) {
+			idleSince = lastActivity
+		}
+		if now.Sub(idleSince) >= configIdleRetry {
 			if attempts >= maxConfigAttempts {
 				return false, errors.New("timed out waiting for the node to send its configuration")
 			}

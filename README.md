@@ -19,10 +19,12 @@ runs a Chromium kiosk UI.
 > **Status.** The daemon, protocol client, BLE transport, HTTP/SSE API and
 > kiosk UI are implemented and covered by automated tests (including the race
 > detector and a headless‑Chromium UI smoke test against the built‑in mock
-> node). The BlueZ BLE transport compiles and mirrors the Meshtastic GATT
-> specification, but it has **not yet been exercised on a physical Car Thing +
-> radio** — treat on‑device BLE pairing as the remaining bring‑up step. See
-> [Status & known limitations](#status--known-limitations).
+> node). It has also been brought up **live on a physical Spotify Car Thing
+> running Thing Labs firmware connected to a stock Meshtastic node Meshtastic node**:
+> scanning, legacy passkey pairing, encrypted GATT access, full config sync
+> (full node and channel sync) and the Chromium 69 kiosk UI were verified. See
+> [Status & known limitations](#status--known-limitations) for the remaining
+> image‑specific quirks.
 
 ---
 
@@ -179,6 +181,76 @@ app/URL setting). `wayland`/DRM/EGL flags for the Car Thing panel are best
 taken from the image's existing kiosk command line. The bundled
 `meshthing-kiosk.sh` is a generic fallback for images with a working Chromium.
 
+### Thing Labs firmware (tested image)
+
+[Thing Labs firmware](https://thingify.tools/firmware) (8.9.2 is the version
+tested) is a Buildroot image using BusyBox init + **supervisord** for
+`bluetoothd`, `qt-superbird-app`, Chromium 69 kiosk and `adbd`. MeshThing has a
+dedicated installer and two small launchers for it:
+
+```bash
+make dist-arm64
+adb push dist/meshthing-arm64 packaging/ /tmp/
+adb shell
+# on the Car Thing (adb shell is already root):
+cd /tmp/packaging && sh install-thinglabs.sh        # BIN defaults to ../meshthing-arm64
+```
+
+What `install-thinglabs.sh` does:
+
+- copies the binary and helpers to `/home/meshthing/` and points supervisord's
+  Chromium program at `/home/meshthing/chrome-start.sh` — a wrapper that waits
+  for `http://127.0.0.1:8787/api/state` before starting Chromium with the
+  image's original kiosk flags, so the kiosk never lands on a connection error
+  page during boot;
+- adds a `[program:meshthing]` supervisord entry (priority 80, before Chromium)
+  running `/home/meshthing/meshthing-start.sh`;
+- backs up the original supervisord config to
+  `/home/meshthing/supervisord.conf.orig` (root filesystem is remounted rw for
+  the edit and back to ro afterwards).
+
+Two quirks of this image's 4.9 Bluetooth stack are handled by
+`meshthing-carthing-launch.sh` and are worth knowing:
+
+1. **SMP fixed channel missing after auto-power-on.** If `hci0` was powered at
+   boot, the kernel logs `Bluetooth: SMP security requested but not available`
+   and pairing/GATT encryption cannot be set up (characteristic reads/writes
+   just hang). A mgmt power cycle (`btmgmt --index 0 power off; … power on`)
+   re-registers the SMP channel — confirmed by `le_min_key_size` appearing
+   under `/sys/kernel/debug/bluetooth/hci0/`.
+2. **LE Secure Connections pairing fails; legacy passkey works.** With SC on,
+   the Car Thing's kernel immediately fails the pairing after the node's
+   Pairing Response (`SMP: Pairing Failed, Unspecified reason`). Turning SC off
+   (`btmgmt --index 0 sc off`) makes the kernel use legacy passkey pairing, at
+   which point `Device1.Pair` succeeds using the PIN shown on the node.
+
+`meshthing-start.sh` waits for BlueZ, performs
+`power off → le on → sc off → power on`, checks the settings stuck, and then
+execs the daemon. The node's legacy bond is stored by BlueZ in
+`/var/lib/bluetooth` and persists across boots, so subsequent boots reconnect
+without re-entering the PIN.
+
+Other Thing Labs notes from bring-up:
+
+- **Cold boot after a warm reboot.** A warm `reboot` can leave the Bluetooth
+  controller uninitialised (`btattach`/`hci0` timeouts, BD address
+  `00:00:00:00:00:00`). Unplug USB-C power for a second and plug it back in to
+  cold-boot; `hci0` then comes up normally.
+- **Clock.** There is no working RTC battery on this unit, so a cold boot
+  starts at 2015-01-01. Once the node database arrives, MeshThing syncs the
+  system clock from the newest node timestamp (the Meshtastic node's clock is
+  GPS/phone-synced), so message times and the header clock are correct.
+- **FromNum notifications.** BlueZ 5.49 notifications on this image did not
+  reliably wake the reader, so the BLE transport also polls `fromradio` every
+  50 ms as a fallback. Syncing 200+ nodes takes roughly 20–45 s over BLE; that
+  is normal.
+- **Kernel device list:** `event0` = `gpio-keys` (back = `KEY_ESC`, presets =
+  `KEY_1`..`KEY_4`, knob press = `KEY_ENTER`), `event1` = `rotary@0`
+  (`REL_HWHEEL`), `event2` = `aml_vkeypad`, `event3` = `tlsc6x` touchscreen
+  (not grabbed; Chromium gets touch through Weston). The default input map
+  covers these codes; `--input-grab` is passed for `event0,event1` so Chromium
+  does not also react to raw arrow/Enter keys.
+
 ### 3. Knob and buttons (evdev)
 
 The Car Thing's knob, back button and preset buttons are Linux evdev devices;
@@ -330,12 +402,17 @@ Not covered by automated tests: real BlueZ D‑Bus calls and real evdev devices
 
 ## Status & known limitations
 
-- **Hardware bring-up pending.** BLE pairing/scanning/GATT access is
-  implemented against the BlueZ D‑Bus API and Meshtastic's published GATT
-  layout, but has not been run against a physical Car Thing + node yet. If
-  your image's BlueZ/adapter differs, check `journalctl -u meshthing -f` and
-  `--verbose` output; likely tweaks are the adapter id (`--adapter hci1` etc.),
-  running as root, and the pairing PIN.
+- **Hardware status.** BLE scanning, pairing, encryption, GATT sync and the
+  kiosk UI are verified live on a physical Car Thing with **Thing Labs 8.9.2**
+  firmware and a **stock Meshtastic node** node. Other Car Thing images (thing-revived,
+  bridgething, NixOS-superbird, …) use different Bluetooth/Bluetoothd setups
+  and are untested; the image-independent parts are the daemon, client and UI.
+  As documented above, Thing Labs needs the SMP/channel power-cycle +
+  legacy-SC workaround and a cold boot after power loss for reliable Bluetooth.
+- **Physical send test.** Sending/receiving on a live mesh (as opposed to the
+  mock node and unit tests) is exercised through the same phone API that is
+  already open and syncing; a broadcast/DM test is the last human‑in‑the‑loop
+  check on a real network.
 - **Single BLE client.** Only one central can be connected to a Meshtastic
   node over BLE at a time; the phone app and the Car Thing cannot both be
   attached. (A node can simultaneously run Wi‑Fi/MQTT when BLE isn't in use,
@@ -365,7 +442,10 @@ Not covered by automated tests: real BlueZ D‑Bus calls and real evdev devices
 | Scan returns nothing | node powered and advertising; adapter powered (`bluetoothctl power on`); try `--verbose`; deselect phone app on the node |
 | Pairing fails / auth error | PIN shown on the node: enter it in Radio → PIN; remove stale bond (`bluetoothctl remove AA:…`) and retry; defaults `123456` |
 | `device … not found` on Connect | power/range; run Scan first so BlueZ caches the device |
-| UI shows LINKING forever | check daemon log; node may reject config (another BLE client connected); config retries run for ~32 s then report an error |
+| UI shows LINKING forever | check daemon/device log (`/var/log/meshthing.log` on Thing Labs); large node DBs legitimately take 20–45 s over BLE; another BLE client or a missing config-complete can stall it. Idle retry resends want_config after 6 s without packets |
+| Bluetooth dead after a warm reboot (`hci0` address 00:00.., `btattach` tx timeouts) | unplug/replug USB-C power for a cold boot (Thing Labs image quirk) |
+| Pairing fails immediately on a fresh Thing Labs boot | check `btmgmt --index 0 info`: need `le` on and `secure-conn` off; `meshthing-start.sh` enforces this, or run `power off; le on; sc off; power on` manually |
+| Wrong clock after cold boot (2015) | MeshThing syncs the system clock from the newest node timestamp once the node DB arrives; check the log for "system clock synced" |
 | Knob does nothing | run `meshthing --input-probe`; add `--input-map` overrides; or use touch |
 | Knob moves selection twice | run with `--input-grab` (default in the systemd unit) |
 | `sending…` sticks / `no ack` | DM ACKs need the destination node to be reachable; the radio might still deliver the message — check `no ack` vs `failed` |

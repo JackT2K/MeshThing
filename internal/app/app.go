@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"meshthing/internal/bus"
@@ -73,8 +74,9 @@ type App struct {
 	client  *mesh.Client
 	cancel  context.CancelFunc
 
-	dirty chan struct{}
-	wake  chan struct{}
+	dirty       chan struct{}
+	wake        chan struct{}
+	clockSynced atomic.Bool
 }
 
 // New creates an App. Call Run to start supervising connections.
@@ -183,9 +185,10 @@ func (a *App) State() mesh.State {
 		st = client.Snapshot()
 	} else {
 		st = mesh.State{
-			Channels: []mesh.Channel{{Index: 0, Name: "Primary", Role: "primary", Primary: true}},
-			Nodes:    []mesh.Node{},
-			Messages: []mesh.Message{},
+			Channels:        []mesh.Channel{{Index: 0, Name: "Primary", Role: "primary", Primary: true}},
+			Nodes:           []mesh.Node{},
+			Messages:        []mesh.Message{},
+			MaxMessageBytes: mesh.MaxMessageBytes,
 		}
 	}
 	st.Mode = a.mode()
@@ -214,7 +217,45 @@ func (a *App) State() mesh.State {
 	if st.Messages == nil {
 		st.Messages = []mesh.Message{}
 	}
+	if !a.cfg.Mock && client != nil && client.Ready() {
+		a.maybeSyncClock(st.Nodes)
+	}
 	return st
+}
+
+// maybeSyncClock corrects a badly wrong system clock (the Car Thing has no
+// working RTC battery and boots at 2015-01-01 after a cold boot) using the
+// freshest timestamp in the node database, which comes from the Meshtastic
+// node and is normally GPS/phone-synced. Best-effort and done once per run.
+func (a *App) maybeSyncClock(nodes []mesh.Node) {
+	if a.clockSynced.Load() {
+		return
+	}
+	var newest uint32
+	for _, n := range nodes {
+		if n.LastHeard > newest {
+			newest = n.LastHeard
+		}
+	}
+	if newest < 1_600_000_000 { // ignore unset/implausible timestamps
+		return
+	}
+	now := time.Now().Unix()
+	diff := now - int64(newest)
+	if diff < 0 {
+		diff = -diff
+	}
+	if diff < 300 {
+		// Clock is already close enough; don't touch it again.
+		a.clockSynced.Store(true)
+		return
+	}
+	if err := setSystemClock(int64(newest) + 1); err != nil {
+		a.log.Debug("could not sync system clock from node timestamps", "err", err)
+		return
+	}
+	a.clockSynced.Store(true)
+	a.log.Info("system clock synced from node timestamps", "was", now, "now", newest)
 }
 
 func (a *App) sessionParams() (mock bool, target, pin string, paused bool) {
@@ -273,6 +314,8 @@ func (a *App) Run(ctx context.Context) error {
 		a.cancel = cancel
 		a.mu.Unlock()
 
+		dialStart := time.Now()
+		a.log.Debug("dialing Meshtastic node", "addr", target)
 		dctx, dcancel := context.WithTimeout(sctx, 45*time.Second)
 		tr, err := transport.Dial(dctx, transport.BLEOptions{
 			AdapterID: a.cfg.AdapterID,
@@ -281,12 +324,16 @@ func (a *App) Run(ctx context.Context) error {
 			LocalName: a.cfg.BTName,
 		})
 		dcancel()
+		a.log.Debug("dial finished", "addr", target, "took", time.Since(dialStart).Round(time.Millisecond), "err", err)
 		if err != nil {
+			// Check for cancellation *before* cancel(): otherwise every dial
+			// failure would look "superseded" and spin in a tight retry loop.
+			superseded := sctx.Err() != nil
 			cancel()
 			if ctx.Err() != nil {
 				return nil
 			}
-			if sctx.Err() != nil {
+			if superseded {
 				// Superseded by a newer Connect() or Disconnect().
 				continue
 			}
@@ -327,6 +374,7 @@ func (a *App) serve(parent, sctx context.Context, tr transport.Transport, mode s
 	case <-sctx.Done():
 		err = <-errCh
 	}
+	a.log.Debug("session ended", "mode", mode, "err", err)
 	_ = tr.Close()
 
 	a.mu.Lock()
@@ -408,6 +456,7 @@ func (a *App) Connect(address, pin string) error {
 			return fmt.Errorf("invalid Bluetooth address %q", address)
 		}
 	}
+	a.log.Info("connect requested", "address", address, "mock", a.cfg.Mock)
 	a.mu.Lock()
 	if a.cfg.Mock {
 		a.target = "mock"
@@ -438,6 +487,7 @@ func (a *App) Connect(address, pin string) error {
 // Disconnect drops the current link and prevents automatic reconnection until
 // Connect is called again.
 func (a *App) Disconnect() error {
+	a.log.Info("disconnect requested")
 	a.mu.Lock()
 	a.target = ""
 	a.paused = true

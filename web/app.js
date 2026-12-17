@@ -38,6 +38,8 @@
     addrInput: '',
     pinInput: '123456',
     scanDevices: [],
+    scanTotal: 0,
+    scanFiltered: false,
     scanning: false,
     scanError: '',
     scanDone: false,
@@ -65,10 +67,12 @@
     return parts.join(':');
   }
 
+  function two(n) { return n < 10 ? `0${n}` : String(n); }
+
   function fmtTime(ts) {
     if (!ts) return '';
-    try { return new Date(ts * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); }
-    catch { return ''; }
+    const d = new Date(ts * 1000);
+    return `${two(d.getHours())}:${two(d.getMinutes())}`;
   }
 
   function relTime(ts) {
@@ -253,7 +257,7 @@
 
   function renderMessage(m) {
     const mine = !!m.mine;
-    const who = mine ? '' : `<div class="who" style="color:hsl(${hue(m.from)} 72% 72%)">${esc(shortLabel(m.from))}</div>`;
+    const who = mine ? '' : `<div class="who" style="color:hsl(${hue(m.from)}, 72%, 72%)">${esc(shortLabel(m.from))}</div>`;
     const parts = [esc(fmtTime(m.time))];
     if (!mine) {
       if (typeof m.hops === 'number') parts.push(m.hops === 0 ? 'direct' : `${m.hops} hop${m.hops === 1 ? '' : 's'}`);
@@ -331,7 +335,7 @@
     ui.nodeIdx = clamp(ui.nodeIdx, 0, nodes.length - 1);
     els.nodesList.innerHTML = nodes.map((n, i) => {
       const h = hue(n.num);
-      const avatarStyle = `background:hsl(${h} 42% 22%);color:hsl(${h} 82% 78%);border-color:hsl(${h} 42% 34%)`;
+      const avatarStyle = `background:hsl(${h}, 42%, 22%);color:hsl(${h}, 82%, 78%);border-color:hsl(${h}, 42%, 34%)`;
       const meta = [];
       if (n.role) meta.push(esc(n.role));
       if (n.battery !== undefined && n.battery !== null) meta.push(esc(n.battery > 100 ? '⚡ powered' : `${n.battery}% battery`));
@@ -365,6 +369,7 @@
 
   function renderRadio() {
     const s = state;
+    if (s.mode === 'ble' && s.target_addr && !ui.addrInput) ui.addrInput = s.target_addr;
     const labels = {
       disconnected: 'Disconnected', connecting: 'Connecting…', configuring: 'Linking & syncing…',
       ready: 'Connected', error: 'Connection error',
@@ -390,7 +395,8 @@
     if (ui.scanning) msg = 'Scanning for nearby Bluetooth devices…';
     else if (ui.scanError) msg = ui.scanError;
     else if (ui.scanDone && !ui.scanDevices.length) msg = 'No devices found. Make sure the node is powered on and advertising.';
-    else if (ui.scanDevices.length) msg = 'Tap a node — or highlight with the knob and press — to connect. PIN is usually 123456.';
+    else if (ui.scanDevices.length && ui.scanFiltered) msg = `Found ${ui.scanDevices.length} Meshtastic node${ui.scanDevices.length === 1 ? '' : 's'}. Tap one — or highlight with the knob and press — to connect. PIN is usually 123456.`;
+    else if (ui.scanDevices.length) msg = `No Meshtastic-advertising nodes found, showing all ${ui.scanDevices.length} nearby Bluetooth device${ui.scanDevices.length === 1 ? '' : 's'}. Tap your node to connect.`;
     els.scanMsg.textContent = msg;
     els.scanMsg.classList.toggle('error', !!ui.scanError && !ui.scanning);
 
@@ -522,7 +528,11 @@
       const res = await fetch('/api/scan?timeout=6');
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || `Scan failed (${res.status})`);
-      ui.scanDevices = Array.isArray(data.devices) ? data.devices : [];
+      const all = Array.isArray(data.devices) ? data.devices : [];
+      const meshDevs = all.filter((d) => d && d.meshtastic);
+      ui.scanFiltered = meshDevs.length > 0;
+      ui.scanDevices = ui.scanFiltered ? meshDevs : all;
+      ui.scanTotal = all.length;
       ui.radioSel = 0;
       if (ui.scanDevices.length && !ui.addrInput) ui.addrInput = ui.scanDevices[0].address;
     } catch (e) {
@@ -864,7 +874,8 @@
   }
 
   function tickClock() {
-    els.clock.textContent = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const now = new Date();
+    els.clock.textContent = `${two(now.getHours())}:${two(now.getMinutes())}`;
     document.querySelectorAll('[data-reltime]').forEach((el) => {
       const ts = Number(el.getAttribute('data-reltime'));
       if (ts) el.textContent = relTime(ts);

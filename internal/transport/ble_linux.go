@@ -98,7 +98,8 @@ func propInt16(props map[string]dbus.Variant, key string) int16 {
 
 func managedObjects(conn *dbus.Conn) (map[dbus.ObjectPath]map[string]map[string]dbus.Variant, error) {
 	var objects map[dbus.ObjectPath]map[string]map[string]dbus.Variant
-	err := conn.Object("org.bluez", "/org/bluez").
+	// BlueZ exports its ObjectManager at the root object path.
+	err := conn.Object("org.bluez", "/").
 		Call("org.freedesktop.DBus.ObjectManager.GetManagedObjects", 0).Store(&objects)
 	if err != nil {
 		return nil, err
@@ -115,7 +116,9 @@ func ensurePowered(conn *dbus.Conn, adapterID string) error {
 	if powered, _ := v.Value().(bool); powered {
 		return nil
 	}
-	if err := adapter.SetProperty("org.bluez.Adapter1.Powered", true); err != nil {
+	// Properties.Set needs a D-Bus variant; godbus' SetProperty helper sends a
+	// raw bool which BlueZ rejects with a signature mismatch.
+	if err := setProperty(context.Background(), adapter, "org.bluez.Adapter1", "Powered", true); err != nil {
 		return fmt.Errorf("power on bluetooth adapter %s: %w", adapterID, err)
 	}
 	time.Sleep(400 * time.Millisecond)
@@ -278,46 +281,121 @@ func waitForProperty(ctx context.Context, conn *dbus.Conn, path dbus.ObjectPath,
 	}
 }
 
+// callWithTimeout invokes a D-Bus method with a bounded wait so a wedged
+// bluetoothd or peripheral can never hang the daemon indefinitely.
+func callWithTimeout(ctx context.Context, timeout time.Duration, obj dbus.BusObject, method string, args ...any) *dbus.Call {
+	c, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	return obj.CallWithContext(c, method, 0, args...)
+}
+
+// setProperty writes a BlueZ property. godbus' Object.SetProperty sends a raw
+// value instead of a D-Bus variant, which BlueZ rejects, so do it explicitly.
+func setProperty(ctx context.Context, obj dbus.BusObject, iface, prop string, value any) error {
+	return callWithTimeout(ctx, 5*time.Second, obj, "org.freedesktop.DBus.Properties.Set",
+		iface, prop, dbus.MakeVariant(value)).Err
+}
+
+func getBoolProperty(ctx context.Context, obj dbus.BusObject, iface, prop string, timeout time.Duration) (bool, error) {
+	var v dbus.Variant
+	if err := callWithTimeout(ctx, timeout, obj, "org.freedesktop.DBus.Properties.Get", iface, prop).Store(&v); err != nil {
+		return false, err
+	}
+	b, _ := v.Value().(bool)
+	return b, nil
+}
+
+// waitPaired polls the BlueZ Paired property until the bond completes, the
+// node disconnects mid-pairing, or the timeout expires.
+func waitPaired(ctx context.Context, conn *dbus.Conn, devPath dbus.ObjectPath, timeout time.Duration) error {
+	dev := conn.Object("org.bluez", devPath)
+	deadline := time.Now().Add(timeout)
+	disconnected := 0
+	for {
+		paired, err := getBoolProperty(ctx, dev, "org.bluez.Device1", "Paired", 3*time.Second)
+		if err == nil && paired {
+			return nil
+		}
+		connected, cerr := getBoolProperty(ctx, dev, "org.bluez.Device1", "Connected", 3*time.Second)
+		if cerr == nil && !connected {
+			disconnected++
+			if disconnected >= 8 {
+				return errors.New("BLE pairing failed: node disconnected during pairing (check the PIN shown on the node)")
+			}
+		} else {
+			disconnected = 0
+		}
+		if time.Now().After(deadline) {
+			return errors.New("BLE pairing timed out (wrong PIN, or the node is waiting for confirmation on its screen)")
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+}
+
 func connectAndPair(ctx context.Context, conn *dbus.Conn, devPath dbus.ObjectPath) error {
 	dev := conn.Object("org.bluez", devPath)
-	if err := dev.Call("org.bluez.Device1.Connect", 0).Err; err != nil {
-		if !strings.Contains(strings.ToLower(err.Error()), "already connected") {
+	slog.Debug("ble: calling Device1.Connect")
+	if err := callWithTimeout(ctx, 15*time.Second, dev, "org.bluez.Device1.Connect").Err; err != nil {
+		msg := strings.ToLower(err.Error())
+		// BlueZ reports InProgress when a previous connection attempt (or
+		// the node's automatic reconnect) is still running; wait for it
+		// rather than failing.
+		if !strings.Contains(msg, "already connected") && !strings.Contains(msg, "in progress") {
 			return fmt.Errorf("BLE connect: %w", err)
 		}
 	}
+	slog.Debug("ble: Device1.Connect returned; waiting for Connected")
 	if _, err := waitForProperty(ctx, conn, devPath, "org.bluez.Device1", "Connected", 10*time.Second); err != nil {
 		return fmt.Errorf("BLE connect: %w", err)
 	}
+	slog.Debug("ble: connected")
 
 	paired := false
 	if v, err := dev.GetProperty("org.bluez.Device1.Paired"); err == nil {
 		paired, _ = v.Value().(bool)
 	}
 	if !paired {
-		errCh := make(chan error, 1)
-		go func() { errCh <- dev.Call("org.bluez.Device1.Pair", 0).Err }()
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case err := <-errCh:
-			if err != nil {
-				msg := strings.ToLower(err.Error())
-				if !strings.Contains(msg, "already") {
-					return fmt.Errorf("BLE pairing failed (check the PIN shown on the node): %w", err)
+		slog.Debug("ble: calling Device1.Pair (waiting for pairing agent)")
+		err := callWithTimeout(ctx, 30*time.Second, dev, "org.bluez.Device1.Pair").Err
+		slog.Debug("ble: Device1.Pair returned", "err", err)
+		if err != nil {
+			msg := strings.ToLower(err.Error())
+			if strings.Contains(msg, "in progress") || strings.Contains(msg, "already") {
+				// Pairing is already underway (typically started by the
+				// node's SMP Security Request right after connecting).
+				// BlueZ will call our agent; wait for the bond to finish
+				// rather than tearing it down by unregistering the agent.
+				slog.Debug("ble: pairing already in progress; waiting for Paired")
+				if err := waitPaired(ctx, conn, devPath, 25*time.Second); err != nil {
+					return err
 				}
+				slog.Debug("ble: bond established")
+			} else {
+				return fmt.Errorf("BLE pairing failed (check the PIN shown on the node): %w", err)
 			}
+		} else if err := waitPaired(ctx, conn, devPath, 5*time.Second); err != nil {
+			return err
 		}
 	}
 	// Trust the node so BlueZ reconnects without asking for the PIN every time.
-	_ = dev.SetProperty("org.bluez.Device1.Trusted", true)
+	if err := setProperty(ctx, dev, "org.bluez.Device1", "Trusted", true); err != nil {
+		slog.Debug("ble: setting Trusted failed", "err", err)
+	}
 	// Pairing may disconnect/reconnect; make sure we are still connected.
-	if v, err := dev.GetProperty("org.bluez.Device1.Connected"); err == nil {
-		if connected, _ := v.Value().(bool); !connected {
-			if err := dev.Call("org.bluez.Device1.Connect", 0).Err; err != nil && !strings.Contains(strings.ToLower(err.Error()), "already") {
-				return fmt.Errorf("BLE reconnect after pairing: %w", err)
-			}
+	if connected, err := getBoolProperty(ctx, dev, "org.bluez.Device1", "Connected", 3*time.Second); err == nil && !connected {
+		slog.Debug("ble: not connected after pairing; reconnecting")
+		if err := callWithTimeout(ctx, 15*time.Second, dev, "org.bluez.Device1.Connect").Err; err != nil && !strings.Contains(strings.ToLower(err.Error()), "already") {
+			return fmt.Errorf("BLE reconnect after pairing: %w", err)
+		}
+		if _, err := waitForProperty(ctx, conn, devPath, "org.bluez.Device1", "Connected", 10*time.Second); err != nil {
+			return fmt.Errorf("BLE reconnect after pairing: %w", err)
 		}
 	}
+	slog.Debug("ble: pairing complete")
 	return nil
 }
 
@@ -420,7 +498,8 @@ func registerAgent(conn *dbus.Conn, pin string) (*pairingAgent, error) {
 }
 
 func (a *pairingAgent) unregister() {
-	_ = a.conn.Object("org.bluez", "/org/bluez").Call("org.bluez.AgentManager1.UnregisterAgent", 0, a.path).Err
+	_ = callWithTimeout(context.Background(), 2*time.Second, a.conn.Object("org.bluez", "/org/bluez"),
+		"org.bluez.AgentManager1.UnregisterAgent", a.path).Err
 }
 
 func (a *pairingAgent) pinValue() uint32 {
@@ -434,6 +513,7 @@ func (a *pairingAgent) pinValue() uint32 {
 func (a *pairingAgent) Release() *dbus.Error { return nil }
 
 func (a *pairingAgent) RequestPinCode(device dbus.ObjectPath) (string, *dbus.Error) {
+	slog.Debug("ble: pairing agent requested PIN code", "device", device)
 	return a.pin, nil
 }
 
@@ -442,6 +522,7 @@ func (a *pairingAgent) DisplayPinCode(device dbus.ObjectPath, pincode string) *d
 }
 
 func (a *pairingAgent) RequestPasskey(device dbus.ObjectPath) (uint32, *dbus.Error) {
+	slog.Debug("ble: pairing agent requested passkey", "device", device, "passkey", a.pin)
 	return a.pinValue(), nil
 }
 
@@ -450,6 +531,7 @@ func (a *pairingAgent) DisplayPasskey(device dbus.ObjectPath, passkey uint32, en
 }
 
 func (a *pairingAgent) RequestConfirmation(device dbus.ObjectPath, passkey uint32) *dbus.Error {
+	slog.Debug("ble: pairing agent requested confirmation", "device", device, "passkey", passkey)
 	return nil
 }
 
@@ -502,10 +584,12 @@ func dialBLE(ctx context.Context, opts BLEOptions) (Transport, error) {
 	if err := ensurePowered(conn, adapterID); err != nil {
 		return nil, err
 	}
+	slog.Debug("ble: adapter ready", "adapter", adapterID, "addr", address)
 	agent, err := registerAgent(conn, pin)
 	if err != nil {
 		return nil, fmt.Errorf("register BlueZ pairing agent: %w", err)
 	}
+	slog.Debug("ble: pairing agent registered (KeyboardOnly)")
 	success := false
 	defer func() {
 		if !success {
@@ -517,16 +601,20 @@ func dialBLE(ctx context.Context, opts BLEOptions) (Transport, error) {
 	if err != nil {
 		return nil, err
 	}
+	slog.Debug("ble: device object ready", "path", devPath)
 	if err := connectAndPair(ctx, conn, devPath); err != nil {
 		return nil, err
 	}
+	slog.Debug("ble: waiting for GATT services to resolve")
 	if _, err := waitForProperty(ctx, conn, devPath, "org.bluez.Device1", "ServicesResolved", 12*time.Second); err != nil {
 		return nil, fmt.Errorf("discover GATT services: %w", err)
 	}
+	slog.Debug("ble: services resolved; locating characteristics")
 	chars, err := findCharacteristics(conn, devPath)
 	if err != nil {
 		return nil, err
 	}
+	slog.Debug("ble: characteristics found", "toradio", chars.toRadio, "fromradio", chars.fromRadio, "fromnum", chars.fromNum)
 
 	t := &bleTransport{
 		conn:      conn,
@@ -539,10 +627,12 @@ func dialBLE(ctx context.Context, opts BLEOptions) (Transport, error) {
 		drain:     make(chan struct{}, 1),
 		log:       slog.Default().With("component", "ble", "addr", address),
 	}
-	if err := t.startNotify(); err != nil {
+	slog.Debug("ble: enabling FromNum notifications")
+	if err := t.startNotify(ctx); err != nil {
 		t.Close()
 		return nil, fmt.Errorf("enable BLE notifications: %w", err)
 	}
+	slog.Debug("ble: notifications enabled; starting reader")
 	go t.run()
 	success = true
 	return t, nil
@@ -569,22 +659,15 @@ func (t *bleTransport) emit(fr *pb.FromRadio) {
 	}
 }
 
-func (t *bleTransport) startNotify() error {
-	err := t.conn.Object("org.bluez", t.chars.fromNum).Call("org.bluez.GattCharacteristic1.StartNotify", 0).Err
-	if err != nil {
-		return err
-	}
-	// A best-effort read of the initial wake counter, as documented by the
-	// Meshtastic client API.
-	var counter []byte
-	_ = t.conn.Object("org.bluez", t.chars.fromNum).Call("org.bluez.GattCharacteristic1.ReadValue", 0, map[string]any{}).Store(&counter)
-	return nil
+func (t *bleTransport) startNotify(ctx context.Context) error {
+	return callWithTimeout(ctx, 12*time.Second, t.conn.Object("org.bluez", t.chars.fromNum),
+		"org.bluez.GattCharacteristic1.StartNotify").Err
 }
 
 func (t *bleTransport) readFromRadio() ([]byte, error) {
 	var out []byte
-	err := t.conn.Object("org.bluez", t.chars.fromRadio).
-		Call("org.bluez.GattCharacteristic1.ReadValue", 0, map[string]any{}).Store(&out)
+	err := callWithTimeout(context.Background(), 5*time.Second, t.conn.Object("org.bluez", t.chars.fromRadio),
+		"org.bluez.GattCharacteristic1.ReadValue", map[string]any{}).Store(&out)
 	return out, err
 }
 
@@ -600,6 +683,7 @@ func (t *bleTransport) drainFromRadio() {
 		if err != nil {
 			// Transient errors happen while pairing/bonding or right after a
 			// reconnect; the ticker will retry.
+			t.log.Debug("FromRadio read failed", "err", err)
 			return
 		}
 		if len(data) == 0 {
@@ -618,12 +702,22 @@ func (t *bleTransport) run() {
 	sigCh := make(chan *dbus.Signal, 128)
 	t.conn.Signal(sigCh)
 	defer t.conn.RemoveSignal(sigCh)
-	match := dbus.WithMatchInterface("org.freedesktop.DBus.Properties")
-	_ = t.conn.AddMatchSignal(match)
-	defer func() { _ = t.conn.RemoveMatchSignal(match) }()
+	match := []dbus.MatchOption{
+		dbus.WithMatchInterface("org.freedesktop.DBus.Properties"),
+		dbus.WithMatchMember("PropertiesChanged"),
+	}
+	if err := t.conn.AddMatchSignal(match...); err != nil {
+		t.log.Warn("could not subscribe to FromNum notifications; using polling fallback", "err", err)
+	} else {
+		t.log.Debug("subscribed to FromNum PropertyChanged notifications")
+	}
+	defer func() { _ = t.conn.RemoveMatchSignal(match...) }()
 
 	t.drainFromRadio()
-	ticker := time.NewTicker(600 * time.Millisecond)
+	// FromNum notifications normally wake the reader, but fall back to a fast
+	// poll so large config dumps still complete quickly if a notification is
+	// missed on older BlueZ/firmware combinations.
+	ticker := time.NewTicker(50 * time.Millisecond)
 	defer ticker.Stop()
 	for {
 		select {
@@ -633,19 +727,18 @@ func (t *bleTransport) run() {
 			if !ok {
 				return
 			}
-			if sig.Name == "org.freedesktop.DBus.PropertiesChanged" && sig.Path == t.chars.fromNum {
+			if sig.Name == "org.freedesktop.DBus.Properties.PropertiesChanged" && sig.Path == t.chars.fromNum {
 				t.drainFromRadio()
 			}
 		case <-t.drain:
 			t.drainFromRadio()
 		case <-ticker.C:
-			v, err := t.conn.Object("org.bluez", t.devPath).GetProperty("org.bluez.Device1.Connected")
-			if err == nil {
-				if connected, _ := v.Value().(bool); !connected {
-					t.log.Info("BLE link lost")
-					t.Close()
-					return
-				}
+			connected, err := getBoolProperty(context.Background(), t.conn.Object("org.bluez", t.devPath),
+				"org.bluez.Device1", "Connected", 3*time.Second)
+			if err == nil && !connected {
+				t.log.Info("BLE link lost")
+				t.Close()
+				return
 			}
 			t.drainFromRadio()
 		}
@@ -664,12 +757,14 @@ func (t *bleTransport) Send(msg *pb.ToRadio) error {
 		return fmt.Errorf("encode ToRadio: %w", err)
 	}
 	t.writeMu.Lock()
-	err = t.conn.Object("org.bluez", t.chars.toRadio).
-		Call("org.bluez.GattCharacteristic1.WriteValue", 0, data, map[string]any{"type": "request"}).Err
+	err = callWithTimeout(context.Background(), 10*time.Second, t.conn.Object("org.bluez", t.chars.toRadio),
+		"org.bluez.GattCharacteristic1.WriteValue", data, map[string]any{"type": "request"}).Err
 	t.writeMu.Unlock()
 	if err != nil {
+		t.log.Debug("ToRadio write failed", "err", err, "bytes", len(data))
 		return fmt.Errorf("BLE write: %w", err)
 	}
+	t.log.Debug("ToRadio written", "bytes", len(data))
 	select {
 	case t.drain <- struct{}{}:
 	default:
@@ -686,8 +781,10 @@ func (t *bleTransport) Close() error {
 		t.mu.Unlock()
 
 		go func() {
-			_ = t.conn.Object("org.bluez", t.chars.fromNum).Call("org.bluez.GattCharacteristic1.StopNotify", 0).Err
-			_ = t.conn.Object("org.bluez", t.devPath).Call("org.bluez.Device1.Disconnect", 0).Err
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			_ = callWithTimeout(ctx, 2*time.Second, t.conn.Object("org.bluez", t.chars.fromNum), "org.bluez.GattCharacteristic1.StopNotify").Err
+			_ = callWithTimeout(ctx, 2*time.Second, t.conn.Object("org.bluez", t.devPath), "org.bluez.Device1.Disconnect").Err
 			if t.agent != nil {
 				t.agent.unregister()
 			}

@@ -240,14 +240,15 @@ func TestHandshakePopulatesState(t *testing.T) {
 func TestConfigRetryUsesFreshRequest(t *testing.T) {
 	h := newHarness(t)
 	h.start()
-	h.advance(10 * time.Second) // make the retry due on the next tick
+	h.advance(15 * time.Second) // make the idle retry due on the next tick
 	msg := h.next()
 	if msg.GetWantConfigId() == 0 {
 		t.Fatalf("expected a WantConfigId retry, got %v", msg)
 	}
 	// A completion for a stale request must not mark the client ready.
 	h.tr.recv <- &pb.FromRadio{PayloadVariant: &pb.FromRadio_ConfigCompleteId{ConfigCompleteId: h.configID}}
-	h.advance(10 * time.Second)
+	time.Sleep(30 * time.Millisecond) // let the client consume the packet
+	h.advance(15 * time.Second)
 	msg2 := h.next()
 	if msg2.GetWantConfigId() == 0 {
 		t.Fatalf("expected another WantConfigId retry, got %v", msg2)

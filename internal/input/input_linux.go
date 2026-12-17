@@ -61,6 +61,7 @@ func DefaultMapping() map[string]string {
 		"1:3":   "preset2",  // KEY_2
 		"1:4":   "preset3",  // KEY_3
 		"1:5":   "preset4",  // KEY_4
+		"2:6":   "rot:down", // REL_HWHEEL (Car Thing rotary@0)
 		"2:7":   "rot:down", // REL_DIAL
 		"2:8":   "rot:up",   // REL_WHEEL
 	}
