@@ -1236,3 +1236,78 @@ func TestChannelAdminUpdates(t *testing.T) {
 		t.Error("unknown channel action should fail")
 	}
 }
+
+func TestSendReplyAndReactionPackets(t *testing.T) {
+	h := newHarness(t)
+	h.start()
+	h.completeConfig()
+
+	// Text reply: reply_id is set, emoji indicator remains 0.
+	replyTo := uint32(0x12345678)
+	id, err := h.c.SendText(SendRequest{Text: "ok", Channel: 1, ReplyID: replyTo})
+	if err != nil {
+		t.Fatalf("SendText reply: %v", err)
+	}
+	pkt := h.next().GetPacket()
+	if pkt == nil {
+		t.Fatal("expected reply packet")
+	}
+	dec := pkt.GetDecoded()
+	if dec == nil || dec.ReplyId != replyTo || dec.Emoji != 0 || string(dec.Payload) != "ok" {
+		t.Errorf("reply decoded = %+v", dec)
+	}
+	if pkt.To != BroadcastAddr || pkt.Channel != 1 || pkt.WantAck {
+		t.Errorf("reply packet = %+v", pkt)
+	}
+	m := findMessage(h.c.Snapshot().Messages, id)
+	if m == nil || m.ReplyID != replyTo || m.Reaction {
+		t.Errorf("stored reply message = %+v", m)
+	}
+
+	// Reaction/tapback: emoji indicator is 1 and want_ack is forced on.
+	rid, err := h.c.SendText(SendRequest{Text: "👍", Dest: testAliceNum, ReplyID: id, Reaction: true})
+	if err != nil {
+		t.Fatalf("SendText reaction: %v", err)
+	}
+	rpkt := h.next().GetPacket()
+	if rpkt == nil {
+		t.Fatal("expected reaction packet")
+	}
+	rdec := rpkt.GetDecoded()
+	if rdec == nil || rdec.ReplyId != id || rdec.Emoji != 1 || string(rdec.Payload) != "👍" {
+		t.Errorf("reaction decoded = %+v", rdec)
+	}
+	if rpkt.To != testAliceNum || rpkt.Channel != 0 || !rpkt.WantAck {
+		t.Errorf("reaction packet = %+v", rpkt)
+	}
+	rm := findMessage(h.c.Snapshot().Messages, rid)
+	if rm == nil || !rm.Reaction || rm.ReplyID != id || rm.Text != "👍" {
+		t.Errorf("stored reaction message = %+v", rm)
+	}
+
+	// Incoming reaction and reply packets are recognized from reply_id/emoji.
+	now := uint32(1234)
+	h.tr.recv <- &pb.FromRadio{PayloadVariant: &pb.FromRadio_Packet{Packet: &pb.MeshPacket{
+		From: testAliceNum, To: testSelfNum, Channel: 0, Id: 0x5151, RxTime: &now,
+		PayloadVariant: &pb.MeshPacket_Decoded{Decoded: &pb.Data{
+			Portnum: pb.PortNum_TEXT_MESSAGE_APP, Payload: []byte("❤️"), ReplyId: id, Emoji: 1,
+		}},
+	}}}
+	waitFor(t, 2*time.Second, func() bool { return findMessage(h.c.Snapshot().Messages, 0x5151) != nil })
+	inReact := findMessage(h.c.Snapshot().Messages, 0x5151)
+	if inReact == nil || !inReact.Reaction || inReact.ReplyID != id || inReact.From != testAliceNum {
+		t.Errorf("incoming reaction = %+v", inReact)
+	}
+
+	h.tr.recv <- &pb.FromRadio{PayloadVariant: &pb.FromRadio_Packet{Packet: &pb.MeshPacket{
+		From: testAliceNum, To: testSelfNum, Channel: 0, Id: 0x5252, RxTime: &now,
+		PayloadVariant: &pb.MeshPacket_Decoded{Decoded: &pb.Data{
+			Portnum: pb.PortNum_TEXT_MESSAGE_APP, Payload: []byte("got it"), ReplyId: id, Emoji: 0,
+		}},
+	}}}
+	waitFor(t, 2*time.Second, func() bool { return findMessage(h.c.Snapshot().Messages, 0x5252) != nil })
+	inReply := findMessage(h.c.Snapshot().Messages, 0x5252)
+	if inReply == nil || inReply.Reaction || inReply.ReplyID != id || inReply.Text != "got it" {
+		t.Errorf("incoming reply = %+v", inReply)
+	}
+}

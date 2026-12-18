@@ -345,6 +345,15 @@ composer, and the on-screen QWERTY/numeric keyboard.
 - **Chats** — channel threads plus direct-message threads, unread previews,
   sender colours, SNR/hop metadata, timestamps, and own-message delivery state:
   `sending… → sent → ✓ delivered`, or `failed: <routing error>` / `no ack`.
+- **Message reactions & replies** — press and hold a message (touch or mouse) to
+  open a tapback/reply menu. Pick one of eight color emoji reactions (👍 ❤️ 😂 😮
+  😢 🙏 🎉 🔥) or **Reply**; the rotary knob moves focus across the options and
+  presses to select. Reactions use the Meshtastic tapback packet format
+  (`reply_id` targeting the original packet ID plus the `emoji` indicator), are
+  attached to the original message as grouped chips with your own reactions
+  highlighted, and are not shown as separate bubbles, unread messages, or thread
+  previews. Replies send `reply_id` and show a quoted sender/preview reference in
+  both sent and received bubbles, with cancel controls in the thread and keyboard.
 - **Sending** — channel broadcast or direct message (`want_ack` on DMs, sent on
   the primary channel as Meshtastic expects), 233-byte UTF-8 limit, byte
   counter, on-screen keyboard (letters, digits/symbols, color emoji panel,
@@ -477,10 +486,10 @@ It listens on `127.0.0.1` by default; do not expose it to untrusted networks
 ## Prebuilt custom image (Thing Labs 8.9.2 base)
 
 A ready-to-flash image is attached to the
-[v1.8.5 release](https://github.com/JackT2K/MeshThing/releases/tag/v1.8.5):
+[v1.8.6 release](https://github.com/JackT2K/MeshThing/releases/tag/v1.8.6):
 
-- [MeshThing-CarThing-ThingLabs-8.9.2.zip](https://github.com/JackT2K/MeshThing/releases/download/v1.8.5/MeshThing-CarThing-ThingLabs-8.9.2.zip)
-- [SHA-256 checksum](https://github.com/JackT2K/MeshThing/releases/download/v1.8.5/MeshThing-CarThing-ThingLabs-8.9.2.zip.sha256)
+- [MeshThing-CarThing-ThingLabs-8.9.2.zip](https://github.com/JackT2K/MeshThing/releases/download/v1.8.6/MeshThing-CarThing-ThingLabs-8.9.2.zip)
+- [SHA-256 checksum](https://github.com/JackT2K/MeshThing/releases/download/v1.8.6/MeshThing-CarThing-ThingLabs-8.9.2.zip.sha256)
 
 For easy setup, `scripts/build-custom-image.sh` builds a ready-to-flash restore
 zip from the Thing Labs 8.9.2 firmware image, with MeshThing baked in and a

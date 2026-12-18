@@ -749,16 +749,18 @@ func (c *Client) handleTextLocked(p *pb.MeshPacket, dec *pb.Data, now time.Time)
 		ts = int64(*p.RxTime)
 	}
 	msg := Message{
-		ID:      p.Id,
-		From:    from,
-		To:      to,
-		Channel: p.Channel,
-		Text:    text,
-		Time:    ts,
-		RxSnr:   p.RxSnr,
-		Hops:    hopsFromPacket(p),
-		Direct:  !broadcast,
-		Mine:    from == c.myNum,
+		ID:       p.Id,
+		From:     from,
+		To:       to,
+		Channel:  p.Channel,
+		Text:     text,
+		ReplyID:  dec.ReplyId,
+		Reaction: dec.Emoji != 0,
+		Time:     ts,
+		RxSnr:    p.RxSnr,
+		Hops:     hopsFromPacket(p),
+		Direct:   !broadcast,
+		Mine:     from == c.myNum,
 	}
 	c.appendMsgLocked(msg)
 	if from != c.myNum {
@@ -1035,34 +1037,44 @@ func (c *Client) SendText(req SendRequest) (uint32, error) {
 			return 0, fmt.Errorf("unknown channel %d", channel)
 		}
 	}
-	wantAck := direct || req.WantAck
+	wantAck := direct || req.WantAck || req.Reaction
 	hopLimit := c.hopLimit
 	if hopLimit == 0 {
 		hopLimit = 3
 	}
 	id := c.nextPacketIDLocked()
+	data := &pb.Data{
+		Portnum: pb.PortNum_TEXT_MESSAGE_APP,
+		Payload: []byte(text),
+		ReplyId: req.ReplyID,
+	}
+	if req.Reaction {
+		// Meshtastic tapbacks/reactions are a TEXT_MESSAGE_APP whose payload is
+		// the emoji text, with reply_id pointing at the target packet id and the
+		// emoji indicator field set to 1.
+		data.Emoji = 1
+	}
 	pkt := &pb.MeshPacket{
-		To:       to,
-		Channel:  channel,
-		Id:       id,
-		WantAck:  wantAck,
-		HopLimit: hopLimit,
-		Priority: pb.MeshPacket_RELIABLE,
-		PayloadVariant: &pb.MeshPacket_Decoded{Decoded: &pb.Data{
-			Portnum: pb.PortNum_TEXT_MESSAGE_APP,
-			Payload: []byte(text),
-		}},
+		To:             to,
+		Channel:        channel,
+		Id:             id,
+		WantAck:        wantAck,
+		HopLimit:       hopLimit,
+		Priority:       pb.MeshPacket_RELIABLE,
+		PayloadVariant: &pb.MeshPacket_Decoded{Decoded: data},
 	}
 	c.appendMsgLocked(Message{
-		ID:      id,
-		From:    c.myNum,
-		To:      to,
-		Channel: channel,
-		Text:    text,
-		Time:    now.Unix(),
-		Direct:  direct,
-		Mine:    true,
-		Status:  "sending",
+		ID:       id,
+		From:     c.myNum,
+		To:       to,
+		Channel:  channel,
+		Text:     text,
+		ReplyID:  req.ReplyID,
+		Reaction: req.Reaction,
+		Time:     now.Unix(),
+		Direct:   direct,
+		Mine:     true,
+		Status:   "sending",
 	})
 	if wantAck {
 		c.pending[id] = &pendingAck{id: id, sentAt: now}

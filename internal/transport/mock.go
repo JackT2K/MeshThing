@@ -219,6 +219,10 @@ func (m *MockTransport) handlePacket(pkt *pb.MeshPacket) {
 		}}}
 		m.emitAfter(180*time.Millisecond, ack)
 	}
+	// Reactions/tapbacks are acknowledged like text but don't trigger a chat reply.
+	if decoded.Emoji != 0 {
+		return
+	}
 
 	replies := []string{
 		"Copy that, reading you loud and clear.",

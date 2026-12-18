@@ -73,6 +73,8 @@ type Message struct {
 	To           uint32  `json:"to"`
 	Channel      uint32  `json:"channel"`
 	Text         string  `json:"text"`
+	ReplyID      uint32  `json:"reply_id,omitempty"`
+	Reaction     bool    `json:"reaction,omitempty"`
 	Time         int64   `json:"time"`
 	RxSnr        float32 `json:"rx_snr,omitempty"`
 	Hops         *int32  `json:"hops,omitempty"`
@@ -103,8 +105,10 @@ type State struct {
 
 // SendRequest is the payload accepted by POST /api/send.
 type SendRequest struct {
-	Text    string `json:"text"`
-	Channel uint32 `json:"channel"`
-	Dest    uint32 `json:"dest"` // 0 means broadcast on Channel
-	WantAck bool   `json:"want_ack,omitempty"`
+	Text     string `json:"text"`
+	Channel  uint32 `json:"channel"`
+	Dest     uint32 `json:"dest"` // 0 means broadcast on Channel
+	ReplyID  uint32 `json:"reply_id,omitempty"`
+	Reaction bool   `json:"reaction,omitempty"`
+	WantAck  bool   `json:"want_ack,omitempty"`
 }

@@ -42,6 +42,11 @@
     channelModal: $('channelModal'),
     pickerOverlay: $('pickerOverlay'), pickerTitle: $('pickerTitle'),
     pickerList: $('pickerList'), pickerClose: $('pickerClose'),
+    msgMenuOverlay: $('msgMenuOverlay'), msgMenuPreview: $('msgMenuPreview'),
+    msgMenuReactions: $('msgMenuReactions'), msgMenuReplyBtn: $('msgMenuReplyBtn'),
+    msgMenuCloseBtn: $('msgMenuCloseBtn'),
+    replyBar: $('replyBar'), replyBarRef: $('replyBarRef'), replyCancelBtn: $('replyCancelBtn'),
+    kbReply: $('kbReply'), kbReplyText: $('kbReplyText'), kbReplyCancelBtn: $('kbReplyCancelBtn'),
   };
 
   const DEFAULT_PREFS = {
@@ -86,6 +91,8 @@
     radioSel: 0,
     extraDmPeers: new Set(),
     composerDraft: '',
+    replyTo: null,
+    msgMenu: null,
     addrInput: '',
     pinInput: '123456',
     scanDevices: [],
@@ -137,6 +144,30 @@
   const EMOJI_SEQ = /([\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{2300}-\u{23FF}\u{FE0F}\u{200D}\u{20E3}]+)/gu;
   function emojiHTML(text) {
     return esc(text).replace(EMOJI_SEQ, '<span class="emoji-glyph">$1</span>');
+  }
+
+  const MSG_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏', '🎉', '🔥'];
+
+  function previewText(text, max) {
+    const s = String(text || '').replace(/\s+/g, ' ').trim();
+    return s.length > max ? s.slice(0, max - 1) + '…' : s;
+  }
+
+  function reactionGroups(bySender) {
+    const groups = [];
+    const byEmoji = {};
+    if (!bySender) return groups;
+    const list = Object.values(bySender);
+    for (let i = 0; i < list.length; i++) {
+      const r = list[i];
+      const em = String(r.text || '').trim();
+      if (!em) continue;
+      let g = byEmoji[em];
+      if (!g) { g = { emoji: em, count: 0, mine: false }; byEmoji[em] = g; groups.push(g); }
+      g.count++;
+      if (r.mine || (state && r.from === state.my_node_num)) g.mine = true;
+    }
+    return groups;
   }
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
   const encoder = new TextEncoder();
@@ -500,6 +531,7 @@
   function buildThreads() {
     const lastByKey = {};
     for (const m of state.messages || []) {
+      if (m.reaction) continue;
       const key = m.direct ? `dm:${m.mine ? m.to : m.from}` : `ch:${m.channel}`;
       lastByKey[key] = m;
     }
@@ -671,7 +703,8 @@
     if (sel) sel.scrollIntoView({ block: 'nearest' });
   }
 
-  function renderMessage(m) {
+  function renderMessage(m, ctx) {
+    ctx = ctx || {};
     const mine = !!m.mine;
     const who = mine ? '' : `<div class="who" style="color:hsl(${hue(m.from)}, 72%, 72%)">${esc(shortLabel(m.from))}</div>`;
     const parts = [esc(fmtTime(m.time))];
@@ -682,7 +715,17 @@
       parts.push(`<span class="status ${esc(m.status || 'sent')}">${esc(statusLabel(m))}</span>`);
     }
     const meta = ui.prefs.show_metadata !== false ? `<div class="meta">${parts.join(' · ')}</div>` : '';
-    return `<div class="msg ${mine ? 'out' : 'in'}">${who}<div class="txt">${emojiHTML(m.text)}</div>${meta}</div>`;
+    let replyRef = '';
+    if (m.reply_id) {
+      const target = ctx.byId ? ctx.byId[m.reply_id] : null;
+      const sender = target ? (target.mine ? 'You' : shortLabel(target.from)) : '';
+      const preview = target ? previewText(target.text, 72) : 'Earlier message';
+      replyRef = `<div class="reply-ref">${sender ? `<span class="reply-sender">${esc(sender)}</span>` : ''}<span class="reply-text">${emojiHTML(preview)}</span></div>`;
+    }
+    const groups = reactionGroups(ctx.reactions && ctx.reactions[m.id]);
+    const reactions = groups.length ? `<div class="reactions">${groups.map((g) =>
+      `<span class="reaction-chip${g.mine ? ' mine' : ''}">${emojiHTML(g.emoji)}${g.count > 1 ? `<span class="reaction-count">${g.count}</span>` : ''}</span>`).join('')}</div>` : '';
+    return `<div class="msg ${mine ? 'out' : 'in'}" data-msg-id="${m.id}">${who}${replyRef}<div class="txt">${emojiHTML(m.text)}</div>${reactions}${meta}</div>`;
   }
 
   function renderThreadPane(threads) {
@@ -708,7 +751,22 @@
         `<span class="head-hint">${state.link === 'ready' ? 'direct message' : ''}</span>`;
     }
 
-    const list = messagesForThread(thread);
+    const all = messagesForThread(thread);
+    const byId = {};
+    const reactionsByTarget = {};
+    for (let i = 0; i < all.length; i++) {
+      const m = all[i];
+      if (m.reaction) {
+        if (!m.reply_id) continue;
+        if (!reactionsByTarget[m.reply_id]) reactionsByTarget[m.reply_id] = {};
+        const prev = reactionsByTarget[m.reply_id][m.from];
+        if (!prev || (Number(m.time) || 0) >= (Number(prev.time) || 0)) reactionsByTarget[m.reply_id][m.from] = m;
+        continue;
+      }
+      byId[m.id] = m;
+    }
+    const list = all.filter((m) => !m.reaction);
+    const ctx = { byId, reactions: reactionsByTarget };
     const prevHeight = els.messages.scrollHeight;
     const prevTop = els.messages.scrollTop;
     if (!list.length) {
@@ -716,7 +774,7 @@
         `${thread.kind === 'channel' ? 'No messages on this channel yet.' : 'No direct messages yet.'}<br>` +
         `${state.link === 'ready' ? 'Select the composer to type a message.' : 'Waiting for the radio link…'}</div>`;
     } else {
-      els.messages.innerHTML = list.map(renderMessage).join('');
+      els.messages.innerHTML = list.map((m) => renderMessage(m, ctx)).join('');
     }
     if (changed || ui.stickBottom) {
       els.messages.scrollTop = els.messages.scrollHeight;
@@ -742,6 +800,7 @@
     els.charCount.classList.toggle('over', bytes > max);
     els.sendBtn.disabled = !draft.trim() || !ready || bytes > max || ui.sending;
     els.sendBtn.textContent = ui.sending ? '…' : 'SEND';
+    updateReplyUI();
   }
 
   const NODE_ROW_H = 60; // 54px node row + 6px gap
@@ -1841,16 +1900,20 @@
     const max = state.max_message_bytes || 233;
     if (byteLen(text) > max) { toast(`Message is longer than ${max} bytes`); return; }
 
+    const replyTarget = ui.replyTo && ui.replyTo.thread === thread.key ? ui.replyTo : null;
+    const payload = {
+      text,
+      channel: thread.kind === 'channel' ? thread.index : 0,
+      dest: thread.kind === 'dm' ? thread.peer : 0,
+    };
+    if (replyTarget && replyTarget.id) payload.reply_id = replyTarget.id;
     ui.sending = true;
     updateComposerUI();
     try {
-      await apiPost('/api/send', {
-        text,
-        channel: thread.kind === 'channel' ? thread.index : 0,
-        dest: thread.kind === 'dm' ? thread.peer : 0,
-      });
+      await apiPost('/api/send', payload);
       ui.composerDraft = '';
       els.composerInput.value = '';
+      if (replyTarget) ui.replyTo = null;
       ui.stickBottom = true;
       if (ui.kb && ui.kb.target === 'composer') closeKeyboard(false);
       render();
@@ -1989,6 +2052,88 @@
     else if (act === 'right') sc.scrollTop += 260;
   }
 
+  function updateReplyUI() {
+    const thread = activeThread();
+    if (ui.replyTo && (!thread || ui.replyTo.thread !== thread.key)) ui.replyTo = null;
+    const r = ui.replyTo;
+    const show = !!r;
+    if (els.replyBar) els.replyBar.classList.toggle('hidden', !show);
+    if (els.kbReply) els.kbReply.classList.toggle('hidden', !show);
+    if (els.keyboard) els.keyboard.classList.toggle('has-reply', show && !!ui.kb);
+    if (show) {
+      const who = r.mine ? 'You' : shortLabel(r.from);
+      const html = `<span class="reply-sender">${esc(who)}</span><span class="reply-text">${emojiHTML(previewText(r.text, 70))}</span>`;
+      if (els.replyBarRef) els.replyBarRef.innerHTML = html;
+      if (els.kbReplyText) els.kbReplyText.innerHTML = html;
+    }
+  }
+
+  function renderMsgMenu() {
+    const menu = ui.msgMenu;
+    if (!els.msgMenuOverlay) return;
+    if (!menu) {
+      els.msgMenuOverlay.classList.add('hidden');
+      if (els.msgMenuReactions) els.msgMenuReactions.innerHTML = '';
+      if (els.msgMenuPreview) els.msgMenuPreview.textContent = '';
+      if (els.msgMenuReplyBtn) els.msgMenuReplyBtn.classList.remove('focus');
+      return;
+    }
+    els.msgMenuOverlay.classList.remove('hidden');
+    const m = menu.msg;
+    const who = m.mine ? 'You' : shortLabel(m.from);
+    if (els.msgMenuPreview) els.msgMenuPreview.innerHTML = `<span class="msg-menu-who">${esc(who)}</span>${emojiHTML(previewText(m.text, 96))}`;
+    if (els.msgMenuReactions) {
+      els.msgMenuReactions.innerHTML = MSG_REACTIONS.map((em, i) =>
+        `<button type="button" class="msg-menu-reaction${i === menu.focus ? ' focus' : ''}" data-reaction-idx="${i}" aria-label="React">${emojiHTML(em)}</button>`).join('');
+    }
+    if (els.msgMenuReplyBtn) els.msgMenuReplyBtn.classList.toggle('focus', menu.focus === MSG_REACTIONS.length);
+  }
+
+  function closeMsgMenu() {
+    if (!ui.msgMenu) return;
+    ui.msgMenu = null;
+    renderMsgMenu();
+  }
+
+  function openMsgMenu(msgId) {
+    if (!msgId) return;
+    if (ui.kb) closeKeyboard(true);
+    const m = (state.messages || []).find((x) => !x.reaction && x.id === msgId);
+    if (!m) return;
+    ui.msgMenu = {
+      focus: 0,
+      msg: { id: m.id, from: m.from, to: m.to, mine: !!m.mine, direct: !!m.direct, channel: m.channel, text: m.text },
+    };
+    renderMsgMenu();
+  }
+
+  async function sendReaction(msg, emoji) {
+    if (!msg || !emoji) return;
+    const req = {
+      text: emoji,
+      channel: msg.direct ? 0 : msg.channel,
+      dest: msg.direct ? (msg.mine ? msg.to : msg.from) : 0,
+      reply_id: msg.id,
+      reaction: true,
+    };
+    closeMsgMenu();
+    try {
+      await apiPost('/api/send', req);
+      toast(`Reacted ${emoji}`, 1800);
+    } catch (e) {
+      toast(e.message || 'Reaction failed', 3500);
+    }
+  }
+
+  function replyFromMsgMenu() {
+    if (!ui.msgMenu) return;
+    const m = ui.msgMenu.msg;
+    ui.replyTo = { id: m.id, from: m.from, mine: !!m.mine, text: m.text, thread: ui.thread };
+    closeMsgMenu();
+    updateReplyUI();
+    openComposer();
+  }
+
   function action(act) {
     if (!act) return;
     if (act === 'sleep') { toggleScreenSleep(); return; }
@@ -1998,6 +2143,18 @@
       else if (act === 'down') act = 'up';
       else if (act === 'left') act = 'right';
       else if (act === 'right') act = 'left';
+    }
+    if (ui.msgMenu) {
+      const total = MSG_REACTIONS.length + 1;
+      if (act === 'back') { closeMsgMenu(); return; }
+      if (act === 'left' || act === 'up') { ui.msgMenu.focus = (ui.msgMenu.focus - 1 + total) % total; renderMsgMenu(); return; }
+      if (act === 'right' || act === 'down') { ui.msgMenu.focus = (ui.msgMenu.focus + 1) % total; renderMsgMenu(); return; }
+      if (act === 'select') {
+        if (ui.msgMenu.focus === MSG_REACTIONS.length) replyFromMsgMenu();
+        else sendReaction(ui.msgMenu.msg, MSG_REACTIONS[ui.msgMenu.focus]);
+        return;
+      }
+      return;
     }
     if (ui.kb) { kbAction(act); return; }
     if (ui.picker) {
@@ -2092,12 +2249,14 @@
   function renderKeyboard() {
     if (!ui.kb) {
       els.keyboard.classList.add('hidden');
+      els.keyboard.classList.remove('has-reply');
       document.body.classList.remove('kb-open');
       return;
     }
     const kb = ui.kb;
     els.keyboard.classList.remove('hidden');
     document.body.classList.add('kb-open');
+    updateReplyUI();
 
     const draft = kb.draft || '';
     const max = state.max_message_bytes || 233;
@@ -3294,6 +3453,7 @@
       ui.knownMsgIds.add(k);
       if (m.mine) continue;
       wakeForNewMessage();
+      if (m.reaction) continue;
       const key = m.direct ? `dm:${m.from}` : `ch:${m.channel}`;
       if (ui.tab === 'chats' && ui.thread === key) continue;
       ui.unread[key] = (Number(ui.unread[key]) || 0) + 1;
@@ -3440,6 +3600,36 @@
     ui.stickBottom = els.messages.scrollHeight - els.messages.scrollTop - els.messages.clientHeight < 48;
   });
 
+  // Long-press (touch or mouse) on a message opens the tapback/reply menu.
+  let msgLongPress = null;
+  const cancelMsgLongPress = () => {
+    if (!msgLongPress) return;
+    clearTimeout(msgLongPress.timer);
+    msgLongPress = null;
+  };
+  els.messages.addEventListener('pointerdown', (e) => {
+    if (e.button !== undefined && e.button !== 0) return;
+    const el = e.target.closest ? e.target.closest('.msg[data-msg-id]') : null;
+    if (!el) return;
+    const id = Number(el.dataset.msgId);
+    if (!id) return;
+    cancelMsgLongPress();
+    const rec = { x: e.clientX, y: e.clientY, id, timer: 0 };
+    rec.timer = setTimeout(() => {
+      if (msgLongPress !== rec) return;
+      msgLongPress = null;
+      openMsgMenu(id);
+    }, 550);
+    msgLongPress = rec;
+  });
+  els.messages.addEventListener('pointermove', (e) => {
+    if (!msgLongPress) return;
+    if (Math.abs(e.clientX - msgLongPress.x) > 10 || Math.abs(e.clientY - msgLongPress.y) > 10) cancelMsgLongPress();
+  });
+  els.messages.addEventListener('pointerup', cancelMsgLongPress);
+  els.messages.addEventListener('pointercancel', cancelMsgLongPress);
+  els.messages.addEventListener('pointerleave', cancelMsgLongPress);
+
   els.nodesList.addEventListener('click', (e) => {
     const el = e.target.closest('.node');
     if (!el) return;
@@ -3475,6 +3665,22 @@
 
   els.composerBox.addEventListener('click', openComposer);
   els.sendBtn.addEventListener('click', sendMessage);
+
+  if (els.msgMenuOverlay) {
+    els.msgMenuOverlay.addEventListener('click', (e) => {
+      if (e.target === els.msgMenuOverlay || e.target.closest('#msgMenuCloseBtn')) { closeMsgMenu(); return; }
+      if (e.target.closest('#msgMenuReplyBtn')) { replyFromMsgMenu(); return; }
+      const rb = e.target.closest('[data-reaction-idx]');
+      if (rb && ui.msgMenu) {
+        const idx = parseInt(rb.dataset.reactionIdx, 10);
+        const em = MSG_REACTIONS[idx];
+        if (em) sendReaction(ui.msgMenu.msg, em);
+      }
+    });
+  }
+  [els.replyCancelBtn, els.kbReplyCancelBtn].forEach((btn) => {
+    if (btn) btn.addEventListener('click', () => { ui.replyTo = null; updateReplyUI(); });
+  });
 
   els.composerInput.addEventListener('input', () => {
     let v = els.composerInput.value;

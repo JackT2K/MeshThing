@@ -28,6 +28,10 @@
           <div class="thread-pane">
             <div class="thread-head" id="threadHead"></div>
             <div class="messages" id="messages"></div>
+            <div class="reply-bar hidden" id="replyBar">
+              <div class="reply-bar-ref" id="replyBarRef"></div>
+              <button class="reply-cancel" id="replyCancelBtn" type="button" aria-label="Cancel reply">✕</button>
+            </div>
             <div class="composer">
               <div class="composer-box placeholder" id="composerBox">Message…</div>
               <div class="char-count" id="charCount"></div>
@@ -216,6 +220,11 @@
     </nav>
 
     <div class="keyboard hidden" id="keyboard">
+      <div class="kb-reply hidden" id="kbReply">
+        <span class="reply-ref-label">Replying</span>
+        <span class="reply-ref-text" id="kbReplyText"></span>
+        <button class="reply-cancel" id="kbReplyCancelBtn" type="button" aria-label="Cancel reply">✕</button>
+      </div>
       <div class="kb-top">
         <div class="kb-draft" id="kbDraft"></div>
         <div class="kb-count" id="kbCount"></div>
@@ -235,6 +244,21 @@
           <button class="kb-close" id="pickerClose" type="button">Close</button>
         </div>
         <div class="picker-list" id="pickerList"></div>
+      </div>
+    </div>
+
+    <div class="msg-menu-overlay hidden" id="msgMenuOverlay">
+      <div class="msg-menu-panel">
+        <div class="msg-menu-head">
+          <b>Message</b>
+          <button class="kb-close" id="msgMenuCloseBtn" type="button">Close</button>
+        </div>
+        <div class="msg-menu-preview" id="msgMenuPreview"></div>
+        <div class="msg-menu-label">Tapback / React</div>
+        <div class="msg-menu-reactions" id="msgMenuReactions"></div>
+        <div class="msg-menu-actions">
+          <button class="btn" id="msgMenuReplyBtn" type="button">Reply</button>
+        </div>
       </div>
     </div>
 
