@@ -36,6 +36,8 @@ type Backend interface {
 	SetIdle(idle bool) app.SettingsInfo
 	NodeSettings() mesh.NodeSettingsInfo
 	UpdateNodeSettings(ctx context.Context, section string, values map[string]any) (mesh.NodeSettingsInfo, error)
+	UpdateNodeChannel(ctx context.Context, upd mesh.ChannelUpdate) (mesh.NodeSettingsInfo, error)
+	RequestNodeTool(nodeNum uint32, tool string) (uint32, error)
 	RestartBluetooth() error
 	FactoryReset() error
 }
@@ -80,6 +82,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/prefs", s.handleUpdatePrefs)
 	s.mux.HandleFunc("GET /api/node-settings", s.handleNodeSettings)
 	s.mux.HandleFunc("POST /api/node-settings", s.handleUpdateNodeSettings)
+	s.mux.HandleFunc("POST /api/node/tool", s.handleNodeTool)
+	s.mux.HandleFunc("POST /api/node-channels", s.handleUpdateNodeChannel)
 	s.mux.HandleFunc("POST /api/maintenance", s.handleMaintenance)
 }
 
@@ -286,6 +290,45 @@ func (s *Server) handleUpdateNodeSettings(w http.ResponseWriter, r *http.Request
 		return
 	}
 	writeJSON(w, http.StatusOK, info)
+}
+
+func (s *Server) handleUpdateNodeChannel(w http.ResponseWriter, r *http.Request) {
+	var upd mesh.ChannelUpdate
+	if err := decodeJSON(r, &upd); err != nil {
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("invalid JSON: %w", err))
+		return
+	}
+	info, err := s.backend.UpdateNodeChannel(r.Context(), upd)
+	if err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			status = http.StatusGatewayTimeout
+		}
+		writeJSON(w, status, map[string]any{"error": err.Error(), "node_settings": info})
+		return
+	}
+	writeJSON(w, http.StatusOK, info)
+}
+
+func (s *Server) handleNodeTool(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		NodeNum uint32 `json:"node_num"`
+		Action  string `json:"action"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("invalid JSON: %w", err))
+		return
+	}
+	id, err := s.backend.RequestNodeTool(req.NodeNum, req.Action)
+	if err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, mesh.ErrNotReady) {
+			status = http.StatusServiceUnavailable
+		}
+		writeErr(w, status, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": id})
 }
 
 func (s *Server) handleMaintenance(w http.ResponseWriter, r *http.Request) {

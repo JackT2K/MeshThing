@@ -235,3 +235,25 @@ func TestResetSettingsRestoresDefaults(t *testing.T) {
 	}
 	_ = readBrightness(t, blDir)
 }
+
+func TestManualBrightnessReappliedOnStartup(t *testing.T) {
+	blDir := setupFakeSysfs(t, 255, 80, 430, 38)
+	settingsPath := filepath.Join(t.TempDir(), "display.json")
+	// Persist a manual 60% setting (raw 102), then reset the hardware to a
+	// different raw level as happens on a cold boot.
+	saved, _ := json.Marshal(Settings{AutoBrightness: false, Brightness: 60})
+	if err := os.WriteFile(settingsPath, saved, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(blDir, "brightness"), []byte("80"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m := New(settingsPath, nil)
+	info := m.Info()
+	if info.AutoBrightness || info.Brightness != 60 || info.Current != 60 {
+		t.Fatalf("startup info = %+v, want manual 60%%", info)
+	}
+	if got := readBrightness(t, blDir); got != 102 {
+		t.Fatalf("startup hardware raw = %d, want 102", got)
+	}
+}

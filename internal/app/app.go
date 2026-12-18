@@ -19,6 +19,7 @@ import (
 	"meshthing/internal/bus"
 	"meshthing/internal/display"
 	"meshthing/internal/mesh"
+	"meshthing/internal/sysinfo"
 	"meshthing/internal/transport"
 )
 
@@ -76,7 +77,8 @@ type App struct {
 	log *slog.Logger
 
 	mu      sync.Mutex
-	target  string // MAC address, "mock", or ""
+	clockMu sync.Mutex // guards lastNodeTime
+	target  string     // MAC address, "mock", or ""
 	pin     string
 	paused  bool // set by Disconnect in mock mode
 	link    string
@@ -84,13 +86,15 @@ type App struct {
 	client  *mesh.Client
 	cancel  context.CancelFunc
 
-	dirty       chan struct{}
-	wake        chan struct{}
-	clockSynced atomic.Bool
-	display     *display.Manager
-	prefs       Prefs
-	version     string
-	startedAt   time.Time
+	dirty        chan struct{}
+	wake         chan struct{}
+	clockSynced  atomic.Bool
+	lastNodeTime int64
+	display      *display.Manager
+	sys          *sysinfo.Sampler
+	prefs        Prefs
+	version      string
+	startedAt    time.Time
 }
 
 // New creates an App. Call Run to start supervising connections.
@@ -120,6 +124,7 @@ func New(cfg Config, b *bus.Bus, log *slog.Logger) *App {
 		wake:  make(chan struct{}, 1),
 	}
 	a.display = display.New(cfg.SettingsFile, log)
+	a.sys = sysinfo.NewSampler()
 	a.prefs = loadPrefs(cfg.PrefsFile, cfg.HistoryLimit)
 	a.prefs, _ = normalizePrefs(a.prefs, cfg.HistoryLimit)
 	a.version = cfg.Version
@@ -248,10 +253,10 @@ func (a *App) State() mesh.State {
 	return st
 }
 
-// maybeSyncClock corrects a badly wrong system clock (the Car Thing has no
-// working RTC battery and boots at 2015-01-01 after a cold boot) using the
-// freshest timestamp in the node database, which comes from the Meshtastic
-// node and is normally GPS/phone-synced. Best-effort and done once per run.
+// maybeSyncClock is a coarse fallback for a badly wrong system clock (the Car
+// Thing has no working RTC battery and boots at 2015-01-01 after a cold boot).
+// It uses the freshest timestamp in the node database (which may be minutes
+// old on a quiet mesh); live packet rx_time samples then refine the clock.
 func (a *App) maybeSyncClock(nodes []mesh.Node) {
 	if a.clockSynced.Load() {
 		return
@@ -265,22 +270,65 @@ func (a *App) maybeSyncClock(nodes []mesh.Node) {
 	if newest < 1_600_000_000 { // ignore unset/implausible timestamps
 		return
 	}
+	a.onNodeTime(int64(newest) + 1)
+	if !a.clockSynced.Load() {
+		// If the fallback timestamp is within a few minutes of the current
+		// clock, don't keep retrying; live rx_time samples still refine it.
+		now := time.Now().Unix()
+		diff := now - int64(newest)
+		if diff < 0 {
+			diff = -diff
+		}
+		if diff < 300 {
+			a.clockSynced.Store(true)
+		}
+	}
+}
+
+// onNodeTime updates the system clock from a node wall-clock timestamp
+// (seconds) carried in incoming packet rx_time values. Samples are monotonic:
+// old replay packets cannot move the clock backwards.
+func (a *App) onNodeTime(unix int64) {
+	if a.cfg.Mock || unix < 1_600_000_000 {
+		return
+	}
+	a.clockMu.Lock()
+	defer a.clockMu.Unlock()
+	if unix <= a.lastNodeTime {
+		return
+	}
 	now := time.Now().Unix()
-	diff := now - int64(newest)
-	if diff < 0 {
-		diff = -diff
-	}
-	if diff < 300 {
-		// Clock is already close enough; don't touch it again.
-		a.clockSynced.Store(true)
+	if unix < now {
+		// A packet rx_time older than our wall clock is usually a queued or
+		// replay packet from before a reconnect; never step the clock
+		// backwards for it. Future live samples can still move it forward.
+		a.lastNodeTime = unix
 		return
 	}
-	if err := setSystemClock(int64(newest) + 1); err != nil {
-		a.log.Debug("could not sync system clock from node timestamps", "err", err)
-		return
+	if unix-now >= 2 {
+		if err := setSystemClock(unix); err != nil {
+			a.log.Debug("could not sync system clock from node time", "err", err)
+			return
+		}
+		a.log.Info("system clock synced from node time", "was", now, "now", unix)
 	}
+	a.lastNodeTime = unix
 	a.clockSynced.Store(true)
-	a.log.Info("system clock synced from node timestamps", "was", now, "now", newest)
+}
+
+// onClientReady asks a freshly linked node for a metadata response so its
+// current wall clock (packet rx_time) corrects the coarse node-database sync.
+func (a *App) onClientReady(client *mesh.Client) {
+	if a.cfg.Mock || client == nil {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		defer cancel()
+		if err := client.RequestNodeTime(ctx); err != nil {
+			a.log.Debug("request node time failed", "err", err)
+		}
+	}()
 }
 
 func (a *App) sessionParams() (mock bool, target, pin string, paused bool) {
@@ -391,9 +439,12 @@ func (a *App) serve(parent, sctx context.Context, tr transport.Transport, mode s
 	a.mu.Lock()
 	histLimit := a.prefs.HistoryLimit
 	a.mu.Unlock()
-	client := mesh.New(tr, mesh.Options{
+	var client *mesh.Client
+	client = mesh.New(tr, mesh.Options{
 		Mode:         mode,
 		OnChange:     a.notify,
+		OnNodeTime:   a.onNodeTime,
+		OnReady:      func() { a.onClientReady(client) },
 		HistoryPath:  a.cfg.HistoryFile,
 		HistoryLimit: histLimit,
 	})
@@ -573,17 +624,23 @@ func (a *App) SendText(req mesh.SendRequest) (uint32, error) {
 // SettingsInfo is the JSON payload returned by /api/settings.
 type SettingsInfo struct {
 	display.Info
-	Version       string `json:"version"`
-	Mode          string `json:"mode"`
-	UptimeSeconds int64  `json:"uptime_seconds"`
-	SavedAddress  string `json:"saved_address,omitempty"`
-	Mock          bool   `json:"mock"`
-	Prefs         Prefs  `json:"prefs"`
-	Link          string `json:"link"`
-	LinkError     string `json:"link_error,omitempty"`
-	ClockSynced   bool   `json:"clock_synced"`
-	HistoryCount  int    `json:"history_count"`
-	StorageFreeMB int64  `json:"storage_free_mb,omitempty"`
+	Version       string   `json:"version"`
+	Mode          string   `json:"mode"`
+	UptimeSeconds int64    `json:"uptime_seconds"`
+	SavedAddress  string   `json:"saved_address,omitempty"`
+	Mock          bool     `json:"mock"`
+	Prefs         Prefs    `json:"prefs"`
+	Link          string   `json:"link"`
+	LinkError     string   `json:"link_error,omitempty"`
+	ClockSynced   bool     `json:"clock_synced"`
+	HistoryCount  int      `json:"history_count"`
+	StorageFreeMB int64    `json:"storage_free_mb,omitempty"`
+	CPUPercent    float64  `json:"cpu_percent"`
+	MemoryPercent float64  `json:"memory_percent"`
+	MemoryUsedMB  int64    `json:"memory_used_mb"`
+	MemoryTotalMB int64    `json:"memory_total_mb"`
+	Load1         float64  `json:"load1"`
+	TemperatureC  *float64 `json:"temperature_c,omitempty"`
 }
 
 // Settings returns display + system info for the Settings page.
@@ -609,6 +666,10 @@ func (a *App) Settings() SettingsInfo {
 		linkErr = snap.LinkError
 		histCount = len(snap.Messages)
 	}
+	var stats sysinfo.Stats
+	if a.sys != nil {
+		stats = a.sys.Sample()
+	}
 	return SettingsInfo{
 		Info:          info,
 		Version:       a.version,
@@ -622,6 +683,12 @@ func (a *App) Settings() SettingsInfo {
 		ClockSynced:   a.clockSynced.Load(),
 		HistoryCount:  histCount,
 		StorageFreeMB: a.storageFreeMB(),
+		CPUPercent:    stats.CPUPercent,
+		MemoryPercent: stats.MemoryPercent,
+		MemoryUsedMB:  stats.MemoryUsedMB,
+		MemoryTotalMB: stats.MemoryTotalMB,
+		Load1:         stats.Load1,
+		TemperatureC:  stats.TemperatureC,
 	}
 }
 

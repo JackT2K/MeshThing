@@ -71,13 +71,21 @@ type harness struct {
 }
 
 func newHarness(t *testing.T) *harness {
+	return newHarnessWith(t, nil)
+}
+
+func newHarnessWith(t *testing.T, configure func(*Options)) *harness {
 	t.Helper()
 	tr := newFakeTransport()
 	clock := &atomic.Int64{}
 	clock.Store(time.Now().UnixNano())
 	nowFn := func() time.Time { return time.Unix(0, clock.Load()) }
 	h := &harness{t: t, tr: tr, clock: clock}
-	h.c = New(tr, Options{Mode: "test", Now: nowFn})
+	opts := Options{Mode: "test", Now: nowFn}
+	if configure != nil {
+		configure(&opts)
+	}
+	h.c = New(tr, opts)
 	ctx, cancel := context.WithCancel(context.Background())
 	h.cancel = cancel
 	h.done = make(chan error, 1)
@@ -919,5 +927,312 @@ func TestNodeSettingsValidation(t *testing.T) {
 	}
 	if _, err := h.c.UpdateNodeSettings(context.Background(), "nope", nil); err == nil {
 		t.Fatal("unknown section should be rejected")
+	}
+}
+
+func adminGetRequest(t *testing.T, msg *pb.ToRadio) (*pb.MeshPacket, *pb.AdminMessage) {
+	t.Helper()
+	pkt := msg.GetPacket()
+	if pkt == nil || pkt.GetDecoded() == nil || pkt.GetDecoded().GetPortnum() != pb.PortNum_ADMIN_APP {
+		t.Fatalf("expected ADMIN_APP packet, got %v", msg)
+	}
+	var am pb.AdminMessage
+	if err := proto.Unmarshal(pkt.GetDecoded().GetPayload(), &am); err != nil {
+		t.Fatalf("unmarshal AdminMessage: %v", err)
+	}
+	return pkt, &am
+}
+
+func respondAdminConfig(t *testing.T, h *harness, req *pb.MeshPacket, passkey string, rxTime uint32) {
+	t.Helper()
+	resp := &pb.AdminMessage{
+		SessionPasskey: []byte(passkey),
+		PayloadVariant: &pb.AdminMessage_GetConfigResponse{GetConfigResponse: &pb.Config{
+			PayloadVariant: &pb.Config_Device{Device: &pb.Config_DeviceConfig{Role: pb.Config_DeviceConfig_CLIENT}},
+		}},
+	}
+	payload := mustProto(resp)
+	rx := rxTime
+	h.tr.recv <- &pb.FromRadio{PayloadVariant: &pb.FromRadio_Packet{Packet: &pb.MeshPacket{
+		From: testSelfNum, Id: 9101, RxTime: &rx,
+		PayloadVariant: &pb.MeshPacket_Decoded{Decoded: &pb.Data{
+			Portnum: pb.PortNum_ADMIN_APP, Payload: payload, RequestId: req.GetId(),
+		}},
+	}}}
+}
+
+func respondRoutingAck(t *testing.T, h *harness, req *pb.MeshPacket, code pb.Routing_Error) {
+	t.Helper()
+	payload := mustProto(&pb.Routing{Variant: &pb.Routing_ErrorReason{ErrorReason: code}})
+	h.tr.recv <- &pb.FromRadio{PayloadVariant: &pb.FromRadio_Packet{Packet: &pb.MeshPacket{
+		From: testSelfNum, Id: 9102,
+		PayloadVariant: &pb.MeshPacket_Decoded{Decoded: &pb.Data{
+			Portnum: pb.PortNum_ROUTING_APP, Payload: payload, RequestId: req.GetId(),
+		}},
+	}}}
+}
+
+func TestNodeTimeRequestAndCallback(t *testing.T) {
+	var mu sync.Mutex
+	var times []int64
+	var readyCount atomic.Int32
+	h := newHarnessWith(t, func(o *Options) {
+		o.OnNodeTime = func(ts int64) {
+			mu.Lock()
+			times = append(times, ts)
+			mu.Unlock()
+		}
+		o.OnReady = func() { readyCount.Add(1) }
+	})
+	h.start()
+	h.completeConfig()
+	waitFor(t, 2*time.Second, func() bool { return readyCount.Load() == 1 })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	errCh := make(chan error, 1)
+	go func() { errCh <- h.c.RequestNodeTime(ctx) }()
+
+	req := h.next()
+	pkt, am := adminGetRequest(t, req)
+	if !am.GetGetDeviceMetadataRequest() {
+		t.Fatalf("expected get_device_metadata_request, got %v", am.GetPayloadVariant())
+	}
+	rx := uint32(1_800_000_000)
+	resp := &pb.AdminMessage{PayloadVariant: &pb.AdminMessage_GetDeviceMetadataResponse{
+		GetDeviceMetadataResponse: &pb.DeviceMetadata{FirmwareVersion: "test-fw"},
+	}}
+	h.tr.recv <- &pb.FromRadio{PayloadVariant: &pb.FromRadio_Packet{Packet: &pb.MeshPacket{
+		From: testSelfNum, Id: 9201, RxTime: &rx,
+		PayloadVariant: &pb.MeshPacket_Decoded{Decoded: &pb.Data{
+			Portnum: pb.PortNum_ADMIN_APP, Payload: mustProto(resp), RequestId: pkt.GetId(),
+		}},
+	}}}
+	if err := <-errCh; err != nil {
+		t.Fatalf("RequestNodeTime: %v", err)
+	}
+	waitFor(t, 2*time.Second, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		for _, ts := range times {
+			if ts == int64(rx) {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+func TestNodeToolsAndTelemetry(t *testing.T) {
+	h := newHarness(t)
+	h.start()
+	h.completeConfig()
+
+	// Request position.
+	id, err := h.c.RequestNodeTool(testAliceNum, "position")
+	if err != nil || id == 0 {
+		t.Fatalf("RequestNodeTool position: id=%d err=%v", id, err)
+	}
+	req := h.next()
+	pkt := req.GetPacket()
+	if pkt == nil || pkt.GetTo() != testAliceNum || pkt.GetChannel() != 0 ||
+		!pkt.GetDecoded().GetWantResponse() || pkt.GetDecoded().GetPortnum() != pb.PortNum_POSITION_APP {
+		t.Fatalf("position request packet = %+v", pkt)
+	}
+
+	// Telemetry requests carry the matching Telemetry oneof variant.
+	for _, tc := range []struct {
+		action string
+		check  func(*pb.Telemetry) bool
+	}{
+		{"device", func(tel *pb.Telemetry) bool { return tel.GetDeviceMetrics() != nil }},
+		{"environment", func(tel *pb.Telemetry) bool { return tel.GetEnvironmentMetrics() != nil }},
+		{"air", func(tel *pb.Telemetry) bool { return tel.GetAirQualityMetrics() != nil }},
+	} {
+		if _, err := h.c.RequestNodeTool(testAliceNum, tc.action); err != nil {
+			t.Fatalf("RequestNodeTool %s: %v", tc.action, err)
+		}
+		p := h.next().GetPacket()
+		if p == nil || p.GetDecoded() == nil || p.GetDecoded().GetPortnum() != pb.PortNum_TELEMETRY_APP || !p.GetDecoded().GetWantResponse() {
+			t.Fatalf("%s request packet = %+v", tc.action, p)
+		}
+		var tel pb.Telemetry
+		if err := proto.Unmarshal(p.GetDecoded().GetPayload(), &tel); err != nil {
+			t.Fatalf("unmarshal %s telemetry request: %v", tc.action, err)
+		}
+		if !tc.check(&tel) {
+			t.Errorf("%s telemetry request variant = %v", tc.action, tel.GetVariant())
+		}
+	}
+
+	// Traceroute request.
+	if _, err := h.c.RequestNodeTool(testAliceNum, "traceroute"); err != nil {
+		t.Fatalf("RequestNodeTool traceroute: %v", err)
+	}
+	p := h.next().GetPacket()
+	if p == nil || p.GetDecoded().GetPortnum() != pb.PortNum_TRACEROUTE_APP || !p.GetDecoded().GetWantResponse() {
+		t.Fatalf("traceroute request packet = %+v", p)
+	}
+	for _, bad := range []struct {
+		num  uint32
+		tool string
+	}{
+		{0, "position"}, {BroadcastAddr, "position"}, {testSelfNum, "position"}, {testAliceNum, "bogus"},
+	} {
+		if _, err := h.c.RequestNodeTool(bad.num, bad.tool); err == nil {
+			t.Errorf("RequestNodeTool(%d,%q) should fail", bad.num, bad.tool)
+		}
+	}
+
+	// Incoming environment/air-quality telemetry updates the node.
+	rx := uint32(1_760_000_000)
+	envTel := &pb.Telemetry{
+		Time: rx,
+		Variant: &pb.Telemetry_EnvironmentMetrics{EnvironmentMetrics: &pb.EnvironmentMetrics{
+			Temperature: float32Ptr(21.5), RelativeHumidity: float32Ptr(44), BarometricPressure: float32Ptr(1013.2), Lux: float32Ptr(120),
+		}},
+	}
+	h.tr.recv <- &pb.FromRadio{PayloadVariant: &pb.FromRadio_Packet{Packet: &pb.MeshPacket{
+		From: testAliceNum, To: testSelfNum, Id: 9301, RxTime: &rx,
+		PayloadVariant: &pb.MeshPacket_Decoded{Decoded: &pb.Data{Portnum: pb.PortNum_TELEMETRY_APP, Payload: mustProto(envTel)}},
+	}}}
+	airTel := &pb.Telemetry{
+		Time:    rx + 1,
+		Variant: &pb.Telemetry_AirQualityMetrics{AirQualityMetrics: &pb.AirQualityMetrics{Pm25Standard: uint32Ptr(7), Pm10Standard: uint32Ptr(11)}},
+	}
+	h.tr.recv <- &pb.FromRadio{PayloadVariant: &pb.FromRadio_Packet{Packet: &pb.MeshPacket{
+		From: testAliceNum, To: testSelfNum, Id: 9302, RxTime: &rx,
+		PayloadVariant: &pb.MeshPacket_Decoded{Decoded: &pb.Data{Portnum: pb.PortNum_TELEMETRY_APP, Payload: mustProto(airTel)}},
+	}}}
+	waitFor(t, 2*time.Second, func() bool {
+		n := nodeByNumSnapshot(h.c.Snapshot(), testAliceNum)
+		return n != nil && n.EnvTemperature != nil && *n.EnvTemperature == 21.5 &&
+			n.EnvHumidity != nil && *n.EnvHumidity == 44 && n.AirPm25 != nil && *n.AirPm25 == 7 &&
+			n.TelemetryTime == int64(rx+1)
+	})
+
+	// Incoming traceroute reply is stored on the node.
+	tr := &pb.RouteDiscovery{Route: []uint32{testAliceNum, 0x4444}, SnrTowards: []int32{32, -128}, RouteBack: []uint32{0x5555}, SnrBack: []int32{20}}
+	h.tr.recv <- &pb.FromRadio{PayloadVariant: &pb.FromRadio_Packet{Packet: &pb.MeshPacket{
+		From: testAliceNum, To: testSelfNum, Id: 9303, RxTime: &rx,
+		PayloadVariant: &pb.MeshPacket_Decoded{Decoded: &pb.Data{Portnum: pb.PortNum_TRACEROUTE_APP, Payload: mustProto(tr)}},
+	}}}
+	waitFor(t, 2*time.Second, func() bool {
+		n := nodeByNumSnapshot(h.c.Snapshot(), testAliceNum)
+		return n != nil && n.Traceroute != nil && len(n.Traceroute.Route) == 2 &&
+			len(n.Traceroute.SnrTowards) == 2 && n.Traceroute.SnrTowards[1] == -128
+	})
+}
+
+func TestChannelAdminUpdates(t *testing.T) {
+	h := newHarness(t)
+	h.start()
+	h.completeConfig()
+
+	info := h.c.NodeSettings()
+	if len(info.Channels) != 2 || info.MaxChannels != 8 {
+		t.Fatalf("initial channels = %+v max=%d", info.Channels, info.MaxChannels)
+	}
+	if info.Channels[0].Role != "primary" || info.Channels[1].Name != "Ops" {
+		t.Fatalf("initial channel names/roles = %+v", info.Channels)
+	}
+
+	// Save: needs a fresh admin session, then set_channel.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	type chResult struct {
+		info NodeSettingsInfo
+		err  error
+	}
+	run := func(upd ChannelUpdate, handle func(req *pb.MeshPacket, am *pb.AdminMessage)) chResult {
+		t.Helper()
+		ch := make(chan chResult, 1)
+		go func() {
+			info, err := h.c.UpdateNodeChannel(ctx, upd)
+			ch <- chResult{info, err}
+		}()
+		req := h.next()
+		pkt, am := adminGetRequest(t, req)
+		if handle != nil {
+			handle(pkt, am)
+		}
+		return <-ch
+	}
+
+	up := false
+	down := false
+	newName := "Friends"
+	uplink := true
+	res := run(ChannelUpdate{Action: "save", Index: 1, Name: newName, PskMode: "random", UplinkEnabled: &uplink, DownlinkEnabled: &down}, func(pkt *pb.MeshPacket, am *pb.AdminMessage) {
+		if am.GetGetConfigRequest() != pb.AdminMessage_DEVICE_CONFIG {
+			t.Errorf("first admin request = %v, want get_config DEVICE_CONFIG", am.GetPayloadVariant())
+		}
+		respondAdminConfig(t, h, pkt, "chan-key", 1_800_000_001)
+		req2 := h.next()
+		pkt2, am2 := adminGetRequest(t, req2)
+		if string(am2.GetSessionPasskey()) != "chan-key" {
+			t.Errorf("passkey = %q", am2.GetSessionPasskey())
+		}
+		sc := am2.GetSetChannel()
+		if sc == nil {
+			t.Fatalf("expected set_channel, got %v", am2.GetPayloadVariant())
+		}
+		if sc.GetIndex() != 1 || sc.GetRole() != pb.Channel_SECONDARY || sc.GetSettings().GetName() != "Friends" ||
+			len(sc.GetSettings().GetPsk()) != 32 || !sc.GetSettings().GetUplinkEnabled() || sc.GetSettings().GetDownlinkEnabled() {
+			t.Errorf("set_channel payload = %+v settings=%+v", sc, sc.GetSettings())
+		}
+		respondRoutingAck(t, h, pkt2, pb.Routing_NONE)
+	})
+	if res.err != nil {
+		t.Fatalf("save channel: %v", res.err)
+	}
+	if len(res.info.Channels) != 2 || res.info.Channels[1].Name != "Friends" || res.info.Channels[1].PskKind != "custom" || res.info.Channels[1].PskBytes != 32 {
+		t.Errorf("channels after save = %+v", res.info.Channels)
+	}
+	_ = up
+	_ = down
+
+	// Add channel (passkey is still cached, so only set_channel is sent).
+	addRes := run(ChannelUpdate{Action: "add", Name: "Field", PskMode: "custom", PskBase64: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}, func(pkt *pb.MeshPacket, am *pb.AdminMessage) {
+		sc := am.GetSetChannel()
+		if sc == nil || sc.GetIndex() != 2 || sc.GetRole() != pb.Channel_SECONDARY || sc.GetSettings().GetName() != "Field" || len(sc.GetSettings().GetPsk()) != 32 {
+			t.Errorf("add set_channel = %+v", sc)
+		}
+		respondRoutingAck(t, h, pkt, pb.Routing_NONE)
+	})
+	if addRes.err != nil {
+		t.Fatalf("add channel: %v", addRes.err)
+	}
+	if len(addRes.info.Channels) != 3 || addRes.info.Channels[2].Name != "Field" {
+		t.Errorf("channels after add = %+v", addRes.info.Channels)
+	}
+
+	// Delete secondary channel 2.
+	delRes := run(ChannelUpdate{Action: "delete", Index: 2}, func(pkt *pb.MeshPacket, am *pb.AdminMessage) {
+		sc := am.GetSetChannel()
+		if sc == nil || sc.GetIndex() != 2 || sc.GetRole() != pb.Channel_DISABLED {
+			t.Errorf("delete set_channel = %+v", sc)
+		}
+		respondRoutingAck(t, h, pkt, pb.Routing_NONE)
+	})
+	if delRes.err != nil {
+		t.Fatalf("delete channel: %v", delRes.err)
+	}
+	if len(delRes.info.Channels) != 2 {
+		t.Errorf("channels after delete = %+v", delRes.info.Channels)
+	}
+
+	// Validation errors do not send admin packets.
+	if _, err := h.c.UpdateNodeChannel(ctx, ChannelUpdate{Action: "delete", Index: 0}); err == nil {
+		t.Error("deleting primary channel should fail")
+	}
+	if _, err := h.c.UpdateNodeChannel(ctx, ChannelUpdate{Action: "save", Index: 1, Name: "ThisNameIsWayTooLong"}); err == nil {
+		t.Error("long channel name should fail")
+	}
+	if _, err := h.c.UpdateNodeChannel(ctx, ChannelUpdate{Action: "save", Index: 1, PskMode: "custom", PskBase64: "not-base64!"}); err == nil {
+		t.Error("invalid custom PSK should fail")
+	}
+	if _, err := h.c.UpdateNodeChannel(ctx, ChannelUpdate{Action: "bogus"}); err == nil {
+		t.Error("unknown channel action should fail")
 	}
 }

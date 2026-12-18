@@ -24,10 +24,11 @@ runs a Chromium kiosk UI.
 > legacy passkey pairing, encrypted GATT access, full config sync (nodes,
 > channels and radio config), the Chromium 69 kiosk UI, rolling message
 > history, live channel and direct messaging, the Settings page (brightness,
-> auto brightness, UI preferences, maintenance), and Meshtastic node admin
-> reads/writes over BLE were verified. The prebuilt custom image (Thing Labs
-> 8.9.2 base + MeshThing + boot splash) is tested on the physical Car Thing,
-> including warm-reboot recovery via GPIO493. See
+> auto brightness, UI preferences, live CPU/RAM stats, maintenance), node
+> info panels with position/telemetry/traceroute tools, channel management,
+> and Meshtastic node admin reads/writes over BLE were verified. The prebuilt
+> custom image (Thing Labs 8.9.2 base + MeshThing + boot splash) is tested on
+> the physical Car Thing, including warm-reboot recovery via GPIO493. See
 > [Status & known limitations](#status--known-limitations).
 
 ---
@@ -330,10 +331,16 @@ composer, and the on-screen QWERTY/numeric keyboard.
   knob types the highlighted key).
 - **Nodes** — self node first, then most recently heard; short-name avatar,
   ID, role, battery/voltage (shows `⚡ powered` above 100%), SNR, hops,
-  coordinates, relative last-heard. Select a node to open a DM thread. The
-  roster is **virtualized** (only the visible ~10 rows are in the DOM, with
-  a cheap signature check so unchanged telemetry does not trigger rebuilds),
-  which keeps 200+ node meshes smooth on the Car Thing's S905D2/Chromium 69.
+  coordinates, relative last-heard. The top bar also shows the local node's
+  battery percentage (or `Powered` when on external power) when reported.
+  Selecting a node opens a **node info** panel with hardware/role/heartbeat,
+  battery, utilization, uptime, position, environment/air-quality telemetry
+  and the latest traceroute result. From there you can open a DM or request
+  **Position**, **Device telemetry**, **Environment**, **Air quality**, or
+  **Traceroute**; replies update the panel live over SSE. The roster is
+  **virtualized** (only the visible ~10 rows are in the DOM, with a cheap
+  signature check so unchanged telemetry does not trigger rebuilds), which
+  keeps 200+ node meshes smooth on the Car Thing's S905D2/Chromium 69.
 - **Radio** — connection state, error banner, BLE scan list (Meshtastic nodes
   flagged and sorted first), address/PIN entry with on-screen keyboard,
   Connect / Disconnect, and node info (firmware, region, modem preset, hop
@@ -344,22 +351,29 @@ composer, and the on-screen QWERTY/numeric keyboard.
     `sp-als-backlight` daemon is disabled so MeshThing owns the backlight),
     plus a manual **brightness** slider (5–100 %, left = dim, right = bright)
     with −/+ buttons. The `aml-bl` backlight sysfs value is inverted (lower raw
-    value = brighter), which the display manager accounts for. Persists in
-    `settings.json`.
+    value = brighter), which the display manager accounts for. Manual
+    brightness is re-applied to the backlight on startup, not only after
+    touching the slider; settings persist in `settings.json`.
   - **Chat & Interface** — screen timeout/dim (off, 30 s, 1 m, 5 m; dims the
     backlight and wakes on any touch/knob input), 12/24-hour clock, manual UTC
     offset, knob/arrow direction (normal/reversed), normal/large text size,
     message history limit (250–5000, trims RAM+disk), auto-connect on boot,
     show/hide message details (time/SNR/hops/status), compact chat bubbles,
-    and unread badges on threads + Chats tab with a new-message banner toast.
-    Persists in `prefs.json`.
+    and unread badges on threads + Chats tab with a new-message banner toast;
+    persisted history is not marked unread after reconnects or reboots.
+    Persists in `prefs.json`. All pickers are custom touch sheets (no native
+    `<select>` popups, which crash Chromium 69 on the Car Thing's Wayland
+    stack).
   - **System & Maintenance** — version, mode, uptime, adapter link, clock
-    sync, saved node, history count, free storage, backlight info;
+    sync (from live node packet `rx_time`; stale queued packets never move the
+    clock backwards), saved node, history count, live **CPU**, **RAM**,
+    load average and thermal temperature, free storage, backlight info;
     two-tap-confirmed **Forget node** (clears saved address/PIN, disconnects,
-    removes the BlueZ bond), **Clear history**, **Restart Bluetooth**
-    (power-cycles `hci0` with LE on / Secure Connections off, then
-    reconnects), **Reload UI**, **Reboot**, and **Factory reset** (forgets
-    node, clears history, resets display + preferences, then reboots).
+    removes the BlueZ bond), **Clear history** (also resets local unread
+    state), **Restart Bluetooth** (power-cycles `hci0` with LE on / Secure
+    Connections off, then reconnects), **Reload UI**, **Reboot**, and
+    **Factory reset** (forgets node, clears history, resets display +
+    preferences, then reboots).
   - **Meshtastic node settings** — live admin over BLE (session passkey
     handshake via `ADMIN_APP`): edit node identity (long/short name), LoRa
     radio (region, preset, hop limit, TX enable/power, ignore MQTT), Device
@@ -368,7 +382,13 @@ composer, and the on-screen QWERTY/numeric keyboard.
     PIN). Forms use touch/number steppers plus the on-screen keyboard; every
     save sends `set_config`/`set_owner` and the node usually restarts to apply
     it (MeshThing shows a notice, drops/reconnects and re-syncs the config).
-    Channels/network/security/module-config editing is not included yet.
+  - **Channels** — manage the node's channel table over admin messages: edit
+    channel name, choose a key (keep current, generate a new random 256-bit
+    key, default public key, no encryption, or enter custom base64), toggle
+    MQTT uplink/downlink, add secondary channels (up to 8 slots) and delete
+    secondary channels (primary cannot be deleted). Custom keys are shown so
+    they can be shared with other nodes on that channel. Network/security/
+    module-config editing is not included yet.
 - **Resilience** — startup auto-connect from `--addr`/state file (can be
   disabled in Settings), reconnect (5 s), config handshake retries, 30 s
   heartbeat, link-loss detection, and a serialized BLE drain loop.
@@ -390,7 +410,9 @@ The daemon exposes a small localhost API used by the kiosk UI:
 | `GET/POST /api/settings` | display state; POST `{auto_brightness?, brightness?}` |
 | `POST /api/display/idle` | `{"idle":true|false}` — dim/restore the backlight |
 | `GET/POST /api/prefs` | local UI preferences JSON / partial `PrefsPatch` |
-| `GET/POST /api/node-settings` | Meshtastic node settings form schema; POST `{section, values}` sends admin config |
+| `GET/POST /api/node-settings` | Meshtastic node settings form schema (including channels); POST `{section, values}` sends admin config |
+| `POST /api/node-channels` | `{action:"add|save|delete", …}` — channel name/key/MQTT management over `set_channel` |
+| `POST /api/node/tool` | `{"node_num":…,"action":"position|device|environment|air|traceroute"}` — request node data |
 | `POST /api/maintenance` | `{"action":"clear_history|forget_node|restart_bluetooth|factory_reset|reboot"}` |
 
 It listens on `127.0.0.1` by default; do not expose it to untrusted networks
@@ -401,10 +423,10 @@ It listens on `127.0.0.1` by default; do not expose it to untrusted networks
 ## Prebuilt custom image (Thing Labs 8.9.2 base)
 
 A ready-to-flash image is attached to the
-[v1.3.0 release](https://github.com/JackT2K/MeshThing/releases/tag/v1.3.0):
+[v1.4.0 release](https://github.com/JackT2K/MeshThing/releases/tag/v1.4.0):
 
-- [MeshThing-CarThing-ThingLabs-8.9.2.zip](https://github.com/JackT2K/MeshThing/releases/download/v1.3.0/MeshThing-CarThing-ThingLabs-8.9.2.zip)
-- [SHA-256 checksum](https://github.com/JackT2K/MeshThing/releases/download/v1.3.0/MeshThing-CarThing-ThingLabs-8.9.2.zip.sha256)
+- [MeshThing-CarThing-ThingLabs-8.9.2.zip](https://github.com/JackT2K/MeshThing/releases/download/v1.4.0/MeshThing-CarThing-ThingLabs-8.9.2.zip)
+- [SHA-256 checksum](https://github.com/JackT2K/MeshThing/releases/download/v1.4.0/MeshThing-CarThing-ThingLabs-8.9.2.zip.sha256)
 
 For easy setup, `scripts/build-custom-image.sh` builds a ready-to-flash restore
 zip from the Thing Labs 8.9.2 firmware image, with MeshThing baked in and a
@@ -573,18 +595,26 @@ Covered:
   with `no-store`, SSE initial state + forwarded state/input events.
 - `internal/input` — default mapping, key/rotation handling, autorepeat rules,
   JSON override merge, invalid map handling.
-- `internal/display` — manual brightness/clamping/persistence, auto-brightness
-  curve + smoothing convergence, idle dim/restore, reset defaults,
-  unsupported-display behavior.
+- `internal/display` — manual brightness/clamping/persistence, manual
+  brightness re-applied at startup, auto-brightness curve + smoothing
+  convergence, idle dim/restore, reset defaults, unsupported-display behavior.
+- `internal/sysinfo` — `/proc/stat` CPU delta calculation, memory and load
+  parsing, thermal sensor reading and missing-proc tolerance.
 - `internal/mesh` also covers rolling history persistence across restarts,
   corrupt-file tolerance, `ClearHistory` wiping RAM + disk, node settings
-  schema and admin passkey/set_config handshake + validation.
+  schema and admin passkey/set_config handshake + validation, node clock
+  `rx_time` callbacks, position/telemetry/traceroute requests and replies,
+  environment/air-quality telemetry updates, and channel add/save/delete
+  admin (`set_channel`) validation.
 - `internal/server` also covers `/api/settings` (GET/POST) and
   `/api/maintenance` (clear_history, forget_node, reboot, factory reset,
-  restart Bluetooth) plus preferences/node-settings endpoints.
-- UI is also checked against headless Chromium for preference controls,
-  timezone/12h clock, unread thread/tab badges + banners, node settings forms,
-  text/number on-screen keyboard editing and maintenance buttons.
+  restart Bluetooth) plus preferences/node-settings/node-tool/channel
+  endpoints.
+- UI is also checked against headless Chromium for custom picker controls
+  (clock/timezone/knob/text size), system stats rows, unread badges + banners
+  and history reload without false unread, node detail + tool buttons, channel
+  editor and key generation, node settings forms, text/number on-screen
+  keyboard editing, and maintenance buttons.
 - UI — exercised in headless Chromium (Playwright) at 800×480 against the mock
   daemon: composer → on-screen keyboard → send → reply, threads, nodes → DM,
   Radio views, address/PIN on-screen editing, error toasts; no console errors.
@@ -614,14 +644,16 @@ Not covered by automated tests: real BlueZ D‑Bus calls and real evdev devices
   node over BLE at a time; the phone app and the Car Thing cannot both be
   attached. (A node can simultaneously run Wi‑Fi/MQTT when BLE isn't in use,
   but this client uses BLE.)
-- **Chats, roster and core node admin.** This client handles text chats, node
-  roster/config, delivery status and admin editing of the identity, LoRa,
-  Device, Position, Power, node Display and Bluetooth config sections.
-  Position/telemetry packets update node info but are not plotted on a map;
-  waypoints, traceroute, telemetry graphs, firmware OTA, channel/module/
-  network/security config editing and MQTT proxy are not implemented.
-  Incoming encrypted packets the node does not decrypt for us are ignored; PKI
-  DMs addressed to us arrive decrypted via the phone API and work.
+- **Chats, roster, tools and core node admin.** This client handles text
+  chats, node roster/config, delivery status and admin editing of the
+  identity, LoRa, Device, Position, Power, node Display, Bluetooth and
+  Channels sections. Node detail can request position, device/environment/air
+  telemetry and traceroute, and displays the results (including environment
+  and air-quality metrics and the latest route/SNR hops); telemetry is not
+  plotted on graphs or a map. Waypoints, firmware OTA, module/network/security
+  config editing and MQTT proxy are not implemented. Incoming encrypted
+  packets the node does not decrypt for us are ignored; PKI DMs addressed to
+  us arrive decrypted via the phone API and work.
 - **Node config changes restart the node.** Applying admin settings over BLE
   can make the node restart to persist them; MeshThing warns in the UI, shows
   the link dropping and re-syncs the config after reconnecting. Changes like
@@ -654,7 +686,7 @@ Not covered by automated tests: real BlueZ D‑Bus calls and real evdev devices
 | UI shows LINKING forever | check daemon/device log (`/var/log/meshthing.log` on Thing Labs); large node DBs legitimately take 20–45 s over BLE; another BLE client or a missing config-complete can stall it. Idle retry resends want_config after 6 s without packets |
 | Bluetooth dead after a warm reboot (`hci0` address 00:00.., `btattach` tx timeouts) | unplug/replug USB-C power for a cold boot (Thing Labs image quirk) |
 | Pairing fails immediately on a fresh Thing Labs boot | check `btmgmt --index 0 info`: need `le` on and `secure-conn` off; `meshthing-start.sh` enforces this, or run `power off; le on; sc off; power on` manually |
-| Wrong clock after cold boot (2015) | MeshThing syncs the system clock from the newest node timestamp once the node DB arrives; check the log for "system clock synced" |
+| Wrong clock after cold boot (2015) or a few minutes behind | MeshThing coarsely syncs from the node DB, then requests a node metadata response and refines from live packet `rx_time` samples; check the log for "system clock synced" |
 | Knob does nothing | run `meshthing --input-probe`; add `--input-map` overrides; or use touch |
 | Knob moves selection twice | run with `--input-grab` (default in the systemd unit) |
 | `sending…` sticks / `no ack` | DM ACKs need the destination node to be reachable; the radio might still deliver the message — check `no ack` vs `failed` |

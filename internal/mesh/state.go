@@ -17,25 +17,52 @@ type Channel struct {
 	Primary bool   `json:"primary"`
 }
 
+// TracerouteResult is the latest traceroute reply received from a node.
+// SNR values are stored raw as transmitted by Meshtastic (dB * 4; -128 means
+// unknown).
+type TracerouteResult struct {
+	Time       int64    `json:"time"`
+	Route      []uint32 `json:"route,omitempty"`
+	RouteBack  []uint32 `json:"route_back,omitempty"`
+	SnrTowards []int32  `json:"snr_towards,omitempty"`
+	SnrBack    []int32  `json:"snr_back,omitempty"`
+}
+
 // Node is a known mesh participant.
 type Node struct {
-	Num        uint32   `json:"num"`
-	UserID     string   `json:"user_id,omitempty"`
-	LongName   string   `json:"long_name"`
-	ShortName  string   `json:"short_name"`
-	HwModel    string   `json:"hw_model,omitempty"`
-	Role       string   `json:"role,omitempty"`
-	Battery    *int     `json:"battery,omitempty"`
-	Voltage    float32  `json:"voltage,omitempty"`
-	Snr        float32  `json:"snr"`
-	LastHeard  uint32   `json:"last_heard"`
-	HopsAway   int32    `json:"hops_away"`
-	Latitude   *float64 `json:"latitude,omitempty"`
-	Longitude  *float64 `json:"longitude,omitempty"`
-	Altitude   *int32   `json:"altitude,omitempty"`
-	ViaMqtt    bool     `json:"via_mqtt,omitempty"`
-	IsFavorite bool     `json:"is_favorite,omitempty"`
-	IsSelf     bool     `json:"is_self,omitempty"`
+	Num                uint32            `json:"num"`
+	UserID             string            `json:"user_id,omitempty"`
+	LongName           string            `json:"long_name"`
+	ShortName          string            `json:"short_name"`
+	HwModel            string            `json:"hw_model,omitempty"`
+	Role               string            `json:"role,omitempty"`
+	Battery            *int              `json:"battery,omitempty"`
+	Voltage            float32           `json:"voltage,omitempty"`
+	ChannelUtilization *float32          `json:"channel_utilization,omitempty"`
+	AirUtilTx          *float32          `json:"air_util_tx,omitempty"`
+	UptimeSeconds      *uint32           `json:"uptime_seconds,omitempty"`
+	Snr                float32           `json:"snr"`
+	LastHeard          uint32            `json:"last_heard"`
+	HopsAway           int32             `json:"hops_away"`
+	Latitude           *float64          `json:"latitude,omitempty"`
+	Longitude          *float64          `json:"longitude,omitempty"`
+	Altitude           *int32            `json:"altitude,omitempty"`
+	EnvTemperature     *float32          `json:"env_temperature,omitempty"`
+	EnvHumidity        *float32          `json:"env_humidity,omitempty"`
+	EnvPressure        *float32          `json:"env_pressure,omitempty"`
+	EnvGasResistance   *float32          `json:"env_gas_resistance,omitempty"`
+	EnvVoltage         *float32          `json:"env_voltage,omitempty"`
+	EnvCurrent         *float32          `json:"env_current,omitempty"`
+	EnvLux             *float32          `json:"env_lux,omitempty"`
+	EnvIaq             *uint32           `json:"env_iaq,omitempty"`
+	AirPm25            *uint32           `json:"air_pm25,omitempty"`
+	AirPm10            *uint32           `json:"air_pm10,omitempty"`
+	AirPm100           *uint32           `json:"air_pm100,omitempty"`
+	TelemetryTime      int64             `json:"telemetry_time,omitempty"`
+	Traceroute         *TracerouteResult `json:"traceroute,omitempty"`
+	ViaMqtt            bool              `json:"via_mqtt,omitempty"`
+	IsFavorite         bool              `json:"is_favorite,omitempty"`
+	IsSelf             bool              `json:"is_self,omitempty"`
 }
 
 // Message is a text message stored for the chat UI. Incoming messages have an

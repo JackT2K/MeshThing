@@ -7,10 +7,11 @@
   const $ = (id) => document.getElementById(id);
   const els = {
     linkBadge: $('linkBadge'), linkText: $('linkText'), meInfo: $('meInfo'), clock: $('clock'),
+    battInfo: $('battInfo'), battFill: $('battFill'), battText: $('battText'),
     viewChats: $('view-chats'), viewNodes: $('view-nodes'), viewRadio: $('view-radio'), viewSettings: $('view-settings'),
     threads: $('threads'), threadHead: $('threadHead'), messages: $('messages'),
     composerBox: $('composerBox'), charCount: $('charCount'), sendBtn: $('sendBtn'), composerInput: $('composerInput'),
-    nodesList: $('nodesList'),
+    nodesList: $('nodesList'), nodeDetail: $('nodeDetail'),
     radioConnStatus: $('radioConnStatus'), radioBleControls: $('radioBleControls'), radioMockNote: $('radioMockNote'),
     radioNodeInfo: $('radioNodeInfo'), addrInput: $('addrInput'), pinInput: $('pinInput'),
     scanBtn: $('scanBtn'), connectBtn: $('connectBtn'), disconnectBtn: $('disconnectBtn'),
@@ -32,6 +33,9 @@
     prefFontScale: $('prefFontScale'), prefHistoryLimit: $('prefHistoryLimit'),
     prefAutoConnect: $('prefAutoConnect'), prefShowMetadata: $('prefShowMetadata'),
     prefCompactChat: $('prefCompactChat'),
+    channelModal: $('channelModal'),
+    pickerOverlay: $('pickerOverlay'), pickerTitle: $('pickerTitle'),
+    pickerList: $('pickerList'), pickerClose: $('pickerClose'),
   };
 
   const DEFAULT_PREFS = {
@@ -84,8 +88,12 @@
     confirmTimer: null,
     brightnessEditing: false,
     prefs: Object.assign({}, DEFAULT_PREFS),
-    knownMsgIds: null,
+    msgsSeeded: false,
+    knownMsgIds: new Set(),
     unread: {},
+    nodeDetail: null,
+    channelModal: null,
+    picker: null,
     idle: false,
     idleTimer: null,
     nodeSettings: null,
@@ -238,9 +246,12 @@
   /* ---------------- tabs ---------------- */
 
   function switchTab(tab) {
-    if (!tab) return;
-    if (ui.kb && tab !== ui.tab) closeKeyboard(true);
+    if (!tab || tab === ui.tab) return;
+    if (ui.picker) closePicker();
+    if (ui.channelModal) closeChannelModal();
+    if (ui.kb) closeKeyboard(true);
     if (tab !== 'settings') stopSettingsPolling();
+    if (tab !== 'nodes') { ui.nodeDetail = null; ui.nodeDetailRendered = null; }
     ui.tab = tab;
     render();
     if (tab === 'radio') maybeAutoScan();
@@ -284,6 +295,26 @@
     els.chatsBadge.classList.toggle('hidden', total <= 0);
   }
 
+  function renderBattery() {
+    if (!els.battInfo) return;
+    const self = selfNode();
+    const b = self && typeof self.battery === 'number' ? self.battery : null;
+    if (b === null) {
+      els.battInfo.classList.add('hidden');
+      return;
+    }
+    const external = b > 100;
+    const pct = clamp(b, 0, 100);
+    els.battInfo.classList.remove('hidden');
+    els.battInfo.classList.toggle('external', external);
+    els.battInfo.classList.toggle('low', !external && pct <= 10);
+    els.battInfo.classList.toggle('warn', !external && pct > 10 && pct <= 20);
+    els.battFill.style.width = `${external ? 100 : pct}%`;
+    els.battText.textContent = external ? 'Powered' : `${pct}%`;
+    const volts = self && self.voltage ? ` · ${Number(self.voltage).toFixed(2)} V` : '';
+    els.battInfo.title = external ? `Node is on external power${volts}` : `Node battery ${pct}%${volts}`;
+  }
+
   function renderHeader() {
     const b = badgeInfo();
     els.linkText.textContent = b.text;
@@ -296,6 +327,7 @@
     } else {
       els.meInfo.textContent = state.link === 'ready' ? 'Connected' : 'Not connected';
     }
+    renderBattery();
   }
 
   function renderTabStatus() {
@@ -453,7 +485,7 @@
         <div><span class="node-name">${esc(n.long_name || `!${hexNum(n.num)}`)}</span><span class="node-id">${esc(n.user_id || `!${hexNum(n.num)}`)}${n.is_self ? ' · this node' : ''}</span></div>
         <div class="node-meta">${meta.join('<span class="dot-sep">·</span>')}</div>
       </div>
-      <div class="node-side">${n.is_self ? '<span class="tag self">YOU</span>' : '<span class="dm-hint">Message ›</span>'}</div>
+      <div class="node-side">${n.is_self ? '<span class="tag self">YOU</span>' : '<span class="dm-hint">Details ›</span>'}</div>
     </div>`;
   }
 
@@ -494,6 +526,12 @@
 
   function renderNodes(force) {
     const nodes = state.nodes || [];
+    if (ui.nodeDetail && !nodeByNum(ui.nodeDetail)) {
+      ui.nodeDetail = null;
+    }
+    els.nodeDetail.classList.toggle('hidden', !ui.nodeDetail);
+    if (ui.nodeDetail) renderNodeDetail();
+    else { els.nodeDetail.innerHTML = ''; ui.nodeDetailRendered = null; }
     if (!nodes.length) {
       els.nodesList.innerHTML = `<div class="empty-state"><div class="big">✦</div>No nodes yet.<br>Connect a radio to discover the mesh.</div>`;
       ui.nodeSig = '';
@@ -508,6 +546,158 @@
     ui.nodeRenderedIdx = ui.nodeIdx;
     if (changed) ensureNodeVisible(nodes);
     renderNodesWindow();
+  }
+
+  /* ---------------- node detail & tools ---------------- */
+
+  const NODE_TOOL_LABELS = {
+    position: 'position',
+    device: 'device telemetry',
+    environment: 'environment telemetry',
+    air: 'air quality',
+    traceroute: 'traceroute',
+  };
+
+  function kvRowsHTML(rows) {
+    return rows.map(([k, v]) =>
+      `<div class="kv"><span class="k">${esc(k)}</span><span class="v">${esc(v)}</span></div>`).join('');
+  }
+
+  function fmtOpt(v, digits, unit) {
+    if (v === undefined || v === null) return '';
+    const n = Number(v);
+    if (!Number.isFinite(n)) return '';
+    return `${n.toFixed(digits)}${unit ? ` ${unit}` : ''}`;
+  }
+
+  function snrQ4(v) {
+    if (v === undefined || v === null) return '';
+    const n = Number(v);
+    if (n === -128) return '?';
+    return `${(n / 4).toFixed(1)} dB`;
+  }
+
+  function tracerouteHTML(n) {
+    const t = n.traceroute;
+    if (!t) return '';
+    const route = Array.isArray(t.route) ? t.route : [];
+    const routeBack = Array.isArray(t.route_back) ? t.route_back : [];
+    const st = Array.isArray(t.snr_towards) ? t.snr_towards : [];
+    const sb = Array.isArray(t.snr_back) ? t.snr_back : [];
+    const fmtPath = (nums, snrs) => {
+      if (!nums.length) return '<span class="setting-sub">no hops recorded</span>';
+      return nums.map((num, i) => {
+        const snr = i < snrs.length ? ` <small>${esc(snrQ4(snrs[i]))}</small>` : '';
+        return `<span class="route-hop">${esc(nodeLabel(num))}${snr}</span>`;
+      }).join('<span class="route-arrow"> → </span>');
+    };
+    const html = `<div class="node-detail-section">
+      <h4>Traceroute</h4>
+      ${kvRowsHTML([['Updated', `${fmtTime(t.time)} · ${relTime(t.time)}`]])}
+      <div class="route-line"><span class="k">Route</span><div class="route-path">${fmtPath(route, st)}</div></div>
+      <div class="route-line"><span class="k">Back</span><div class="route-path">${fmtPath(routeBack, sb)}</div></div>
+    </div>`;
+    return html;
+  }
+
+  function renderNodeDetail() {
+    const n = ui.nodeDetail ? nodeByNum(ui.nodeDetail) : null;
+    if (!n) return;
+    const same = ui.nodeDetailRendered === n.num;
+    const prevScroll = els.nodeDetail.scrollTop;
+    const h = hue(n.num);
+    const avatarStyle = `background:hsl(${h}, 42%, 22%);color:hsl(${h}, 82%, 78%);border-color:hsl(${h}, 42%, 34%)`;
+    const rows = [];
+    const add = (k, v) => { if (v !== undefined && v !== null && v !== '') rows.push([k, v]); };
+    add('Node ID', n.user_id || `!${hexNum(n.num)}`);
+    add('Hardware', n.hw_model || '');
+    add('Role', n.role || '');
+    add('Last heard', n.last_heard ? `${fmtTime(n.last_heard)} · ${relTime(n.last_heard)}` : 'never');
+    if (typeof n.hops_away === 'number' && n.hops_away >= 0) {
+      add('Hops', n.hops_away === 0 ? 'direct' : `${n.hops_away} hop${n.hops_away === 1 ? '' : 's'}`);
+    }
+    if (n.snr) add('SNR', fmtSnr(n.snr));
+    if (typeof n.battery === 'number') add('Battery', n.battery > 100 ? 'external power' : `${n.battery}%`);
+    if (n.voltage) add('Voltage', fmtOpt(n.voltage, 2, 'V'));
+    if (n.channel_utilization !== undefined && n.channel_utilization !== null) add('Channel utilization', fmtOpt(n.channel_utilization, 1, '%'));
+    if (n.air_util_tx !== undefined && n.air_util_tx !== null) add('TX air utilization', fmtOpt(n.air_util_tx, 1, '%'));
+    if (n.uptime_seconds) add('Node uptime', fmtUptime(n.uptime_seconds));
+    if (n.via_mqtt) add('Via MQTT', 'yes');
+    if (typeof n.latitude === 'number' && typeof n.longitude === 'number') {
+      let pos = `${n.latitude.toFixed(5)}, ${n.longitude.toFixed(5)}`;
+      if (typeof n.altitude === 'number' && n.altitude) pos += ` · ${n.altitude} m`;
+      add('Position', pos);
+    }
+    if (n.telemetry_time) add('Telemetry updated', `${fmtTime(n.telemetry_time)} · ${relTime(n.telemetry_time)}`);
+
+    const env = [];
+    if (n.env_temperature !== undefined) env.push(['Temperature', fmtOpt(n.env_temperature, 1, '°C')]);
+    if (n.env_humidity !== undefined) env.push(['Humidity', fmtOpt(n.env_humidity, 1, '%')]);
+    if (n.env_pressure !== undefined) env.push(['Pressure', fmtOpt(n.env_pressure, 1, 'hPa')]);
+    if (n.env_gas_resistance !== undefined) env.push(['Gas resistance', fmtOpt(n.env_gas_resistance, 1, 'Ω')]);
+    if (n.env_lux !== undefined) env.push(['Lux', fmtOpt(n.env_lux, 1, 'lx')]);
+    if (n.env_voltage !== undefined) env.push(['Sensor voltage', fmtOpt(n.env_voltage, 2, 'V')]);
+    if (n.env_current !== undefined) env.push(['Sensor current', fmtOpt(n.env_current, 3, 'A')]);
+    if (n.env_iaq !== undefined) env.push(['IAQ', String(n.env_iaq)]);
+
+    const air = [];
+    if (n.air_pm25 !== undefined) air.push(['PM2.5', String(n.air_pm25)]);
+    if (n.air_pm10 !== undefined) air.push(['PM10', String(n.air_pm10)]);
+    if (n.air_pm100 !== undefined) air.push(['PM100', String(n.air_pm100)]);
+
+    let body = `<div class="node-detail-head">
+        <div class="avatar" style="${avatarStyle}">${esc(n.short_name || '??')}</div>
+        <div class="node-detail-title">
+          <div class="node-name">${esc(n.long_name || `!${hexNum(n.num)}`)}</div>
+          <div class="node-id">${esc(n.user_id || `!${hexNum(n.num)}`)}${n.is_self ? ' · this node' : ''}</div>
+        </div>
+        <button class="btn" data-node-action="back" type="button">Back</button>
+      </div>`;
+    if (!n.is_self) {
+      body += `<div class="btn-row node-detail-actions">
+          <button class="btn primary" data-node-action="message" type="button">Message</button>
+          <button class="btn" data-node-action="position" type="button">Position</button>
+          <button class="btn" data-node-action="device" type="button">Device telemetry</button>
+          <button class="btn" data-node-action="environment" type="button">Environment</button>
+          <button class="btn" data-node-action="air" type="button">Air quality</button>
+          <button class="btn" data-node-action="traceroute" type="button">Traceroute</button>
+        </div>`;
+    }
+    body += `<div class="node-detail-section"><h4>Node info</h4>${kvRowsHTML(rows)}</div>`;
+    if (env.length) body += `<div class="node-detail-section"><h4>Environment telemetry</h4>${kvRowsHTML(env)}</div>`;
+    if (air.length) body += `<div class="node-detail-section"><h4>Air quality</h4>${kvRowsHTML(air)}</div>`;
+    body += tracerouteHTML(n);
+    els.nodeDetail.innerHTML = `<div class="node-detail-card">${body}</div>`;
+    els.nodeDetail.scrollTop = same ? prevScroll : 0;
+    ui.nodeDetailRendered = n.num;
+  }
+
+  function openNodeDetail(num) {
+    if (!num) return;
+    ui.nodeDetail = num;
+    ui.nodeDetailRendered = null;
+    els.nodeDetail.scrollTop = 0;
+    renderNodes(true);
+  }
+
+  function closeNodeDetail() {
+    if (!ui.nodeDetail) return;
+    ui.nodeDetail = null;
+    renderNodes(true);
+  }
+
+  async function requestNodeTool(num, tool) {
+    const label = NODE_TOOL_LABELS[tool] || tool;
+    if (!canSend()) {
+      toast('Radio is not ready yet');
+      return;
+    }
+    try {
+      await apiPost('/api/node/tool', { node_num: num, action: tool });
+      toast(`Requested ${label} from ${shortLabel(num)}`);
+    } catch (e) {
+      toast(e.message || `Could not request ${label}`);
+    }
   }
 
   function dotClass(s) {
@@ -629,16 +819,23 @@
 
   function openDm(num) {
     if (!num) return;
+    if (ui.kb) closeKeyboard(true);
+    if (ui.picker) closePicker();
+    if (ui.channelModal) closeChannelModal();
+    ui.nodeDetail = null;
+    ui.nodeDetailRendered = null;
     ui.extraDmPeers.add(num);
     ui.thread = `dm:${num}`;
     if (ui.unread[ui.thread]) delete ui.unread[ui.thread];
     ui.stickBottom = true;
+    stopSettingsPolling();
     ui.tab = 'chats';
     render();
   }
 
   function openComposer() {
     if (ui.tab !== 'chats') {
+      stopSettingsPolling();
       ui.tab = 'chats';
       render();
     }
@@ -753,16 +950,22 @@
   }
 
   function nodesAction(act) {
+    if (ui.nodeDetail) {
+      if (act === 'back' || act === 'left') { closeNodeDetail(); return; }
+      if (act === 'up' || act === 'down') {
+        els.nodeDetail.scrollTop += act === 'down' ? 80 : -80;
+      }
+      return;
+    }
     const nodes = state.nodes || [];
     if (!nodes.length) return;
     if (act === 'up' || act === 'down') {
       ui.nodeIdx = (clamp(ui.nodeIdx, 0, nodes.length - 1) + (act === 'down' ? 1 : -1) + nodes.length) % nodes.length;
       ensureNodeVisible(nodes);
       renderNodes(true);
-    } else if (act === 'select') {
+    } else if (act === 'select' || act === 'right') {
       const n = nodes[clamp(ui.nodeIdx, 0, nodes.length - 1)];
-      if (n && !n.is_self) openDm(n.num);
-      else if (n && n.is_self) toast('That is this node');
+      if (n) openNodeDetail(n.num);
     }
   }
 
@@ -804,11 +1007,26 @@
       else if (act === 'right') act = 'left';
     }
     if (ui.kb) { kbAction(act); return; }
+    if (ui.picker) {
+      if (act === 'back' || act === 'left') closePicker();
+      else if (act === 'up' || act === 'down') {
+        if (els.pickerList) els.pickerList.scrollTop += act === 'down' ? 80 : -80;
+      }
+      return;
+    }
+    if (ui.channelModal) {
+      if (act === 'back' || act === 'left') closeChannelModal();
+      else if (act === 'up' || act === 'down') {
+        if (els.channelModal) els.channelModal.scrollTop += act === 'down' ? 80 : -80;
+      }
+      return;
+    }
     if (act === 'preset1') { switchTab('chats'); return; }
     if (act === 'preset2') { switchTab('nodes'); return; }
     if (act === 'preset3') { switchTab('radio'); return; }
     if (act === 'preset4') { switchTab('settings'); return; }
     if (act === 'back') {
+      if (ui.tab === 'nodes' && ui.nodeDetail) { closeNodeDetail(); return; }
       if (ui.tab !== 'chats') { switchTab('chats'); return; }
       if (toast._t) { els.toast.classList.add('hidden'); }
       return;
@@ -1099,29 +1317,131 @@
     return `UTC${sign}${two(Math.floor(a / 60))}:${two(a % 60)}`;
   }
 
-  function initUtcOffsetOptions() {
-    if (!els.prefUtcOffset) return;
-    let html = '';
-    for (let m = -720; m <= 840; m += 30) {
-      html += `<option value="${m}">${utcOffsetLabel(m)}</option>`;
+  function prefLabel(key, val) {
+    switch (key) {
+      case 'screen_timeout_secs':
+        if (val === 0) return 'Off';
+        if (val === 30) return '30 seconds';
+        if (val === 60) return '1 minute';
+        if (val === 300) return '5 minutes';
+        return `${val} seconds`;
+      case 'clock_format': return val === '12h' ? '12-hour' : '24-hour';
+      case 'utc_offset_minutes': return utcOffsetLabel(val);
+      case 'knob_reverse': return val ? 'Reversed' : 'Normal';
+      case 'font_scale': return val === 'large' ? 'Large' : 'Normal';
+      case 'history_limit': return `${val} messages`;
+      default: return String(val);
     }
-    els.prefUtcOffset.innerHTML = html;
   }
 
-  function ensureSelectOption(sel, value, label) {
-    if (!sel) return;
-    const v = String(value);
+  function prefOptions(key, current) {
+    let opts = [];
+    switch (key) {
+      case 'screen_timeout_secs':
+        opts = [
+          { value: 0, label: 'Off' }, { value: 30, label: '30 seconds' },
+          { value: 60, label: '1 minute' }, { value: 300, label: '5 minutes' },
+        ];
+        break;
+      case 'clock_format':
+        opts = [{ value: '24h', label: '24-hour' }, { value: '12h', label: '12-hour' }];
+        break;
+      case 'utc_offset_minutes':
+        for (let m = -720; m <= 840; m += 30) opts.push({ value: m, label: utcOffsetLabel(m) });
+        break;
+      case 'knob_reverse':
+        opts = [{ value: false, label: 'Normal' }, { value: true, label: 'Reversed' }];
+        break;
+      case 'font_scale':
+        opts = [{ value: 'normal', label: 'Normal' }, { value: 'large', label: 'Large' }];
+        break;
+      case 'history_limit':
+        opts = [
+          { value: 250, label: '250 messages' }, { value: 500, label: '500 messages' },
+          { value: 1000, label: '1000 messages' }, { value: 2000, label: '2000 messages' },
+          { value: 5000, label: '5000 messages' },
+        ];
+        break;
+      default:
+        break;
+    }
     let found = false;
-    for (let i = 0; i < sel.options.length; i++) {
-      if (sel.options[i].value === v) { found = true; break; }
+    for (let i = 0; i < opts.length; i++) {
+      if (String(opts[i].value) === String(current)) { found = true; break; }
     }
-    if (!found) {
-      const o = document.createElement('option');
-      o.value = v;
-      o.textContent = label || v;
-      sel.appendChild(o);
+    if (!found) opts.push({ value: current, label: prefLabel(key, current) });
+    return opts;
+  }
+
+  const PREF_TITLES = {
+    screen_timeout_secs: 'Screen timeout',
+    clock_format: 'Clock format',
+    utc_offset_minutes: 'UTC offset',
+    knob_reverse: 'Knob direction',
+    font_scale: 'Text size',
+    history_limit: 'Message history limit',
+  };
+
+  const PREF_BUTTONS = [
+    ['prefScreenTimeout', 'screen_timeout_secs'],
+    ['prefClockFormat', 'clock_format'],
+    ['prefUtcOffset', 'utc_offset_minutes'],
+    ['prefKnobReverse', 'knob_reverse'],
+    ['prefFontScale', 'font_scale'],
+    ['prefHistoryLimit', 'history_limit'],
+  ];
+
+  /* ---------------- custom picker (no native <select> on Chromium 69) ---------------- */
+
+  function renderPicker() {
+    const p = ui.picker;
+    if (!els.pickerOverlay) return;
+    if (!p) {
+      els.pickerOverlay.classList.add('hidden');
+      els.pickerList.innerHTML = '';
+      return;
     }
-    sel.value = v;
+    els.pickerOverlay.classList.remove('hidden');
+    els.pickerTitle.textContent = p.title || 'Choose';
+    els.pickerList.innerHTML = p.options.map((o, i) =>
+      `<button class="picker-option${String(o.value) === String(p.value) ? ' sel' : ''}" type="button" data-picker-idx="${i}">${esc(o.label)}</button>`).join('');
+    const sel = els.pickerList.querySelector('.picker-option.sel');
+    if (sel && sel.scrollIntoView) {
+      try { sel.scrollIntoView({ block: 'nearest' }); } catch (e) { /* ignore */ }
+    }
+  }
+
+  function openPicker(title, options, value, onSelect) {
+    if (ui.kb) closeKeyboard(true);
+    ui.picker = { title, options: options || [], value, onSelect };
+    renderPicker();
+  }
+
+  function closePicker() {
+    if (!ui.picker) return;
+    ui.picker = null;
+    renderPicker();
+  }
+
+  function choosePicker(idx) {
+    const p = ui.picker;
+    if (!p) return;
+    const o = p.options[idx];
+    if (!o) return;
+    ui.picker = null;
+    renderPicker();
+    if (p.onSelect) p.onSelect(o.value);
+  }
+
+  function openPrefPicker(btn) {
+    const key = btn.dataset.pref;
+    if (!key) return;
+    const cur = ui.prefs[key];
+    openPicker(PREF_TITLES[key] || key, prefOptions(key, cur), cur, (val) => {
+      const patch = {};
+      patch[key] = val;
+      savePrefs(patch);
+    });
   }
 
   function setSwitch(btn, on) {
@@ -1132,12 +1452,14 @@
 
   function syncPrefsUI(p) {
     if (!p) return;
-    ensureSelectOption(els.prefScreenTimeout, p.screen_timeout_secs, `${p.screen_timeout_secs} seconds`);
-    ensureSelectOption(els.prefClockFormat, p.clock_format, p.clock_format);
-    ensureSelectOption(els.prefUtcOffset, p.utc_offset_minutes, utcOffsetLabel(p.utc_offset_minutes));
-    ensureSelectOption(els.prefKnobReverse, p.knob_reverse ? '1' : '0', p.knob_reverse ? 'Reversed' : 'Normal');
-    ensureSelectOption(els.prefFontScale, p.font_scale, p.font_scale);
-    ensureSelectOption(els.prefHistoryLimit, p.history_limit, `${p.history_limit} messages`);
+    PREF_BUTTONS.forEach(([id, key]) => {
+      const btn = els[id];
+      if (!btn) return;
+      const val = p[key];
+      btn.dataset.pref = key;
+      btn.dataset.value = String(val);
+      btn.textContent = prefLabel(key, val);
+    });
     setSwitch(els.prefAutoConnect, p.auto_connect);
     setSwitch(els.prefShowMetadata, p.show_metadata);
     setSwitch(els.prefCompactChat, p.compact_chat);
@@ -1203,7 +1525,6 @@
     btn.addEventListener('click', () => {
       const patch = {};
       patch[key] = !(ui.prefs && ui.prefs[key]);
-      applyPrefs(patch, {});
       savePrefs(patch);
     });
   }
@@ -1306,6 +1627,9 @@
         ? info.saved_address
         : (info.mode === 'mock' ? 'mock mode' : 'none');
       const linkText = info.link || 'unknown';
+      const memText = info.memory_total_mb
+        ? `${Number(info.memory_used_mb) || 0} / ${Number(info.memory_total_mb)} MB (${Number(info.memory_percent || 0).toFixed(0)}%)`
+        : '—';
       const rows = [
         ['MeshThing', info.version || 'dev'],
         ['Mode', info.mode === 'mock' ? 'Mock simulator' : 'Bluetooth LE'],
@@ -1314,9 +1638,15 @@
         ['Clock', info.clock_synced ? 'Synced from node' : 'Not synced'],
         ['Saved node', saved],
         ['History', `${Number(info.history_count) || 0} messages`],
-        ['Storage free', info.storage_free_mb ? `${info.storage_free_mb} MB` : '—'],
-        ['Backlight', info.supported ? ((info.backlight || 'sysfs') + (info.max_brightness ? ` · max ${info.max_brightness}` : '')) : 'not available'],
+        ['CPU', `${Number(info.cpu_percent || 0).toFixed(0)}%`],
+        ['Memory', memText],
+        ['Load avg', `${Number(info.load1 || 0).toFixed(2)}`],
       ];
+      if (info.temperature_c !== undefined && info.temperature_c !== null) {
+        rows.push(['Temperature', `${Number(info.temperature_c).toFixed(1)} °C`]);
+      }
+      rows.push(['Storage free', info.storage_free_mb ? `${info.storage_free_mb} MB` : '—']);
+      rows.push(['Backlight', info.supported ? ((info.backlight || 'sysfs') + (info.max_brightness ? ` · max ${info.max_brightness}` : '')) : 'not available']);
       els.settingsSystemInfo.innerHTML = rows.map(([k, v]) =>
         `<div class="kv"><span class="k">${esc(k)}</span><span class="v">${esc(v)}</span></div>`).join('');
     }
@@ -1347,6 +1677,13 @@
         restart_bluetooth: 'Restarting Bluetooth adapter…',
       };
       toast(msgs[action] || 'Done');
+      if (action === 'clear_history') {
+        ui.msgsSeeded = false;
+        ui.knownMsgIds = new Set();
+        ui.unread = {};
+        updateChatsBadge();
+        fetch('/api/state').then((r) => (r.ok ? r.json() : null)).then((st) => { if (st) applyState(st); }).catch(() => {});
+      }
       refreshSettings();
       if (action === 'restart_bluetooth') {
         ui.nodeSettingsKey = '';
@@ -1392,9 +1729,12 @@
       control = `<button class="switch node-switch ${f.value ? 'on' : ''}" type="button" role="switch" aria-checked="${f.value ? 'true' : 'false'}" data-field-key="${esc(f.key)}" data-type="toggle"><span class="knob"></span></button>`;
     } else if (f.type === 'select') {
       const cur = Number(f.value);
-      const opts = (f.options || []).map((o) =>
-        `<option value="${o.value}"${Number(o.value) === cur ? ' selected' : ''}>${esc(o.label)}</option>`).join('');
-      control = `<select class="select-input node-input" data-field-key="${esc(f.key)}" data-type="select">${opts}</select>`;
+      let curLabel = String(cur);
+      const opts = f.options || [];
+      for (let i = 0; i < opts.length; i++) {
+        if (Number(opts[i].value) === cur) { curLabel = opts[i].label; break; }
+      }
+      control = `<button class="select-input picker-btn node-input" type="button" data-field-key="${esc(f.key)}" data-type="select" data-value="${cur}">${esc(curLabel)}</button>`;
     } else if (f.type === 'number') {
       const val = Number(f.value) || 0;
       const min = typeof f.min === 'number' ? f.min : 0;
@@ -1427,6 +1767,235 @@
       `<span class="node-save-status" data-status="${esc(sec.id)}"></span></div></div>`;
   }
 
+  function channelKeyDesc(kind, bytes) {
+    if (kind === 'none') return 'no encryption';
+    if (kind === 'default') return 'default public key';
+    if (kind === 'custom') return `custom key (${Number(bytes) || 0} bytes)`;
+    return 'unknown';
+  }
+
+  function nodeChannelsCardHTML(ns) {
+    const chs = ns.channels || [];
+    const maxCh = Number(ns.max_channels) || 8;
+    const rows = chs.map((ch) => `
+      <div class="channel-row" data-channel-index="${ch.index}">
+        <div class="channel-info">
+          <div><span class="channel-hash">#</span> <b>${esc(ch.name)}</b> <span class="channel-role">${esc(ch.role)}</span></div>
+          <div class="setting-sub">channel ${ch.index} · key: ${esc(channelKeyDesc(ch.psk_kind, ch.psk_bytes))}${ch.uplink_enabled ? ' · uplink' : ''}${ch.downlink_enabled ? ' · downlink' : ''}</div>
+        </div>
+        <button class="btn channel-edit-btn" type="button" data-channel-edit="${ch.index}">Edit</button>
+      </div>`).join('');
+    return `<div class="card channel-card">
+      <h3>Channels</h3>
+      <div class="setting-sub section-help">Rename channels, set keys, toggle MQTT uplink/downlink, add secondary channels or delete them. Only share custom keys with nodes that should join the channel.</div>
+      ${rows || '<div class="setting-sub">No channels reported.</div>'}
+      <div class="btn-row"><button class="btn primary" id="channelAddBtn" type="button"${chs.length >= maxCh ? ' disabled' : ''}>Add channel</button></div>
+    </div>`;
+  }
+
+  function randomChannelKey() {
+    const b = new Uint8Array(32);
+    if (window.crypto && window.crypto.getRandomValues) window.crypto.getRandomValues(b);
+    else for (let i = 0; i < b.length; i++) b[i] = Math.floor(Math.random() * 256);
+    let raw = '';
+    for (let i = 0; i < b.length; i++) raw += String.fromCharCode(b[i]);
+    return btoa(raw);
+  }
+
+  function openNodeFieldPicker(btn) {
+    const card = btn.closest('.node-settings-card');
+    const section = card ? card.dataset.section : '';
+    const key = btn.dataset.fieldKey;
+    const ns = ui.nodeSettings;
+    let field = null;
+    if (ns && ns.sections) {
+      for (let i = 0; i < ns.sections.length; i++) {
+        const sec = ns.sections[i];
+        if (sec.id !== section) continue;
+        const fs = sec.fields || [];
+        for (let j = 0; j < fs.length; j++) if (fs[j].key === key) { field = fs[j]; break; }
+      }
+    }
+    if (!field) return;
+    const options = (field.options || []).map((o) => ({ value: Number(o.value), label: o.label }));
+    const cur = Number(btn.dataset.value);
+    openPicker(field.label || key, options, cur, (val) => {
+      const n = Number(val);
+      btn.dataset.value = String(n);
+      let label = String(n);
+      for (let i = 0; i < options.length; i++) if (options[i].value === n) { label = options[i].label; break; }
+      btn.textContent = label;
+    });
+  }
+
+  function openChannelModal(mode, ch) {
+    if (ui.kb) closeKeyboard(true);
+    if (mode === 'edit' && ch) {
+      ui.channelModal = {
+        mode: 'edit', index: ch.index, name: ch.name || '',
+        pskMode: 'keep', pskBase64: ch.psk_base64 || '',
+        currentKind: ch.psk_kind || 'none', currentBytes: ch.psk_bytes || 0,
+        uplink: !!ch.uplink_enabled, downlink: !!ch.downlink_enabled,
+        busy: false, error: '', confirmDelete: false,
+      };
+    } else {
+      ui.channelModal = {
+        mode: 'add', index: -1, name: 'New Channel',
+        pskMode: 'custom', pskBase64: randomChannelKey(),
+        currentKind: '', currentBytes: 0,
+        uplink: false, downlink: false,
+        busy: false, error: '', confirmDelete: false,
+      };
+    }
+    renderChannelModal();
+    if (els.channelModal) els.channelModal.scrollTop = 0;
+  }
+
+  function closeChannelModal() {
+    if (!ui.channelModal) return;
+    if (ui.kb) closeKeyboard(false);
+    ui.channelModal = null;
+    if (els.channelModal) {
+      els.channelModal.classList.add('hidden');
+      els.channelModal.innerHTML = '';
+    }
+  }
+
+  function channelModalKeyText(m) {
+    if (m.pskMode === 'none') return 'No encryption';
+    if (m.pskMode === 'default') return 'Default public key';
+    if (m.pskMode === 'keep') {
+      let s = channelKeyDesc(m.currentKind, m.currentBytes);
+      if (m.currentKind === 'custom' && m.pskBase64) s += ` — ${m.pskBase64}`;
+      return s;
+    }
+    return m.pskBase64 ? m.pskBase64 : 'No key entered yet';
+  }
+
+  function renderChannelModal() {
+    const m = ui.channelModal;
+    if (!els.channelModal) return;
+    if (!m) {
+      els.channelModal.classList.add('hidden');
+      els.channelModal.innerHTML = '';
+      return;
+    }
+    els.channelModal.classList.remove('hidden');
+    const busy = !!m.busy;
+    const dis = busy ? ' disabled' : '';
+    const canDelete = m.mode === 'edit' && m.index > 0;
+    const keepBtn = m.mode === 'edit'
+      ? `<button class="btn key-mode-btn${m.pskMode === 'keep' ? ' primary' : ''}" type="button" data-channel-key="keep"${dis}>Keep current</button>`
+      : '';
+    const keyText = channelModalKeyText(m);
+    const keyIsCustom = m.pskMode === 'custom';
+    els.channelModal.innerHTML = `<div class="modal-card">
+        <div class="modal-head">
+          <h3>${m.mode === 'add' ? 'Add channel' : `Edit channel #${m.index}`}</h3>
+          <button class="btn" id="channelCancelBtn" type="button"${dis}>Cancel</button>
+        </div>
+        <div class="setting-row">
+          <div class="node-field-label"><div class="setting-title">Channel name</div><div class="setting-sub">Less than 12 bytes (e.g. Ops, Friends)</div></div>
+          <input class="text-input channel-name-input" id="channelNameInput" type="text" readonly value="${esc(m.name || '')}">
+        </div>
+        <div class="setting-row key-row">
+          <div class="node-field-label">
+            <div class="setting-title">Channel key</div>
+            <div class="setting-sub">${esc(m.pskMode === 'keep' ? 'Keeping the current key' : m.pskMode === 'custom' ? 'Share this key with other nodes on the channel' : m.pskMode === 'default' ? 'Public default key — anyone can join' : 'No encryption')}</div>
+          </div>
+        </div>
+        <div class="channel-key-box${keyIsCustom ? ' custom' : ''}">${esc(keyText)}</div>
+        <div class="btn-row key-mode-row">
+          ${keepBtn}
+          <button class="btn" type="button" data-channel-key="random"${dis}>New random key</button>
+          <button class="btn key-mode-btn${m.pskMode === 'default' ? ' primary' : ''}" type="button" data-channel-key="default"${dis}>Default key</button>
+          <button class="btn key-mode-btn${m.pskMode === 'none' ? ' primary' : ''}" type="button" data-channel-key="none"${dis}>No encryption</button>
+          <button class="btn key-mode-btn${keyIsCustom ? ' primary' : ''}" type="button" data-channel-key="custom"${dis}>Enter key…</button>
+        </div>
+        <div class="setting-row">
+          <div><div class="setting-title">MQTT uplink</div><div class="setting-sub">Forward this channel to MQTT if a gateway is present</div></div>
+          <button class="switch channel-switch${m.uplink ? ' on' : ''}" type="button" role="switch" aria-checked="${m.uplink ? 'true' : 'false'}" data-channel-toggle="uplink"${dis}><span class="knob"></span></button>
+        </div>
+        <div class="setting-row">
+          <div><div class="setting-title">MQTT downlink</div><div class="setting-sub">Receive MQTT messages for this channel</div></div>
+          <button class="switch channel-switch${m.downlink ? ' on' : ''}" type="button" role="switch" aria-checked="${m.downlink ? 'true' : 'false'}" data-channel-toggle="downlink"${dis}><span class="knob"></span></button>
+        </div>
+        <div class="btn-row modal-actions">
+          <button class="btn primary" id="channelSaveBtn" type="button"${dis}>${busy ? 'Saving…' : 'Save channel'}</button>
+          ${canDelete ? `<button class="btn danger" id="channelDeleteBtn" type="button"${dis}>${m.confirmDelete ? 'Confirm delete' : 'Delete channel'}</button>` : ''}
+        </div>
+        <div class="hint${m.error ? ' error' : ''}" id="channelModalError">${esc(m.error || 'Saving a channel writes it to the node over Bluetooth; the node may restart and MeshThing will reconnect.')}</div>
+      </div>`;
+  }
+
+  async function saveChannelModal() {
+    const m = ui.channelModal;
+    if (!m || m.busy) return;
+    const nameInput = els.channelModal.querySelector('#channelNameInput');
+    if (nameInput) m.name = nameInput.value;
+    m.name = String(m.name || '').trim();
+    if (!m.name) {
+      m.error = 'Enter a channel name';
+      renderChannelModal();
+      return;
+    }
+    m.busy = true;
+    m.error = '';
+    renderChannelModal();
+    const payload = {
+      action: m.mode === 'add' ? 'add' : 'save',
+      index: m.index,
+      name: m.name,
+      psk_mode: m.pskMode,
+      psk_base64: m.pskMode === 'custom' ? (m.pskBase64 || '') : '',
+      uplink_enabled: !!m.uplink,
+      downlink_enabled: !!m.downlink,
+    };
+    try {
+      const info = await apiPost('/api/node-channels', payload);
+      ui.nodeSettings = info;
+      const adding = m.mode === 'add';
+      closeChannelModal();
+      renderNodeSettings();
+      toast(adding ? 'Channel added — node may restart' : 'Channel saved — node may restart', 4000);
+    } catch (e) {
+      const cur = ui.channelModal || m;
+      cur.busy = false;
+      cur.error = e.message || 'Save failed';
+      ui.channelModal = cur;
+      renderChannelModal();
+      toast(cur.error, 4500);
+    }
+  }
+
+  async function deleteChannelModal() {
+    const m = ui.channelModal;
+    if (!m || m.busy || m.mode !== 'edit') return;
+    if (!m.confirmDelete) {
+      m.confirmDelete = true;
+      renderChannelModal();
+      return;
+    }
+    m.busy = true;
+    m.error = '';
+    renderChannelModal();
+    try {
+      const info = await apiPost('/api/node-channels', { action: 'delete', index: m.index });
+      ui.nodeSettings = info;
+      closeChannelModal();
+      renderNodeSettings();
+      toast('Channel deleted — node may restart', 4000);
+    } catch (e) {
+      const cur = ui.channelModal || m;
+      cur.busy = false;
+      cur.confirmDelete = false;
+      cur.error = e.message || 'Delete failed';
+      ui.channelModal = cur;
+      renderChannelModal();
+      toast(cur.error, 4500);
+    }
+  }
+
   function renderNodeSettings() {
     const host = els.nodeSettingsHost;
     if (!host) return;
@@ -1446,12 +2015,13 @@
       return;
     }
     const sections = ns.sections || [];
-    if (!sections.length) {
+    const channels = ns.channels || [];
+    if (!sections.length && !channels.length) {
       host.innerHTML = '<div class="card"><h3>Meshtastic Node Settings</h3><div class="setting-sub">This node did not report any configurable settings.</div></div>';
       return;
     }
     const note = '<div class="banner warn-banner node-settings-note">Changes are sent to the node over Bluetooth admin messages. The node usually restarts to apply them, so the link may drop and MeshThing reconnects automatically.</div>';
-    host.innerHTML = note + sections.map(nodeSectionCardHTML).join('');
+    host.innerHTML = note + sections.map(nodeSectionCardHTML).join('') + nodeChannelsCardHTML(ns);
   }
 
   function refreshNodeSettings(force) {
@@ -1518,7 +2088,7 @@
       const type = el.dataset.type;
       if (!key) return;
       if (type === 'toggle') values[key] = el.getAttribute('aria-checked') === 'true';
-      else if (type === 'select') values[key] = parseInt(el.value, 10);
+      else if (type === 'select') values[key] = parseInt(el.dataset.value, 10);
       else if (type === 'number') values[key] = parseInt(el.dataset.value, 10);
       else if (type === 'text') values[key] = el.value;
     });
@@ -1558,20 +2128,25 @@
 
   /* ---------------- state / events ---------------- */
 
+  function msgKey(m) {
+    return `${m.from}:${m.id}:${m.time || 0}:${m.mine ? '1' : '0'}`;
+  }
+
   function processIncoming(next) {
     const msgs = (next && next.messages) || [];
-    if (!ui.knownMsgIds) {
-      ui.knownMsgIds = new Set(msgs.map((m) => m.id));
+    if (!next || next.link !== 'ready') return; // wait for a live snapshot before judging messages
+    if (!ui.msgsSeeded) {
+      // Seed the seen-set from the first ready snapshot (including persisted
+      // history after a reboot) so existing messages are not shown as unread.
+      ui.knownMsgIds = new Set(msgs.map(msgKey));
+      ui.msgsSeeded = true;
       return;
     }
-    if (!msgs.length) {
-      if (ui.knownMsgIds.size) ui.unread = {};
-      ui.knownMsgIds = new Set();
-      return;
-    }
+    if (!msgs.length) return; // clear-history resets the sets explicitly
     for (const m of msgs) {
-      if (ui.knownMsgIds.has(m.id)) continue;
-      ui.knownMsgIds.add(m.id);
+      const k = msgKey(m);
+      if (ui.knownMsgIds.has(k)) continue;
+      ui.knownMsgIds.add(k);
       if (m.mine) continue;
       const key = m.direct ? `dm:${m.from}` : `ch:${m.channel}`;
       if (ui.tab === 'chats' && ui.thread === key) continue;
@@ -1580,7 +2155,7 @@
       const preview = String(m.text || '').replace(/\s+/g, ' ').slice(0, 64);
       toast(`New message · ${where}: ${preview}`, 4000);
     }
-    ui.knownMsgIds = new Set(msgs.map((m) => m.id));
+    ui.knownMsgIds = new Set(msgs.map(msgKey));
   }
 
   function applyState(next) {
@@ -1592,6 +2167,13 @@
       if (next.mode === 'ble' && next.link === 'disconnected' && !next.target_addr) {
         ui.tab = 'radio';
       }
+    }
+    // Keep the last known chats/nodes visible during brief reconnects rather
+    // than flashing an empty UI while the node resyncs.
+    if (next.link !== 'ready' && state && ui.msgsSeeded) {
+      if ((!next.messages || !next.messages.length) && state.messages && state.messages.length) next.messages = state.messages;
+      if ((!next.nodes || !next.nodes.length) && state.nodes && state.nodes.length) next.nodes = state.nodes;
+      if ((!next.channels || !next.channels.length) && state.channels && state.channels.length) next.channels = state.channels;
     }
     processIncoming(next);
     state = next;
@@ -1642,9 +2224,21 @@
     const nodes = state.nodes || [];
     const n = nodes[clamp(idx, 0, nodes.length - 1)];
     ui.nodeIdx = idx;
-    if (n && n.is_self) { renderNodes(true); toast('That is this node'); return; }
-    if (n) openDm(n.num);
+    if (n) openNodeDetail(n.num);
   });
+
+  if (els.nodeDetail) {
+    els.nodeDetail.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-node-action]');
+      if (!btn) return;
+      const n = ui.nodeDetail ? nodeByNum(ui.nodeDetail) : null;
+      if (!n) return;
+      const act = btn.dataset.nodeAction;
+      if (act === 'back') { closeNodeDetail(); return; }
+      if (act === 'message') { openDm(n.num); return; }
+      requestNodeTool(n.num, act);
+    });
+  }
 
   els.nodesList.addEventListener('scroll', () => {
     if (ui.tab !== 'nodes' || ui.nodesScrollPending) return;
@@ -1751,23 +2345,9 @@
   els.rebootBtn.addEventListener('click', () => maintenanceTap('reboot'));
   if (els.factoryResetBtn) els.factoryResetBtn.addEventListener('click', () => maintenanceTap('factory_reset'));
 
-  if (els.prefScreenTimeout) els.prefScreenTimeout.addEventListener('change', () => {
-    savePrefs({ screen_timeout_secs: parseInt(els.prefScreenTimeout.value, 10) || 0 });
-  });
-  if (els.prefClockFormat) els.prefClockFormat.addEventListener('change', () => {
-    savePrefs({ clock_format: els.prefClockFormat.value });
-  });
-  if (els.prefUtcOffset) els.prefUtcOffset.addEventListener('change', () => {
-    savePrefs({ utc_offset_minutes: parseInt(els.prefUtcOffset.value, 10) || 0 });
-  });
-  if (els.prefKnobReverse) els.prefKnobReverse.addEventListener('change', () => {
-    savePrefs({ knob_reverse: els.prefKnobReverse.value === '1' });
-  });
-  if (els.prefFontScale) els.prefFontScale.addEventListener('change', () => {
-    savePrefs({ font_scale: els.prefFontScale.value });
-  });
-  if (els.prefHistoryLimit) els.prefHistoryLimit.addEventListener('change', () => {
-    savePrefs({ history_limit: parseInt(els.prefHistoryLimit.value, 10) || 1000 });
+  PREF_BUTTONS.forEach(([id]) => {
+    const btn = els[id];
+    if (btn) btn.addEventListener('click', () => openPrefPicker(btn));
   });
   togglePrefButton(els.prefAutoConnect, 'auto_connect');
   togglePrefButton(els.prefShowMetadata, 'show_metadata');
@@ -1775,6 +2355,18 @@
 
   if (els.nodeSettingsHost) {
     els.nodeSettingsHost.addEventListener('click', (e) => {
+      const editCh = e.target.closest('[data-channel-edit]');
+      if (editCh) {
+        const idx = parseInt(editCh.dataset.channelEdit, 10);
+        const list = (ui.nodeSettings && ui.nodeSettings.channels) || [];
+        let ch = null;
+        for (let i = 0; i < list.length; i++) if (Number(list[i].index) === idx) { ch = list[i]; break; }
+        if (ch) openChannelModal('edit', ch);
+        return;
+      }
+      if (e.target.closest('#channelAddBtn')) { openChannelModal('add', null); return; }
+      const pickerBtn = e.target.closest('.node-input.picker-btn');
+      if (pickerBtn) { openNodeFieldPicker(pickerBtn); return; }
       const sw = e.target.closest('.node-switch');
       if (sw) { setSwitch(sw, sw.getAttribute('aria-checked') !== 'true'); return; }
       const nb = e.target.closest('.num-btn');
@@ -1794,6 +2386,83 @@
       if (ti) { openFieldKeyboard(ti, { maxLen: parseInt(ti.dataset.maxlen, 10) || 60 }); return; }
       const saveBtn = e.target.closest('.node-save-btn');
       if (saveBtn) { saveNodeSection(saveBtn); return; }
+    });
+  }
+
+  if (els.channelModal) {
+    els.channelModal.addEventListener('click', (e) => {
+      const m = ui.channelModal;
+      if (!m) return;
+      if (e.target.closest('#channelCancelBtn')) { closeChannelModal(); return; }
+      if (e.target.closest('#channelSaveBtn')) { saveChannelModal(); return; }
+      if (e.target.closest('#channelDeleteBtn')) { deleteChannelModal(); return; }
+      const nameInput = e.target.closest('#channelNameInput');
+      if (nameInput) {
+        if (m.busy) return;
+        openFieldKeyboard(nameInput, {
+          maxLen: 11,
+          onDone: (draft) => {
+            const cur = ui.channelModal;
+            if (!cur) return;
+            cur.name = String(draft || '');
+            renderChannelModal();
+          },
+        });
+        return;
+      }
+      const keyBtn = e.target.closest('[data-channel-key]');
+      if (keyBtn) {
+        if (m.busy) return;
+        const inp = els.channelModal.querySelector('#channelNameInput');
+        if (inp) m.name = inp.value;
+        const which = keyBtn.dataset.channelKey;
+        if (which === 'keep') m.pskMode = 'keep';
+        else if (which === 'random') { m.pskMode = 'custom'; m.pskBase64 = randomChannelKey(); }
+        else if (which === 'default') m.pskMode = 'default';
+        else if (which === 'none') m.pskMode = 'none';
+        else if (which === 'custom') {
+          openFieldKeyboard(null, {
+            value: m.pskBase64 || '',
+            maxLen: 64,
+            layer: 'abc',
+            onDone: (draft) => {
+              const cur = ui.channelModal;
+              if (!cur) return;
+              cur.pskMode = 'custom';
+              cur.pskBase64 = String(draft || '').replace(/\s+/g, '');
+              renderChannelModal();
+            },
+          });
+          return;
+        }
+        m.error = '';
+        renderChannelModal();
+        return;
+      }
+      const tog = e.target.closest('[data-channel-toggle]');
+      if (tog) {
+        if (m.busy) return;
+        const inp = els.channelModal.querySelector('#channelNameInput');
+        if (inp) m.name = inp.value;
+        const which = tog.dataset.channelToggle;
+        if (which === 'uplink') m.uplink = !m.uplink;
+        else if (which === 'downlink') m.downlink = !m.downlink;
+        renderChannelModal();
+        return;
+      }
+    });
+  }
+
+  if (els.pickerList) {
+    els.pickerList.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-picker-idx]');
+      if (btn) choosePicker(Number(btn.dataset.pickerIdx));
+    });
+  }
+  if (els.pickerClose) els.pickerClose.addEventListener('click', closePicker);
+  if (els.pickerOverlay) {
+    els.pickerOverlay.addEventListener('click', (e) => {
+      if (e.target === els.pickerOverlay) closePicker();
     });
   }
 
@@ -1824,7 +2493,6 @@
 
   /* ---------------- boot ---------------- */
 
-  initUtcOffsetOptions();
   applyPrefs(ui.prefs, { force: true });
   fetch('/api/prefs')
     .then((r) => (r.ok ? r.json() : null))

@@ -130,3 +130,33 @@ func (a *App) FactoryReset() error {
 	}
 	return nil
 }
+
+// RequestNodeTool asks a mesh node for position, telemetry, or traceroute data.
+func (a *App) RequestNodeTool(nodeNum uint32, tool string) (uint32, error) {
+	a.mu.Lock()
+	client := a.client
+	a.mu.Unlock()
+	if client == nil {
+		return 0, errors.New("not connected to a Meshtastic node")
+	}
+	id, err := client.RequestNodeTool(nodeNum, tool)
+	if err != nil {
+		a.log.Warn("node tool request failed", "node", nodeNum, "tool", tool, "err", err)
+	}
+	return id, err
+}
+
+// UpdateNodeChannel adds, edits, or disables a Meshtastic channel.
+func (a *App) UpdateNodeChannel(ctx context.Context, upd mesh.ChannelUpdate) (mesh.NodeSettingsInfo, error) {
+	a.mu.Lock()
+	client := a.client
+	a.mu.Unlock()
+	if client == nil {
+		return mesh.NodeSettingsInfo{Reason: "Not connected to a Meshtastic node."}, errors.New("not connected to a Meshtastic node")
+	}
+	info, err := client.UpdateNodeChannel(ctx, upd)
+	if err != nil {
+		a.log.Warn("node channel update failed", "action", upd.Action, "index", upd.Index, "err", err)
+	}
+	return info, err
+}

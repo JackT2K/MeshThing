@@ -105,6 +105,7 @@ func main() {
 			}
 		}
 		reader := input.NewReader(devices, mapping, *inputGrab, func(action string) {
+			logger.Debug("input action", "action", action)
 			b.Emit("input", map[string]any{"action": action})
 		}, logger.With("component", "input"))
 		reader.Start()

@@ -503,3 +503,13 @@ func (f *fakeBackend) FactoryReset() error {
 	f.clearHistory++
 	return nil
 }
+
+func (f *fakeBackend) RequestNodeTool(nodeNum uint32, tool string) (uint32, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return 1234, nil
+}
+
+func (f *fakeBackend) UpdateNodeChannel(_ context.Context, _ mesh.ChannelUpdate) (mesh.NodeSettingsInfo, error) {
+	return mesh.NodeSettingsInfo{}, nil
+}

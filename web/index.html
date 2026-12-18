@@ -14,6 +14,10 @@
         <span class="dot"></span><span id="linkText">OFFLINE</span>
       </button>
       <div class="me" id="meInfo">Not connected</div>
+      <div class="batt hidden" id="battInfo" title="Node battery">
+        <span class="batt-shell"><i id="battFill" class="batt-fill"></i></span>
+        <span id="battText"></span>
+      </div>
       <div class="clock" id="clock">--:--</div>
     </header>
 
@@ -38,6 +42,7 @@
 
       <section class="view hidden" id="view-nodes">
         <div class="nodes" id="nodesList"></div>
+        <div class="node-detail hidden" id="nodeDetail"></div>
       </section>
 
       <section class="view hidden" id="view-radio">
@@ -112,47 +117,27 @@
             <h3>Chat &amp; Interface</h3>
             <div class="setting-row">
               <div><div class="setting-title">Screen timeout</div><div class="setting-sub">Dim the backlight after inactivity</div></div>
-              <select class="select-input" id="prefScreenTimeout" aria-label="Screen timeout">
-                <option value="0">Off</option>
-                <option value="30">30 seconds</option>
-                <option value="60">1 minute</option>
-                <option value="300">5 minutes</option>
-              </select>
+              <button class="select-input picker-btn" id="prefScreenTimeout" type="button" aria-label="Screen timeout">Off</button>
             </div>
             <div class="setting-row">
               <div><div class="setting-title">Clock format</div><div class="setting-sub">Header and message timestamps</div></div>
-              <select class="select-input" id="prefClockFormat" aria-label="Clock format">
-                <option value="24h">24-hour</option>
-                <option value="12h">12-hour</option>
-              </select>
+              <button class="select-input picker-btn" id="prefClockFormat" type="button" aria-label="Clock format">24-hour</button>
             </div>
             <div class="setting-row">
               <div><div class="setting-title">UTC offset</div><div class="setting-sub">Timezone used for clocks and message times</div></div>
-              <select class="select-input" id="prefUtcOffset" aria-label="UTC offset"></select>
+              <button class="select-input picker-btn" id="prefUtcOffset" type="button" aria-label="UTC offset">UTC+00:00</button>
             </div>
             <div class="setting-row">
               <div><div class="setting-title">Knob direction</div><div class="setting-sub">Reverse rotary wheel and arrow navigation</div></div>
-              <select class="select-input" id="prefKnobReverse" aria-label="Knob direction">
-                <option value="0">Normal</option>
-                <option value="1">Reversed</option>
-              </select>
+              <button class="select-input picker-btn" id="prefKnobReverse" type="button" aria-label="Knob direction">Normal</button>
             </div>
             <div class="setting-row">
               <div><div class="setting-title">Text size</div><div class="setting-sub">Larger chat and node text</div></div>
-              <select class="select-input" id="prefFontScale" aria-label="Text size">
-                <option value="normal">Normal</option>
-                <option value="large">Large</option>
-              </select>
+              <button class="select-input picker-btn" id="prefFontScale" type="button" aria-label="Text size">Normal</button>
             </div>
             <div class="setting-row">
               <div><div class="setting-title">Message history limit</div><div class="setting-sub">Older messages are trimmed from this device</div></div>
-              <select class="select-input" id="prefHistoryLimit" aria-label="History limit">
-                <option value="250">250 messages</option>
-                <option value="500">500 messages</option>
-                <option value="1000">1000 messages</option>
-                <option value="2000">2000 messages</option>
-                <option value="5000">5000 messages</option>
-              </select>
+              <button class="select-input picker-btn" id="prefHistoryLimit" type="button" aria-label="History limit">1000 messages</button>
             </div>
             <div class="setting-row">
               <div><div class="setting-title">Auto-connect on boot</div><div class="setting-sub">Reconnect to the saved node when MeshThing starts</div></div>
@@ -201,6 +186,18 @@
         <button class="kb-close" id="kbClose" type="button">Close</button>
       </div>
       <div class="kb-rows" id="kbRows"></div>
+    </div>
+
+    <div class="modal hidden" id="channelModal"></div>
+
+    <div class="picker-overlay hidden" id="pickerOverlay">
+      <div class="picker-panel">
+        <div class="picker-head">
+          <b id="pickerTitle">Choose</b>
+          <button class="kb-close" id="pickerClose" type="button">Close</button>
+        </div>
+        <div class="picker-list" id="pickerList"></div>
+      </div>
     </div>
 
     <div class="toast hidden" id="toast"></div>

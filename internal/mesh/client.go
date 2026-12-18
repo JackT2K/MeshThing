@@ -41,6 +41,13 @@ type Options struct {
 	// (RAM + disk), default 1000, clamped to 50..5000.
 	HistoryPath  string
 	HistoryLimit int
+
+	// OnNodeTime is called outside the client lock with the node's wall-clock
+	// timestamp (seconds since epoch) from a live packet's rx_time.
+	OnNodeTime func(unix int64)
+	// OnReady is called outside the client lock once the config handshake
+	// completes.
+	OnReady func()
 }
 
 type pendingAck struct {
@@ -65,6 +72,7 @@ type Client struct {
 	role           string
 	hopLimit       uint32
 	channels       map[int32]Channel
+	channelCfg     map[int32]*pb.Channel
 	nodes          map[uint32]*Node
 	msgs           []Message
 	pending        map[uint32]*pendingAck
@@ -135,6 +143,7 @@ func New(tr transport.Transport, opts Options) *Client {
 		now:          opts.Now,
 		link:         "configuring",
 		channels:     map[int32]Channel{},
+		channelCfg:   map[int32]*pb.Channel{},
 		nodes:        map[uint32]*Node{},
 		pending:      map[uint32]*pendingAck{},
 		pendingAdmin: map[uint32]chan adminReply{},
@@ -326,9 +335,9 @@ func (c *Client) handleFromRadio(fr *pb.FromRadio) {
 	if fr == nil {
 		return
 	}
+	var nodeTime int64
+	var becameReady bool
 	c.mu.Lock()
-	defer c.mu.Unlock()
-
 	switch v := fr.PayloadVariant.(type) {
 	case *pb.FromRadio_MyInfo:
 		if mi := v.MyInfo; mi != nil {
@@ -350,13 +359,24 @@ func (c *Client) handleFromRadio(fr *pb.FromRadio) {
 		if v.ConfigCompleteId == c.configID && c.link != "ready" {
 			c.link = "ready"
 			c.linkErr = ""
+			becameReady = true
 		}
 	case *pb.FromRadio_Packet:
+		if p := v.Packet; p != nil && p.RxTime != nil && *p.RxTime > 1_600_000_000 {
+			nodeTime = int64(*p.RxTime)
+		}
 		c.handlePacketLocked(v.Packet)
 	case *pb.FromRadio_QueueStatus, *pb.FromRadio_LogRecord, *pb.FromRadio_ModuleConfig,
 		*pb.FromRadio_Metadata, *pb.FromRadio_DeviceuiConfig, *pb.FromRadio_Rebooted,
 		*pb.FromRadio_MqttClientProxyMessage, *pb.FromRadio_XmodemPacket:
 		// Not needed by this client.
+	}
+	c.mu.Unlock()
+	if nodeTime > 0 && c.opts.OnNodeTime != nil {
+		c.opts.OnNodeTime(nodeTime)
+	}
+	if becameReady && c.opts.OnReady != nil {
+		c.opts.OnReady()
 	}
 }
 
@@ -438,6 +458,9 @@ func applyPosition(node *Node, pos *pb.Position) {
 	}
 }
 
+func float32Ptr(v float32) *float32 { return &v }
+func uint32Ptr(v uint32) *uint32    { return &v }
+
 func applyMetrics(node *Node, dm *pb.DeviceMetrics) {
 	if dm == nil {
 		return
@@ -449,6 +472,75 @@ func applyMetrics(node *Node, dm *pb.DeviceMetrics) {
 	if v := dm.GetVoltage(); v != 0 {
 		node.Voltage = v
 	}
+	if v := dm.GetChannelUtilization(); v != 0 {
+		node.ChannelUtilization = float32Ptr(v)
+	}
+	if v := dm.GetAirUtilTx(); v != 0 {
+		node.AirUtilTx = float32Ptr(v)
+	}
+	if v := dm.GetUptimeSeconds(); v != 0 {
+		node.UptimeSeconds = uint32Ptr(v)
+	}
+}
+
+func applyEnvironmentMetrics(node *Node, em *pb.EnvironmentMetrics) {
+	if em == nil {
+		return
+	}
+	if v := em.GetTemperature(); v != 0 {
+		node.EnvTemperature = float32Ptr(v)
+	}
+	if v := em.GetRelativeHumidity(); v != 0 {
+		node.EnvHumidity = float32Ptr(v)
+	}
+	if v := em.GetBarometricPressure(); v != 0 {
+		node.EnvPressure = float32Ptr(v)
+	}
+	if v := em.GetGasResistance(); v != 0 {
+		node.EnvGasResistance = float32Ptr(v)
+	}
+	if v := em.GetVoltage(); v != 0 {
+		node.EnvVoltage = float32Ptr(v)
+	}
+	if v := em.GetCurrent(); v != 0 {
+		node.EnvCurrent = float32Ptr(v)
+	}
+	if v := em.GetLux(); v != 0 {
+		node.EnvLux = float32Ptr(v)
+	}
+	if v := em.GetIaq(); v != 0 {
+		node.EnvIaq = uint32Ptr(v)
+	}
+}
+
+func applyAirQualityMetrics(node *Node, aq *pb.AirQualityMetrics) {
+	if aq == nil {
+		return
+	}
+	if v := aq.GetPm25Standard(); v != 0 {
+		node.AirPm25 = uint32Ptr(v)
+	}
+	if v := aq.GetPm10Standard(); v != 0 {
+		node.AirPm10 = uint32Ptr(v)
+	}
+	if v := aq.GetPm100Standard(); v != 0 {
+		node.AirPm100 = uint32Ptr(v)
+	}
+}
+
+func applyLocalStats(node *Node, ls *pb.LocalStats) {
+	if ls == nil {
+		return
+	}
+	if v := ls.GetChannelUtilization(); v != 0 {
+		node.ChannelUtilization = float32Ptr(v)
+	}
+	if v := ls.GetAirUtilTx(); v != 0 {
+		node.AirUtilTx = float32Ptr(v)
+	}
+	if v := ls.GetUptimeSeconds(); v != 0 {
+		node.UptimeSeconds = uint32Ptr(v)
+	}
 }
 
 func (c *Client) applyChannelLocked(ch *pb.Channel) {
@@ -457,8 +549,10 @@ func (c *Client) applyChannelLocked(ch *pb.Channel) {
 	}
 	if ch.Role == pb.Channel_DISABLED {
 		delete(c.channels, ch.Index)
+		delete(c.channelCfg, ch.Index)
 		return
 	}
+	c.channelCfg[ch.Index] = proto.Clone(ch).(*pb.Channel)
 	name := ""
 	if s := ch.GetSettings(); s != nil {
 		name = s.Name
@@ -572,11 +666,53 @@ func (c *Client) handlePacketLocked(p *pb.MeshPacket) {
 		if err := proto.Unmarshal(dec.Payload, &tel); err != nil || from == 0 {
 			return
 		}
+		node := c.ensureNodeLocked(from)
+		updated := false
 		if dm := tel.GetDeviceMetrics(); dm != nil {
-			node := c.ensureNodeLocked(from)
 			applyMetrics(node, dm)
+			updated = true
+		}
+		if em := tel.GetEnvironmentMetrics(); em != nil {
+			applyEnvironmentMetrics(node, em)
+			updated = true
+		}
+		if aq := tel.GetAirQualityMetrics(); aq != nil {
+			applyAirQualityMetrics(node, aq)
+			updated = true
+		}
+		if ls := tel.GetLocalStats(); ls != nil {
+			applyLocalStats(node, ls)
+			updated = true
+		}
+		if updated {
+			switch {
+			case tel.GetTime() != 0:
+				node.TelemetryTime = int64(tel.GetTime())
+			case p.RxTime != nil && *p.RxTime > 1_600_000_000:
+				node.TelemetryTime = int64(*p.RxTime)
+			default:
+				node.TelemetryTime = now.Unix()
+			}
 			node.LastHeard = uint32(now.Unix())
 		}
+	case pb.PortNum_TRACEROUTE_APP:
+		var rd pb.RouteDiscovery
+		if err := proto.Unmarshal(dec.Payload, &rd); err != nil || from == 0 {
+			return
+		}
+		node := c.ensureNodeLocked(from)
+		tr := &TracerouteResult{
+			Time:       now.Unix(),
+			Route:      append([]uint32(nil), rd.GetRoute()...),
+			RouteBack:  append([]uint32(nil), rd.GetRouteBack()...),
+			SnrTowards: append([]int32(nil), rd.GetSnrTowards()...),
+			SnrBack:    append([]int32(nil), rd.GetSnrBack()...),
+		}
+		if p.RxTime != nil && *p.RxTime > 1_600_000_000 {
+			tr.Time = int64(*p.RxTime)
+		}
+		node.Traceroute = tr
+		node.LastHeard = uint32(now.Unix())
 	case pb.PortNum_ADMIN_APP:
 		c.handleAdminLocked(p, dec, now)
 	}

@@ -47,11 +47,13 @@ type NodeSettingSection struct {
 
 // NodeSettingsInfo is the full node settings form definition returned to the UI.
 type NodeSettingsInfo struct {
-	Available bool                 `json:"available"`
-	Reason    string               `json:"reason,omitempty"`
-	NodeNum   uint32               `json:"node_num"`
-	Sections  []NodeSettingSection `json:"sections"`
-	UpdatedAt int64                `json:"updated_at"`
+	Available   bool                 `json:"available"`
+	Reason      string               `json:"reason,omitempty"`
+	NodeNum     uint32               `json:"node_num"`
+	Sections    []NodeSettingSection `json:"sections"`
+	Channels    []NodeChannelInfo    `json:"channels,omitempty"`
+	MaxChannels int                  `json:"max_channels,omitempty"`
+	UpdatedAt   int64                `json:"updated_at"`
 }
 
 type adminReply struct {
@@ -407,6 +409,8 @@ func (c *Client) NodeSettings() NodeSettingsInfo {
 			},
 		})
 	}
+	info.Channels = c.nodeChannelsLocked()
+	info.MaxChannels = maxChannels
 	return info
 }
 
@@ -828,4 +832,14 @@ func applyBluetoothValues(v *pb.Config_BluetoothConfig, values map[string]any) e
 		v.FixedPin = uint32(n)
 	}
 	return nil
+}
+
+// RequestNodeTime asks the local node for a metadata response. The response
+// arrives in a MeshPacket whose rx_time carries the node's current wall clock;
+// the client reports that timestamp through Options.OnNodeTime.
+func (c *Client) RequestNodeTime(ctx context.Context) error {
+	_, err := c.sendAdmin(ctx, &pb.AdminMessage{
+		PayloadVariant: &pb.AdminMessage_GetDeviceMetadataRequest{GetDeviceMetadataRequest: true},
+	}, true)
+	return err
 }

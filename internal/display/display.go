@@ -107,6 +107,15 @@ func New(settingsPath string, log *slog.Logger) *Manager {
 	}
 	m.loadSettings()
 	m.clampSettingsLocked()
+	// Re-apply a saved manual brightness to the hardware at startup; otherwise
+	// the backlight stays at whatever the firmware/boot default was until the
+	// user touches the slider or +/- buttons.
+	if m.supported && !m.settings.AutoBrightness {
+		raw := rawFromPercent(m.settings.Brightness, m.maxBrightness)
+		if m.writeBrightnessLocked(raw) {
+			m.currentRaw = raw
+		}
+	}
 	return m
 }
 
