@@ -777,3 +777,9 @@ GPL-3.0. The generated protobuf code in `internal/pb` is derived from
 this project interoperates with Meshtastic® firmware. Meshtastic is a
 registered trademark of Meshtastic LLC. Not affiliated with Spotify; “Car
 Thing” refers to the discontinued hardware.
+
+---
+
+## AI disclosure
+
+AI tools and coding agents were used during the process of making this project, including code, documentation, UI assets, tests, and release preparation.
