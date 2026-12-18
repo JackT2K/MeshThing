@@ -23,6 +23,8 @@ func TestDefaultMappingAndEventHandling(t *testing.T) {
 		{Type: evKey, Code: 28, Value: 1},  // KEY_ENTER
 		{Type: evKey, Code: 158, Value: 1}, // KEY_BACK
 		{Type: evKey, Code: 2, Value: 1},   // KEY_1 -> preset1
+		{Type: evKey, Code: 50, Value: 2},  // KEY_M autorepeat: ignored
+		{Type: evKey, Code: 50, Value: 1},  // KEY_M (fifth top button) -> sleep
 		{Type: evKey, Code: 200, Value: 1}, // unmapped
 		{Type: evRel, Code: 7, Value: 1},   // REL_DIAL + -> down
 		{Type: evRel, Code: 7, Value: -2},  // REL_DIAL - -> up
@@ -33,7 +35,7 @@ func TestDefaultMappingAndEventHandling(t *testing.T) {
 	for _, ev := range steps {
 		r.handle(ev)
 	}
-	want := []string{"up", "up", "select", "back", "preset1", "down", "up", "up", "down"}
+	want := []string{"up", "up", "select", "back", "preset1", "sleep", "down", "up", "up", "down"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("actions = %v, want %v", got, want)
 	}
@@ -41,7 +43,7 @@ func TestDefaultMappingAndEventHandling(t *testing.T) {
 
 func TestLoadMappingOverrides(t *testing.T) {
 	defaults := DefaultMapping()
-	if defaults["1:103"] != "up" || defaults["2:7"] != "rot:down" {
+	if defaults["1:103"] != "up" || defaults["2:7"] != "rot:down" || defaults["1:50"] != "sleep" {
 		t.Fatalf("unexpected default mapping: %v", defaults)
 	}
 

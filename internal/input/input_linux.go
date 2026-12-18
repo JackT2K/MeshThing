@@ -44,7 +44,7 @@ type inputEvent struct {
 //
 //	1 = EV_KEY, 2 = EV_REL
 //
-// Actions: up, down, left, right, select, back, preset1..preset4.
+// Actions: up, down, left, right, select, back, preset1..preset4, sleep.
 // "rot:down" means a positive rotation emits "down", a negative one "up".
 func DefaultMapping() map[string]string {
 	return map[string]string{
@@ -61,6 +61,7 @@ func DefaultMapping() map[string]string {
 		"1:3":   "preset2",  // KEY_2
 		"1:4":   "preset3",  // KEY_3
 		"1:5":   "preset4",  // KEY_4
+		"1:50":  "sleep",    // KEY_M (fifth top "mute" button -> screen sleep/wake)
 		"2:6":   "rot:down", // REL_HWHEEL (Car Thing rotary@0)
 		"2:7":   "rot:down", // REL_DIAL
 		"2:8":   "rot:up",   // REL_WHEEL

@@ -1983,6 +1983,7 @@
 
   function action(act) {
     if (!act) return;
+    if (act === 'sleep') { toggleScreenSleep(); return; }
     touchActivity();
     if (ui.prefs && ui.prefs.knob_reverse) {
       if (act === 'up') act = 'down';
@@ -2549,6 +2550,18 @@
       changed = true;
     }
     return changed;
+  }
+
+  function toggleScreenSleep() {
+    if (ui.asleep) {
+      wakeDisplay();
+      updateIdleTimer();
+      return;
+    }
+    clearPowerTimers();
+    ui.idle = false;
+    ui.asleep = true;
+    apiPost('/api/display/sleep', { asleep: true }).catch(() => {});
   }
 
   function touchActivity() {

@@ -276,8 +276,9 @@ Other Thing Labs notes from bring-up:
   is normal, and SSE state pushes are coalesced to 300 ms during config sync
   so the kiosk stays responsive while the DB streams in.
 - **Kernel device list:** `event0` = `gpio-keys` (back = `KEY_ESC`, presets =
-  `KEY_1`..`KEY_4`, knob press = `KEY_ENTER`), `event1` = `rotary@0`
-  (`REL_HWHEEL`), `event2` = `aml_vkeypad`, `event3` = `tlsc6x` touchscreen
+  `KEY_1`..`KEY_4`, knob press = `KEY_ENTER`, fifth top button = `KEY_M`),
+  `event1` = `rotary@0` (`REL_HWHEEL`), `event2` = `aml_vkeypad`,
+  `event3` = `tlsc6x` touchscreen
   (not grabbed; Chromium gets touch through Weston). The default input map
   covers these codes; `--input-grab` is passed for `event0,event1` so Chromium
   does not also react to raw arrow/Enter keys.
@@ -296,6 +297,7 @@ Default mapping (editable with `--input-map`):
 | Knob press / `Enter` | `select` — open composer, send DM, connect to highlighted node, press key |
 | Back button / `Esc` | `back` — close keyboard, leave a tab |
 | Preset 1–4 (`1`–`4`) | Chats / Nodes / Radio / Settings |
+| Fifth top button (`KEY_M`) | `sleep` — toggle screen sleep/wake immediately (BLE stays connected) |
 | Right arrow | open composer (Chats) |
 
 Because the exact evdev codes emitted by each Car Thing image/device tree can
@@ -469,10 +471,10 @@ It listens on `127.0.0.1` by default; do not expose it to untrusted networks
 ## Prebuilt custom image (Thing Labs 8.9.2 base)
 
 A ready-to-flash image is attached to the
-[v1.8.0 release](https://github.com/JackT2K/MeshThing/releases/tag/v1.8.0):
+[v1.8.1 release](https://github.com/JackT2K/MeshThing/releases/tag/v1.8.1):
 
-- [MeshThing-CarThing-ThingLabs-8.9.2.zip](https://github.com/JackT2K/MeshThing/releases/download/v1.8.0/MeshThing-CarThing-ThingLabs-8.9.2.zip)
-- [SHA-256 checksum](https://github.com/JackT2K/MeshThing/releases/download/v1.8.0/MeshThing-CarThing-ThingLabs-8.9.2.zip.sha256)
+- [MeshThing-CarThing-ThingLabs-8.9.2.zip](https://github.com/JackT2K/MeshThing/releases/download/v1.8.1/MeshThing-CarThing-ThingLabs-8.9.2.zip)
+- [SHA-256 checksum](https://github.com/JackT2K/MeshThing/releases/download/v1.8.1/MeshThing-CarThing-ThingLabs-8.9.2.zip.sha256)
 
 For easy setup, `scripts/build-custom-image.sh` builds a ready-to-flash restore
 zip from the Thing Labs 8.9.2 firmware image, with MeshThing baked in and a
