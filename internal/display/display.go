@@ -59,6 +59,7 @@ type Info struct {
 	Ambient        *int   `json:"ambient,omitempty"`     // raw clear-channel ALS value
 	AmbientLux     *int   `json:"ambient_lux,omitempty"` // computed lux if available
 	Idle           bool   `json:"idle,omitempty"`        // dimmed by the screen timeout
+	Asleep         bool   `json:"asleep,omitempty"`      // screen powered off by sleep timeout
 }
 
 // Manager owns backlight and ALS state.
@@ -69,13 +70,15 @@ type Manager struct {
 	blDir         string
 	blName        string
 	maxBrightness int
+	powerPath     string
 	alsRawPath    string
 	alsLuxPath    string
 	settingsPath  string
 
 	settings Settings
 
-	idle bool
+	idle   bool
+	asleep bool
 
 	currentRaw int
 	ambientRaw int
@@ -107,6 +110,10 @@ func New(settingsPath string, log *slog.Logger) *Manager {
 	}
 	m.loadSettings()
 	m.clampSettingsLocked()
+	// Make sure a previous sleep left the panel powered on at startup.
+	if m.supported && m.powerPath != "" {
+		m.writeBlPowerLocked(false)
+	}
 	// Re-apply a saved manual brightness to the hardware at startup; otherwise
 	// the backlight stays at whatever the firmware/boot default was until the
 	// user touches the slider or +/- buttons.
@@ -145,6 +152,9 @@ func (m *Manager) discover(sysRoot string) {
 			m.blDir = chosen
 			m.blName = filepath.Base(chosen)
 			m.maxBrightness = max
+			if p := filepath.Join(chosen, "bl_power"); fileExists(p) {
+				m.powerPath = p
+			}
 		}
 	}
 
@@ -170,6 +180,7 @@ func (m *Manager) discover(sysRoot string) {
 }
 
 func (m *Manager) brightnessPath() string { return filepath.Join(m.blDir, "brightness") }
+func (m *Manager) blPowerPath() string    { return m.powerPath }
 
 func (m *Manager) loadSettings() {
 	if m.settingsPath == "" {
@@ -242,7 +253,7 @@ func (m *Manager) Tick() {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.idle || !m.hasAmbient {
+	if m.idle || m.asleep || !m.hasAmbient {
 		return
 	}
 	raw, ok := m.readAmbientRawLocked()
@@ -299,7 +310,12 @@ func (m *Manager) Update(req UpdateRequest) (Info, error) {
 		return Info{}, ErrUnsupported
 	}
 	m.mu.Lock()
+	wasAsleep := m.asleep
 	m.idle = false
+	m.asleep = false
+	if wasAsleep {
+		m.setPanelOnLocked()
+	}
 	if req.AutoBrightness != nil {
 		want := *req.AutoBrightness
 		if want && !m.hasAmbient {
@@ -357,6 +373,9 @@ func (m *Manager) SetIdle(idle bool) Info {
 	if !m.supported {
 		return m.infoLocked()
 	}
+	if m.asleep {
+		return m.infoLocked()
+	}
 	if m.idle == idle {
 		return m.infoLocked()
 	}
@@ -368,15 +387,79 @@ func (m *Manager) SetIdle(idle bool) Info {
 		}
 		return m.infoLocked()
 	}
+	m.restoreBrightnessLocked()
+	return m.infoLocked()
+}
+
+// SetSleep powers the display/backlight off after the sleep timeout. Waking
+// restores the configured manual or automatic brightness.
+func (m *Manager) SetSleep(asleep bool) Info {
+	if m == nil {
+		return Info{}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.asleep == asleep {
+		return m.infoLocked()
+	}
+	m.asleep = asleep
+	if !m.supported {
+		if asleep {
+			m.idle = false
+		}
+		return m.infoLocked()
+	}
+	if asleep {
+		m.idle = false
+		m.setPanelOffLocked()
+		return m.infoLocked()
+	}
+	m.setPanelOnLocked()
+	m.restoreBrightnessLocked()
+	return m.infoLocked()
+}
+
+func (m *Manager) restoreBrightnessLocked() {
 	if m.settings.AutoBrightness && m.hasAmbient {
 		m.TickLocked()
-	} else {
-		raw := rawFromPercent(m.settings.Brightness, m.maxBrightness)
-		if m.writeBrightnessLocked(raw) {
-			m.currentRaw = raw
-		}
+		return
 	}
-	return m.infoLocked()
+	raw := rawFromPercent(m.settings.Brightness, m.maxBrightness)
+	if m.writeBrightnessLocked(raw) {
+		m.currentRaw = raw
+	}
+}
+
+func (m *Manager) writeBlPowerLocked(off bool) bool {
+	if m.powerPath == "" {
+		return false
+	}
+	val := "0"
+	if off {
+		// Linux backlight class: 4 = FB_BLANK_POWERDOWN / display off.
+		val = "4"
+	}
+	if err := os.WriteFile(m.powerPath, []byte(val), 0o644); err != nil {
+		slog.Warn("could not set backlight power", "path", m.powerPath, "err", err)
+		return false
+	}
+	return true
+}
+
+func (m *Manager) setPanelOffLocked() {
+	if m.writeBlPowerLocked(true) {
+		return
+	}
+	// Fallback for backlight drivers without bl_power: try raw 0.
+	if err := os.WriteFile(m.brightnessPath(), []byte("0"), 0o644); err != nil {
+		slog.Warn("could not turn off backlight", "path", m.brightnessPath(), "err", err)
+	}
+}
+
+func (m *Manager) setPanelOnLocked() {
+	if m.powerPath != "" {
+		m.writeBlPowerLocked(false)
+	}
 }
 
 // ResetSettings restores defaults (auto brightness on, default manual level).
@@ -387,25 +470,20 @@ func (m *Manager) ResetSettings() Info {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.idle = false
+	m.asleep = false
 	m.settings = Settings{AutoBrightness: true, Brightness: DefaultBrightnessPercent}
 	m.clampSettingsLocked()
 	m.saveSettingsLocked()
 	if m.supported {
-		if m.settings.AutoBrightness && m.hasAmbient {
-			m.TickLocked()
-		} else {
-			raw := rawFromPercent(m.settings.Brightness, m.maxBrightness)
-			if m.writeBrightnessLocked(raw) {
-				m.currentRaw = raw
-			}
-		}
+		m.setPanelOnLocked()
+		m.restoreBrightnessLocked()
 	}
 	return m.infoLocked()
 }
 
 // TickLocked is Tick without locking; caller holds m.mu.
 func (m *Manager) TickLocked() {
-	if m.idle {
+	if m.idle || m.asleep {
 		return
 	}
 	raw, ok := m.readAmbientRawLocked()
@@ -464,6 +542,7 @@ func (m *Manager) infoLocked() Info {
 		AutoBrightness: m.settings.AutoBrightness,
 		Brightness:     m.settings.Brightness,
 		Idle:           m.idle,
+		Asleep:         m.asleep,
 		HasAmbient:     m.hasAmbient,
 	}
 	if !m.supported {
@@ -472,6 +551,9 @@ func (m *Manager) infoLocked() Info {
 	info.MaxBrightness = m.maxBrightness
 	info.RawBrightness = m.currentRaw
 	info.Current = percentOf(m.currentRaw, m.maxBrightness)
+	if m.asleep {
+		info.Current = 0
+	}
 	if m.hasAmbient {
 		a := m.ambientRaw
 		info.Ambient = &a

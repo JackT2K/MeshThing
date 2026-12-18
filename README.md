@@ -394,15 +394,18 @@ composer, and the on-screen QWERTY/numeric keyboard.
     brightness is re-applied to the backlight on startup, not only after
     touching the slider; settings persist in `settings.json`.
   - **Chat & Interface** — screen timeout/dim (off, 30 s, 1 m, 5 m; dims the
-    backlight and wakes on any touch/knob input), 12/24-hour clock, manual UTC
-    offset, knob/arrow direction (normal/reversed), normal/large text size,
-    message history limit (250–5000, trims RAM+disk), auto-connect on boot,
-    show/hide message details (time/SNR/hops/status), compact chat bubbles,
-    and unread badges on threads + Chats tab with a new-message banner toast;
-    persisted history is not marked unread after reconnects or reboots.
-    Persists in `prefs.json`. All pickers are custom touch sheets (no native
-    `<select>` popups, which crash Chromium 69 on the Car Thing's Wayland
-    stack).
+    backlight and wakes on any touch/knob input), **Sleep** (off, 30 s–1 h;
+    turns the display off after inactivity and restores brightness on touch,
+    knob input, or—when **Wake on new message** is enabled—a new incoming
+    message), **Theme** (Forest, Ocean, Ember, Violet, Daylight; recolors the
+    UI and map), 12/24-hour clock, manual UTC offset, knob/arrow direction
+    (normal/reversed), normal/large text size, message history limit
+    (250–5000, trims RAM+disk), auto-connect on boot, show/hide message
+    details (time/SNR/hops/status), compact chat bubbles, and unread badges on
+    threads + Chats tab with a new-message banner toast; persisted history is
+    not marked unread after reconnects or reboots. Persists in `prefs.json`.
+    All pickers are custom touch sheets (no native `<select>` popups, which
+    crash Chromium 69 on the Car Thing's Wayland stack).
   - **System & Maintenance** — version, mode, uptime, adapter link, clock
     sync (from live node packet `rx_time`; stale queued packets never move the
     clock backwards), saved node, history count + history file size, live
@@ -464,10 +467,10 @@ It listens on `127.0.0.1` by default; do not expose it to untrusted networks
 ## Prebuilt custom image (Thing Labs 8.9.2 base)
 
 A ready-to-flash image is attached to the
-[v1.7.6 release](https://github.com/JackT2K/MeshThing/releases/tag/v1.7.6):
+[v1.8.0 release](https://github.com/JackT2K/MeshThing/releases/tag/v1.8.0):
 
-- [MeshThing-CarThing-ThingLabs-8.9.2.zip](https://github.com/JackT2K/MeshThing/releases/download/v1.7.6/MeshThing-CarThing-ThingLabs-8.9.2.zip)
-- [SHA-256 checksum](https://github.com/JackT2K/MeshThing/releases/download/v1.7.6/MeshThing-CarThing-ThingLabs-8.9.2.zip.sha256)
+- [MeshThing-CarThing-ThingLabs-8.9.2.zip](https://github.com/JackT2K/MeshThing/releases/download/v1.8.0/MeshThing-CarThing-ThingLabs-8.9.2.zip)
+- [SHA-256 checksum](https://github.com/JackT2K/MeshThing/releases/download/v1.8.0/MeshThing-CarThing-ThingLabs-8.9.2.zip.sha256)
 
 For easy setup, `scripts/build-custom-image.sh` builds a ready-to-flash restore
 zip from the Thing Labs 8.9.2 firmware image, with MeshThing baked in and a

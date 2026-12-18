@@ -34,6 +34,7 @@ type Backend interface {
 	Prefs() app.Prefs
 	UpdatePrefs(patch app.PrefsPatch) (app.Prefs, error)
 	SetIdle(idle bool) app.SettingsInfo
+	SetSleep(asleep bool) app.SettingsInfo
 	NodeSettings() mesh.NodeSettingsInfo
 	UpdateNodeSettings(ctx context.Context, section string, values map[string]any) (mesh.NodeSettingsInfo, error)
 	UpdateNodeChannel(ctx context.Context, upd mesh.ChannelUpdate) (mesh.NodeSettingsInfo, error)
@@ -78,6 +79,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/settings", s.handleSettings)
 	s.mux.HandleFunc("POST /api/settings", s.handleUpdateSettings)
 	s.mux.HandleFunc("POST /api/display/idle", s.handleDisplayIdle)
+	s.mux.HandleFunc("POST /api/display/sleep", s.handleDisplaySleep)
 	s.mux.HandleFunc("GET /api/prefs", s.handlePrefs)
 	s.mux.HandleFunc("POST /api/prefs", s.handleUpdatePrefs)
 	s.mux.HandleFunc("GET /api/node-settings", s.handleNodeSettings)
@@ -243,6 +245,17 @@ func (s *Server) handleDisplayIdle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, s.backend.SetIdle(req.Idle))
+}
+
+func (s *Server) handleDisplaySleep(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Asleep bool `json:"asleep"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("invalid JSON: %w", err))
+		return
+	}
+	writeJSON(w, http.StatusOK, s.backend.SetSleep(req.Asleep))
 }
 
 func (s *Server) handlePrefs(w http.ResponseWriter, r *http.Request) {

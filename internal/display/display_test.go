@@ -25,6 +25,7 @@ func setupFakeSysfs(t *testing.T, max, brightness, alsRaw, alsLux int) string {
 	}
 	write(filepath.Join(blDir, "max_brightness"), strconv.Itoa(max))
 	write(filepath.Join(blDir, "brightness"), strconv.Itoa(brightness))
+	write(filepath.Join(blDir, "bl_power"), "0")
 	write(filepath.Join(iioDir, "in_intensity0_raw"), strconv.Itoa(alsRaw))
 	write(filepath.Join(iioDir, "in_illuminance0_input"), strconv.Itoa(alsLux))
 	t.Setenv("MESHTHING_SYSFS_ROOT", root)
@@ -255,5 +256,107 @@ func TestManualBrightnessReappliedOnStartup(t *testing.T) {
 	}
 	if got := readBrightness(t, blDir); got != 102 {
 		t.Fatalf("startup hardware raw = %d, want 102", got)
+	}
+}
+
+func readBlPower(t *testing.T, blDir string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(blDir, "bl_power"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func TestSetSleepPowersOffAndRestores(t *testing.T) {
+	blDir := setupFakeSysfs(t, 255, 80, 430, 38)
+	settingsPath := filepath.Join(t.TempDir(), "display.json")
+	m := New(settingsPath, nil)
+	autoOff := false
+	sixty := 60
+	if _, err := m.Update(UpdateRequest{AutoBrightness: &autoOff, Brightness: &sixty}); err != nil {
+		t.Fatal(err)
+	}
+	if got := readBrightness(t, blDir); got != 102 {
+		t.Fatalf("manual raw = %d, want 102", got)
+	}
+	if got := readBlPower(t, blDir); got != "0" {
+		t.Fatalf("initial bl_power = %q, want 0", got)
+	}
+	info := m.SetSleep(true)
+	if !info.Asleep || info.Idle || info.Current != 0 {
+		t.Errorf("SetSleep(true) info = %+v, want asleep current=0", info)
+	}
+	if got := readBlPower(t, blDir); got != "4" {
+		t.Errorf("sleep bl_power = %q, want 4", got)
+	}
+	// Auto ticks and idle updates must not touch the powered-off panel.
+	m.Tick()
+	if got := readBlPower(t, blDir); got != "4" {
+		t.Errorf("asleep Tick changed bl_power to %q", got)
+	}
+	if got := readBrightness(t, blDir); got != 102 {
+		t.Errorf("asleep Tick changed brightness to %d", got)
+	}
+	info = m.SetIdle(true)
+	if info.Asleep != true || info.Idle {
+		t.Errorf("SetIdle while asleep changed state: %+v", info)
+	}
+	if got := readBlPower(t, blDir); got != "4" {
+		t.Errorf("SetIdle while asleep changed bl_power to %q", got)
+	}
+	info = m.SetSleep(false)
+	if info.Asleep || info.Current != 60 {
+		t.Errorf("SetSleep(false) info = %+v, want awake current=60", info)
+	}
+	if got := readBlPower(t, blDir); got != "0" {
+		t.Errorf("wake bl_power = %q, want 0", got)
+	}
+	if got := readBrightness(t, blDir); got != 102 {
+		t.Errorf("wake raw = %d, want 102", got)
+	}
+	// Update/Reset should also clear sleep and power the panel back on.
+	m.SetSleep(true)
+	sev := 70
+	if info, err := m.Update(UpdateRequest{Brightness: &sev}); err != nil || info.Asleep {
+		t.Errorf("Update while asleep: info=%+v err=%v", info, err)
+	}
+	if got := readBlPower(t, blDir); got != "0" {
+		t.Errorf("Update bl_power = %q, want 0", got)
+	}
+	m.SetSleep(true)
+	info = m.ResetSettings()
+	if info.Asleep {
+		t.Errorf("ResetSettings left asleep: %+v", info)
+	}
+	if got := readBlPower(t, blDir); got != "0" {
+		t.Errorf("Reset bl_power = %q, want 0", got)
+	}
+}
+
+func TestSetSleepFallbackWithoutBlPower(t *testing.T) {
+	blDir := setupFakeSysfs(t, 255, 80, 430, 38)
+	if err := os.Remove(filepath.Join(blDir, "bl_power")); err != nil {
+		t.Fatal(err)
+	}
+	m := New("", nil)
+	autoOff := false
+	sixty := 60
+	if _, err := m.Update(UpdateRequest{AutoBrightness: &autoOff, Brightness: &sixty}); err != nil {
+		t.Fatal(err)
+	}
+	info := m.SetSleep(true)
+	if !info.Asleep || info.Current != 0 {
+		t.Errorf("fallback sleep info = %+v", info)
+	}
+	if got := readBrightness(t, blDir); got != 0 {
+		t.Errorf("fallback sleep raw = %d, want 0", got)
+	}
+	info = m.SetSleep(false)
+	if info.Asleep || info.Current != 60 {
+		t.Errorf("fallback wake info = %+v", info)
+	}
+	if got := readBrightness(t, blDir); got != 102 {
+		t.Errorf("fallback wake raw = %d, want 102", got)
 	}
 }

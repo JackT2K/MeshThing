@@ -411,6 +411,20 @@ func TestSettingsEndpoints(t *testing.T) {
 	if rec.Code != http.StatusBadRequest {
 		t.Errorf("invalid JSON: status %d, want 400", rec.Code)
 	}
+
+	// Sleep/wake endpoint.
+	rec, out = doJSON(t, h, http.MethodPost, "/api/display/sleep", `{"asleep":true}`)
+	if rec.Code != http.StatusOK || out["asleep"] != true {
+		t.Errorf("POST /api/display/sleep true: %d %v", rec.Code, out)
+	}
+	rec, out = doJSON(t, h, http.MethodPost, "/api/display/sleep", `{"asleep":false}`)
+	if rec.Code != http.StatusOK || out["asleep"] != nil {
+		t.Errorf("POST /api/display/sleep false: %d %v", rec.Code, out)
+	}
+	rec, _ = doJSON(t, h, http.MethodPost, "/api/display/sleep", `{bad`)
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("bad sleep JSON: status %d, want 400", rec.Code)
+	}
 }
 
 func TestMaintenanceEndpoints(t *testing.T) {
@@ -481,6 +495,13 @@ func (f *fakeBackend) SetIdle(idle bool) app.SettingsInfo {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.settings.Idle = idle
+	return f.settings
+}
+
+func (f *fakeBackend) SetSleep(asleep bool) app.SettingsInfo {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.settings.Asleep = asleep
 	return f.settings
 }
 

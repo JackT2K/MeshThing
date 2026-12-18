@@ -249,8 +249,12 @@ func TestPrefsPersistenceAndAutoConnectPause(t *testing.T) {
 	heardSecs := 86400
 	directOnly := true
 	hideMqtt := true
+	sleepTimeout := 600
+	wakeOnMsg := false
+	theme := "ocean"
 	got, err := a.UpdatePrefs(PrefsPatch{
-		AutoConnect: &auto, ScreenTimeoutSecs: &timeout, UtcOffsetMinutes: &tz,
+		AutoConnect: &auto, ScreenTimeoutSecs: &timeout, SleepTimeoutSecs: &sleepTimeout,
+		WakeOnMessage: &wakeOnMsg, Theme: &theme, UtcOffsetMinutes: &tz,
 		HistoryLimit: &limit, ClockFormat: &clock, FontScale: &font,
 		CompactChat: &compact, ShowMetadata: &meta, KnobReverse: &reverse,
 		NodesSort: &sortMode, NodesHeardSecs: &heardSecs,
@@ -259,7 +263,8 @@ func TestPrefsPersistenceAndAutoConnectPause(t *testing.T) {
 	if err != nil {
 		t.Fatalf("UpdatePrefs: %v", err)
 	}
-	if got.AutoConnect || got.ScreenTimeoutSecs != 30 || got.UtcOffsetMinutes != 330 ||
+	if got.AutoConnect || got.ScreenTimeoutSecs != 30 || got.SleepTimeoutSecs != 600 ||
+		got.WakeOnMessage || got.Theme != "ocean" || got.UtcOffsetMinutes != 330 ||
 		got.HistoryLimit != 500 || got.ClockFormat != "12h" || got.FontScale != "large" ||
 		!got.CompactChat || got.ShowMetadata || !got.KnobReverse || got.NodesSort != "name" ||
 		got.NodesHeardSecs != 86400 || !got.NodesDirectOnly || !got.NodesHideMqtt {
@@ -272,7 +277,7 @@ func TestPrefsPersistenceAndAutoConnectPause(t *testing.T) {
 	if target != "AA:BB:CC:DD:EE:FF" || pin != "654321" || !paused {
 		t.Errorf("restored params: target=%q pin=%q paused=%v", target, pin, paused)
 	}
-	if p := b.Prefs(); p.ClockFormat != "12h" || p.UtcOffsetMinutes != 330 || p.ScreenTimeoutSecs != 30 || p.AutoConnect || p.NodesSort != "name" || p.NodesHeardSecs != 86400 || !p.NodesDirectOnly || !p.NodesHideMqtt {
+	if p := b.Prefs(); p.ClockFormat != "12h" || p.UtcOffsetMinutes != 330 || p.ScreenTimeoutSecs != 30 || p.SleepTimeoutSecs != 600 || p.WakeOnMessage || p.Theme != "ocean" || p.AutoConnect || p.NodesSort != "name" || p.NodesHeardSecs != 86400 || !p.NodesDirectOnly || !p.NodesHideMqtt {
 		t.Errorf("restored prefs = %+v", p)
 	}
 	// An explicit --addr still connects at startup regardless of auto-connect prefs.
@@ -305,6 +310,14 @@ func TestPrefsPersistenceAndAutoConnectPause(t *testing.T) {
 	badHeard := -1
 	if _, err := c.UpdatePrefs(PrefsPatch{NodesHeardSecs: &badHeard}); err == nil {
 		t.Errorf("negative nodes heard window should be rejected")
+	}
+	badSleep := -1
+	if _, err := c.UpdatePrefs(PrefsPatch{SleepTimeoutSecs: &badSleep}); err == nil {
+		t.Errorf("negative sleep timeout should be rejected")
+	}
+	badTheme := "neon"
+	if _, err := c.UpdatePrefs(PrefsPatch{Theme: &badTheme}); err == nil {
+		t.Errorf("invalid theme should be rejected")
 	}
 }
 

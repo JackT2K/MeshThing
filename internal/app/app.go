@@ -721,6 +721,15 @@ func (a *App) UpdatePrefs(patch PrefsPatch) (Prefs, error) {
 	if patch.ScreenTimeoutSecs != nil {
 		next.ScreenTimeoutSecs = *patch.ScreenTimeoutSecs
 	}
+	if patch.SleepTimeoutSecs != nil {
+		next.SleepTimeoutSecs = *patch.SleepTimeoutSecs
+	}
+	if patch.WakeOnMessage != nil {
+		next.WakeOnMessage = *patch.WakeOnMessage
+	}
+	if patch.Theme != nil {
+		next.Theme = *patch.Theme
+	}
 	if patch.ClockFormat != nil {
 		next.ClockFormat = *patch.ClockFormat
 	}
@@ -791,6 +800,14 @@ func (a *App) UpdatePrefs(patch PrefsPatch) (Prefs, error) {
 func (a *App) SetIdle(idle bool) SettingsInfo {
 	if a.display != nil {
 		a.display.SetIdle(idle)
+	}
+	return a.Settings()
+}
+
+// SetSleep powers the screen off/on for the sleep timeout.
+func (a *App) SetSleep(asleep bool) SettingsInfo {
+	if a.display != nil {
+		a.display.SetSleep(asleep)
 	}
 	return a.Settings()
 }

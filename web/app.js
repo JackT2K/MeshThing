@@ -32,7 +32,9 @@
     restartBtBtn: $('restartBtBtn'), reloadUiBtn: $('reloadUiBtn'), factoryResetBtn: $('factoryResetBtn'),
     settingsHint: $('settingsHint'), settingsScroll: $('settingsScroll'), nodeSettingsHost: $('nodeSettingsHost'),
     chatsBadge: $('chatsBadge'),
-    prefScreenTimeout: $('prefScreenTimeout'), prefClockFormat: $('prefClockFormat'),
+    prefScreenTimeout: $('prefScreenTimeout'), prefSleepTimeout: $('prefSleepTimeout'),
+    prefWakeOnMessage: $('prefWakeOnMessage'), prefTheme: $('prefTheme'),
+    prefClockFormat: $('prefClockFormat'),
     prefUtcOffset: $('prefUtcOffset'), prefKnobReverse: $('prefKnobReverse'),
     prefFontScale: $('prefFontScale'), prefHistoryLimit: $('prefHistoryLimit'),
     prefAutoConnect: $('prefAutoConnect'), prefShowMetadata: $('prefShowMetadata'),
@@ -44,6 +46,9 @@
 
   const DEFAULT_PREFS = {
     screen_timeout_secs: 0,
+    sleep_timeout_secs: 0,
+    wake_on_message: true,
+    theme: 'forest',
     clock_format: '24h',
     utc_offset_minutes: 0,
     history_limit: 1000,
@@ -112,7 +117,9 @@
     mapHits: [],
     picker: null,
     idle: false,
+    asleep: false,
     idleTimer: null,
+    sleepTimer: null,
     nodeSettings: null,
     nodeSettingsKey: '',
     nodeSettingsLoading: false,
@@ -900,6 +907,25 @@
     };
   }
 
+  function mapPalette() {
+    const cs = getComputedStyle(document.body);
+    const get = (name, fallback) => {
+      const v = cs.getPropertyValue(name);
+      return v && v.trim() ? v.trim() : fallback;
+    };
+    return {
+      bg: get('--map-bg', '#08120f'),
+      land: get('--map-land', '#12231c'),
+      landLine: get('--map-land-line', '#2f4d40'),
+      grid: get('--map-grid', 'rgba(78,116,104,0.23)'),
+      gridMajor: get('--map-grid-major', 'rgba(100,148,131,0.30)'),
+      gridEq: get('--map-grid-eq', 'rgba(110,160,142,0.34)'),
+      state: get('--map-state', 'rgba(122,158,143,0.42)'),
+      road: get('--map-road', 'rgba(205,158,89,0.68)'),
+      street: get('--map-street', 'rgba(150,122,80,0.45)'),
+    };
+  }
+
   function buildWorldTexture() {
     if (worldTexture) return worldTexture;
     const W = 2048;
@@ -909,10 +935,11 @@
     c.height = H;
     const g = c.getContext('2d');
     if (!g) return null;
+    const pal = mapPalette();
     const rings = window.WORLD_LAND || [];
     g.lineJoin = 'round';
-    g.strokeStyle = '#2c4a3d';
-    g.fillStyle = '#12231c';
+    g.strokeStyle = pal.landLine;
+    g.fillStyle = pal.land;
     g.lineWidth = 1.3;
     for (const shift of [-W, 0, W]) {
       g.beginPath();
@@ -1164,7 +1191,7 @@
     return shifts;
   }
 
-  function drawDetailLand(ctx, cw, ch, cam, scale, vb) {
+  function drawDetailLand(ctx, cw, ch, cam, scale, vb, pal) {
     const tx = cw / 2 - cam.cx * scale;
     const ty = ch / 2 - cam.cy * scale;
     const shifts = mapWrapShifts(vb);
@@ -1185,10 +1212,10 @@
         any = true;
       }
       if (any) {
-        ctx.fillStyle = '#12231c';
+        ctx.fillStyle = pal.land;
         ctx.fill('evenodd');
         ctx.lineJoin = 'round';
-        ctx.strokeStyle = '#2f4d40';
+        ctx.strokeStyle = pal.landLine;
         ctx.lineWidth = 0.9 / scale;
         ctx.stroke();
       }
@@ -1286,7 +1313,8 @@
     const base = Math.min(cw / 2, ch);
     const scale = base * cam.zoom;
 
-    ctx.fillStyle = '#08120f';
+    const pal = mapPalette();
+    ctx.fillStyle = pal.bg;
     ctx.fillRect(0, 0, cw, ch);
 
     const vb = viewWorldBounds(cw, ch, cam, scale);
@@ -1295,7 +1323,7 @@
     // Land: high-detail vector coastlines when zoomed in, cached 110m texture otherwise.
     ctx.lineJoin = 'round';
     if (cam.zoom >= MAP_DETAIL_ZOOM && mapLandRings) {
-      drawDetailLand(ctx, cw, ch, cam, scale, vb);
+      drawDetailLand(ctx, cw, ch, cam, scale, vb, pal);
     } else {
       const tex = buildWorldTexture();
       const left = cw / 2 - cam.cx * scale;
@@ -1332,7 +1360,7 @@
         const wx = k * grateStep / 180;
         const sx = cw / 2 + (wx + shift - cam.cx) * scale;
         if (sx < -1 || sx > cw + 1) continue;
-        ctx.strokeStyle = Math.abs(wx - 1) < 1e-9 ? 'rgba(100,148,131,0.30)' : 'rgba(78,116,104,0.23)';
+        ctx.strokeStyle = Math.abs(wx - 1) < 1e-9 ? pal.gridMajor : pal.grid;
         ctx.beginPath();
         ctx.moveTo(sx, 0);
         ctx.lineTo(sx, ch);
@@ -1348,7 +1376,7 @@
       const wy = (90 - lat) / 180;
       const sy = ch / 2 + (wy - cam.cy) * scale;
       if (sy < -1 || sy > ch + 1) continue;
-      ctx.strokeStyle = Math.abs(lat) < 1e-6 ? 'rgba(110,160,142,0.34)' : 'rgba(78,116,104,0.23)';
+      ctx.strokeStyle = Math.abs(lat) < 1e-6 ? pal.gridEq : pal.grid;
       ctx.beginPath();
       ctx.moveTo(0, sy);
       ctx.lineTo(cw, sy);
@@ -1357,10 +1385,10 @@
 
     // Regional vector layers: state/province borders and main roads.
     // Streets are skipped while dragging/zooming; they return when still.
-    if (cam.zoom >= 3.0) drawDetailLayer(ctx, 'states', { width: 0.95, color: 'rgba(122,158,143,0.42)' }, cw, ch, cam, scale, vb);
+    if (cam.zoom >= 3.0) drawDetailLayer(ctx, 'states', { width: 0.95, color: pal.state }, cw, ch, cam, scale, vb);
     if (!mapDetailSuppressed) {
-      if (cam.zoom >= 4.0) drawDetailLayer(ctx, 'major', { width: 1.35, color: 'rgba(205,158,89,0.68)' }, cw, ch, cam, scale, vb);
-      if (cam.zoom >= 8.0) drawDetailLayer(ctx, 'minor', { width: 0.9, color: 'rgba(150,122,80,0.45)' }, cw, ch, cam, scale, vb);
+      if (cam.zoom >= 4.0) drawDetailLayer(ctx, 'major', { width: 1.35, color: pal.road }, cw, ch, cam, scale, vb);
+      if (cam.zoom >= 8.0) drawDetailLayer(ctx, 'minor', { width: 0.9, color: pal.street }, cw, ch, cam, scale, vb);
     }
 
     // Markers
@@ -2289,6 +2317,21 @@
         if (val === 60) return '1 minute';
         if (val === 300) return '5 minutes';
         return `${val} seconds`;
+      case 'sleep_timeout_secs':
+        if (val === 0) return 'Off';
+        if (val === 30) return '30 seconds';
+        if (val === 60) return '1 minute';
+        if (val === 300) return '5 minutes';
+        if (val === 600) return '10 minutes';
+        if (val === 1800) return '30 minutes';
+        if (val === 3600) return '1 hour';
+        return `${val} seconds`;
+      case 'theme':
+        if (val === 'ocean') return 'Ocean';
+        if (val === 'ember') return 'Ember';
+        if (val === 'violet') return 'Violet';
+        if (val === 'daylight') return 'Daylight';
+        return 'Forest';
       case 'clock_format': return val === '12h' ? '12-hour' : '24-hour';
       case 'utc_offset_minutes': return utcOffsetLabel(val);
       case 'knob_reverse': return val ? 'Reversed' : 'Normal';
@@ -2305,6 +2348,23 @@
         opts = [
           { value: 0, label: 'Off' }, { value: 30, label: '30 seconds' },
           { value: 60, label: '1 minute' }, { value: 300, label: '5 minutes' },
+        ];
+        break;
+      case 'sleep_timeout_secs':
+        opts = [
+          { value: 0, label: 'Off' }, { value: 30, label: '30 seconds' },
+          { value: 60, label: '1 minute' }, { value: 300, label: '5 minutes' },
+          { value: 600, label: '10 minutes' }, { value: 1800, label: '30 minutes' },
+          { value: 3600, label: '1 hour' },
+        ];
+        break;
+      case 'theme':
+        opts = [
+          { value: 'forest', label: 'Forest' },
+          { value: 'ocean', label: 'Ocean' },
+          { value: 'ember', label: 'Ember' },
+          { value: 'violet', label: 'Violet' },
+          { value: 'daylight', label: 'Daylight' },
         ];
         break;
       case 'clock_format':
@@ -2339,6 +2399,8 @@
 
   const PREF_TITLES = {
     screen_timeout_secs: 'Screen timeout',
+    sleep_timeout_secs: 'Sleep',
+    theme: 'Theme',
     clock_format: 'Clock format',
     utc_offset_minutes: 'UTC offset',
     knob_reverse: 'Knob direction',
@@ -2348,6 +2410,8 @@
 
   const PREF_BUTTONS = [
     ['prefScreenTimeout', 'screen_timeout_secs'],
+    ['prefSleepTimeout', 'sleep_timeout_secs'],
+    ['prefTheme', 'theme'],
     ['prefClockFormat', 'clock_format'],
     ['prefUtcOffset', 'utc_offset_minutes'],
     ['prefKnobReverse', 'knob_reverse'],
@@ -2427,6 +2491,7 @@
     setSwitch(els.prefAutoConnect, p.auto_connect);
     setSwitch(els.prefShowMetadata, p.show_metadata);
     setSwitch(els.prefCompactChat, p.compact_chat);
+    setSwitch(els.prefWakeOnMessage, p.wake_on_message);
     if (els.nodesSortBtn) {
       const sort = p.nodes_sort || 'recent';
       els.nodesSortBtn.dataset.value = sort;
@@ -2438,29 +2503,64 @@
     }
   }
 
-  function updateIdleTimer() {
+  function clearPowerTimers() {
     clearTimeout(ui.idleTimer);
+    clearTimeout(ui.sleepTimer);
     ui.idleTimer = null;
-    if (ui.idle) return;
-    const secs = Number(ui.prefs.screen_timeout_secs) || 0;
-    if (secs > 0) ui.idleTimer = setTimeout(goIdle, secs * 1000);
+    ui.sleepTimer = null;
+  }
+
+  function updateIdleTimer() {
+    clearPowerTimers();
+    if (ui.asleep) return;
+    if (!ui.idle) {
+      const dimSecs = Number(ui.prefs && ui.prefs.screen_timeout_secs) || 0;
+      if (dimSecs > 0) ui.idleTimer = setTimeout(goIdle, dimSecs * 1000);
+    }
+    const sleepSecs = Number(ui.prefs && ui.prefs.sleep_timeout_secs) || 0;
+    if (sleepSecs > 0) ui.sleepTimer = setTimeout(goSleep, sleepSecs * 1000);
   }
 
   function goIdle() {
     ui.idleTimer = null;
+    if (ui.asleep) return;
     ui.idle = true;
     apiPost('/api/display/idle', { idle: true }).catch(() => {});
   }
 
-  function touchActivity() {
+  function goSleep() {
+    clearPowerTimers();
+    if (ui.asleep) return;
+    ui.asleep = true;
+    ui.idle = false;
+    apiPost('/api/display/sleep', { asleep: true }).catch(() => {});
+  }
+
+  function wakeDisplay() {
+    let changed = false;
+    if (ui.asleep) {
+      ui.asleep = false;
+      apiPost('/api/display/sleep', { asleep: false }).catch(() => {});
+      changed = true;
+    }
     if (ui.idle) {
       ui.idle = false;
       apiPost('/api/display/idle', { idle: false }).catch(() => {});
+      changed = true;
     }
-    const secs = Number(ui.prefs && ui.prefs.screen_timeout_secs) || 0;
-    clearTimeout(ui.idleTimer);
-    ui.idleTimer = null;
-    if (secs > 0) ui.idleTimer = setTimeout(goIdle, secs * 1000);
+    return changed;
+  }
+
+  function touchActivity() {
+    wakeDisplay();
+    updateIdleTimer();
+  }
+
+  function wakeForNewMessage() {
+    if (!ui.prefs || !ui.prefs.wake_on_message) return;
+    if (!ui.asleep && !ui.idle) return;
+    wakeDisplay();
+    updateIdleTimer();
   }
 
   function applyPrefs(p, opts) {
@@ -2470,8 +2570,15 @@
     const prev = ui.prefs || {};
     const prevNodeView = `${prev.nodes_sort}|${prev.nodes_heard_secs}|${prev.nodes_direct_only}|${prev.nodes_hide_mqtt}`;
     const nextNodeView = `${next.nodes_sort}|${next.nodes_heard_secs}|${next.nodes_direct_only}|${next.nodes_hide_mqtt}`;
+    const prevTheme = prev.theme || 'forest';
+    const nextTheme = next.theme || 'forest';
     ui.prefs = next;
     document.body.classList.toggle('font-large', next.font_scale === 'large');
+    document.body.dataset.theme = nextTheme;
+    if (nextTheme !== prevTheme) {
+      worldTexture = null;
+      if (ui.mapOpen) renderMap();
+    }
     if (els.messages) els.messages.classList.toggle('compact', !!next.compact_chat);
     if (changed || opts.force) {
       syncPrefsUI(next);
@@ -2488,7 +2595,8 @@
         else if (state && ui.tab === 'nodes') render();
       }
     }
-    if (ui.idleTimer === null && !ui.idle) updateIdleTimer();
+    if (!ui.asleep && ui.idleTimer === null && ui.sleepTimer === null) updateIdleTimer();
+    else if (!ui.asleep && ui.idleTimer === null && !ui.idle) updateIdleTimer();
   }
 
   async function savePrefs(patch) {
@@ -3142,6 +3250,7 @@
       if (ui.knownMsgIds.has(k)) continue;
       ui.knownMsgIds.add(k);
       if (m.mine) continue;
+      wakeForNewMessage();
       const key = m.direct ? `dm:${m.from}` : `ch:${m.channel}`;
       if (ui.tab === 'chats' && ui.thread === key) continue;
       ui.unread[key] = (Number(ui.unread[key]) || 0) + 1;
@@ -3423,6 +3532,7 @@
   togglePrefButton(els.prefAutoConnect, 'auto_connect');
   togglePrefButton(els.prefShowMetadata, 'show_metadata');
   togglePrefButton(els.prefCompactChat, 'compact_chat');
+  togglePrefButton(els.prefWakeOnMessage, 'wake_on_message');
 
   if (els.nodeSettingsHost) {
     els.nodeSettingsHost.addEventListener('click', (e) => {
@@ -3574,6 +3684,22 @@
   fetch('/api/prefs')
     .then((r) => (r.ok ? r.json() : null))
     .then((p) => { if (p) applyPrefs(p, {}); })
+    .catch(() => {});
+  fetch('/api/settings')
+    .then((r) => (r.ok ? r.json() : null))
+    .then((info) => {
+      if (!info) return;
+      ui.settingsInfo = info;
+      if (info.prefs) applyPrefs(info.prefs, {});
+      if (info.asleep) {
+        clearPowerTimers();
+        ui.asleep = true;
+        ui.idle = false;
+      } else if (info.idle) {
+        ui.idle = true;
+        if (ui.sleepTimer === null) updateIdleTimer();
+      }
+    })
     .catch(() => {});
   tickClock();
   setTimeout(() => { buildWorldTexture(); loadMapLand(); }, 900);

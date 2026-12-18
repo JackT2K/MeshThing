@@ -13,6 +13,9 @@ import (
 // hardware settings and from the Meshtastic node configuration).
 type Prefs struct {
 	ScreenTimeoutSecs int    `json:"screen_timeout_secs"` // 0 = never dim
+	SleepTimeoutSecs  int    `json:"sleep_timeout_secs"`  // 0 = never turn screen off
+	WakeOnMessage     bool   `json:"wake_on_message"`     // wake screen when a new message arrives
+	Theme             string `json:"theme"`               // "forest", "ocean", "ember", "violet", "daylight"
 	ClockFormat       string `json:"clock_format"`        // "24h" or "12h"
 	UtcOffsetMinutes  int    `json:"utc_offset_minutes"`
 	HistoryLimit      int    `json:"history_limit"`
@@ -30,6 +33,9 @@ type Prefs struct {
 // PrefsPatch is a partial preference update.
 type PrefsPatch struct {
 	ScreenTimeoutSecs *int    `json:"screen_timeout_secs,omitempty"`
+	SleepTimeoutSecs  *int    `json:"sleep_timeout_secs,omitempty"`
+	WakeOnMessage     *bool   `json:"wake_on_message,omitempty"`
+	Theme             *string `json:"theme,omitempty"`
 	ClockFormat       *string `json:"clock_format,omitempty"`
 	UtcOffsetMinutes  *int    `json:"utc_offset_minutes,omitempty"`
 	HistoryLimit      *int    `json:"history_limit,omitempty"`
@@ -50,6 +56,9 @@ func defaultPrefs(historyLimit int) Prefs {
 	}
 	return Prefs{
 		ScreenTimeoutSecs: 0,
+		SleepTimeoutSecs:  0,
+		WakeOnMessage:     true,
+		Theme:             "forest",
 		ClockFormat:       "24h",
 		UtcOffsetMinutes:  0,
 		HistoryLimit:      historyLimit,
@@ -70,6 +79,9 @@ func normalizePrefs(p Prefs, fallbackHistory int) (Prefs, error) {
 	if p.ClockFormat == "" {
 		p.ClockFormat = d.ClockFormat
 	}
+	if p.Theme == "" {
+		p.Theme = d.Theme
+	}
 	if p.FontScale == "" {
 		p.FontScale = d.FontScale
 	}
@@ -81,6 +93,12 @@ func normalizePrefs(p Prefs, fallbackHistory int) (Prefs, error) {
 	}
 	if p.ScreenTimeoutSecs < 0 || p.ScreenTimeoutSecs > 3600 {
 		return p, errors.New("screen_timeout_secs must be between 0 and 3600")
+	}
+	if p.SleepTimeoutSecs < 0 || p.SleepTimeoutSecs > 86400 {
+		return p, errors.New("sleep_timeout_secs must be between 0 and 86400")
+	}
+	if p.Theme != "forest" && p.Theme != "ocean" && p.Theme != "ember" && p.Theme != "violet" && p.Theme != "daylight" {
+		return p, errors.New("theme must be forest, ocean, ember, violet or daylight")
 	}
 	if p.ClockFormat != "24h" && p.ClockFormat != "12h" {
 		return p, errors.New("clock_format must be 24h or 12h")
