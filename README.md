@@ -350,9 +350,10 @@ composer, and the on-screen QWERTY/numeric keyboard.
   offline world map (embedded Natural Earth 1:110m land outlines, no internet
   or tiles required): located nodes are drawn as coloured markers (local node
   highlighted) with short-name labels, auto-fitted to the filtered nodes.
-  Drag to pan, use −/+/Fit, or navigate with the knob; tapping a marker (or
-  pressing the knob near one) opens the full node detail/tools panel. Filters
-  apply to the map and hidden-by-filter counts are shown in the footer. The roster is **virtualized**
+  Drag to pan, use −/+/Fit, turn the rotary knob or mouse wheel to zoom;
+  tapping a marker (or pressing the knob near one) opens the full node
+  detail/tools panel. Filters apply to the map and hidden-by-filter counts
+  are shown in the footer. The roster is **virtualized**
   (only the visible ~10 rows are in the DOM, with a cheap signature check so
   unchanged telemetry does not trigger rebuilds), which keeps 200+ node
   meshes smooth on the Car Thing's S905D2/Chromium 69.
@@ -440,10 +441,10 @@ It listens on `127.0.0.1` by default; do not expose it to untrusted networks
 ## Prebuilt custom image (Thing Labs 8.9.2 base)
 
 A ready-to-flash image is attached to the
-[v1.5.0 release](https://github.com/JackT2K/MeshThing/releases/tag/v1.5.0):
+[v1.5.1 release](https://github.com/JackT2K/MeshThing/releases/tag/v1.5.1):
 
-- [MeshThing-CarThing-ThingLabs-8.9.2.zip](https://github.com/JackT2K/MeshThing/releases/download/v1.5.0/MeshThing-CarThing-ThingLabs-8.9.2.zip)
-- [SHA-256 checksum](https://github.com/JackT2K/MeshThing/releases/download/v1.5.0/MeshThing-CarThing-ThingLabs-8.9.2.zip.sha256)
+- [MeshThing-CarThing-ThingLabs-8.9.2.zip](https://github.com/JackT2K/MeshThing/releases/download/v1.5.1/MeshThing-CarThing-ThingLabs-8.9.2.zip)
+- [SHA-256 checksum](https://github.com/JackT2K/MeshThing/releases/download/v1.5.1/MeshThing-CarThing-ThingLabs-8.9.2.zip.sha256)
 
 For easy setup, `scripts/build-custom-image.sh` builds a ready-to-flash restore
 zip from the Thing Labs 8.9.2 firmware image, with MeshThing baked in and a

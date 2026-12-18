@@ -1019,7 +1019,7 @@
     if (els.mapFoot) {
       const hidden = Math.max(0, totalLocated - located.length);
       if (located.length) {
-        els.mapFoot.textContent = `${located.length} located${hidden ? ` · ${hidden} hidden by filters` : ''} · tap a marker for details · drag to pan`;
+        els.mapFoot.textContent = `${located.length} located${hidden ? ` · ${hidden} hidden by filters` : ''} · tap marker for details · wheel/knob zooms · drag pans`;
       } else if (totalLocated) {
         els.mapFoot.textContent = 'No located nodes match the active filters.';
       } else {
@@ -1035,8 +1035,8 @@
     const base = Math.min(cw / 2, ch);
     const scale = base * ui.mapCam.zoom;
     const step = 70 / scale;
-    if (act === 'up') ui.mapCam.cy -= step;
-    else if (act === 'down') ui.mapCam.cy += step;
+    if (act === 'up') { zoomMap(1.25); return; }
+    else if (act === 'down') { zoomMap(0.8); return; }
     else if (act === 'left') ui.mapCam.cx -= step;
     else if (act === 'right') ui.mapCam.cx += step;
     else if (act === 'select') {
