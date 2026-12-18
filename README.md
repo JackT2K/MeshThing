@@ -10,6 +10,8 @@ No custom firmware is needed on the Meshtastic radio. The Car Thing speaks the
 official Meshtastic BLE Phone API (the same protocol as the phone apps) and
 runs a Chromium kiosk UI.
 
+Screenshots and animations use the built-in themes (**Forest**, **Ocean**, **Ember**, **Violet**, **Daylight**) with generic mock data.
+
 ![Chats](docs/screenshots/chats.png)
 
 | On-screen keyboard | Nodes | Radio | Settings |
