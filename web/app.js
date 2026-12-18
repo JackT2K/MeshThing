@@ -219,6 +219,99 @@
     return data;
   }
 
+  // The Car Thing's physical rotary dial overlaps a circular area in the
+  // upper-right of the 800x480 display. On each render/scroll, dynamically
+  // move any control that would sit under the dial just far enough left.
+  const KNOB_AVOID = { refH: 480, radius: 145, centerY: 132, centerX: 6, margin: 8 };
+  const KNOB_PROTECTED = 'button, input, select, textarea, a, [role="button"], .switch, .node, .thread, .scan-device, .composer-box, .me, .batt, .clock';
+  const KNOB_TARGETS = '.setting-row, .channel-row, .btn-row, .filter-options, .node-detail-actions, .node-detail-head, .nodes-toolbar, .map-toolbar, .modal-head, .picker-head, .picker-list, .kb-top, .scan-device, .node, .thread, .kv, .topbar';
+  const KNOB_WRAP_TARGETS = '.btn-row, .filter-options';
+  const KNOB_BOX_TARGETS = '.node, .thread, .scan-device';
+  const knobState = { frame: 0, shifted: [], base: new WeakMap() };
+
+  function knobGeometry() {
+    const W = window.innerWidth, H = window.innerHeight;
+    if (W <= H || W > 900 || H > 600) return null;
+    const scale = H / KNOB_AVOID.refH;
+    return {
+      W: W, H: H, scale: scale,
+      r: KNOB_AVOID.radius * scale,
+      cx: W + KNOB_AVOID.centerX * scale,
+      cy: KNOB_AVOID.centerY * scale,
+      margin: KNOB_AVOID.margin
+    };
+  }
+
+  function resetKnobAvoidance() {
+    for (let i = 0; i < knobState.shifted.length; i++) {
+      const t = knobState.shifted[i];
+      const b = knobState.base.get(t);
+      if (b) t.style[b.prop] = b.inline;
+    }
+    knobState.shifted = [];
+  }
+
+  function knobShiftForRect(r, g) {
+    if (r.width < 1 || r.height < 1) return 0;
+    if (r.bottom <= 0 || r.top >= g.H || r.right <= 0 || r.left >= g.W) return 0;
+    if (r.left >= g.cx + g.r || r.right <= g.cx - g.r || r.top >= g.cy + g.r || r.bottom <= g.cy - g.r) return 0;
+    const dy = r.bottom < g.cy ? g.cy - r.bottom : (r.top > g.cy ? r.top - g.cy : 0);
+    if (dy >= g.r) return 0;
+    const limit = g.cx - Math.sqrt(g.r * g.r - dy * dy) - g.margin;
+    if (r.right <= limit) return 0;
+    return Math.ceil(r.right - limit);
+  }
+
+  function applyKnobAvoidance() {
+    resetKnobAvoidance();
+    const g = knobGeometry();
+    if (!g) return;
+    const desired = new Map();
+    const els = document.querySelectorAll(KNOB_PROTECTED);
+    for (let i = 0; i < els.length; i++) {
+      const el = els[i];
+      if (el.closest('.hidden')) continue;
+      const st = getComputedStyle(el);
+      if (st.display === 'none' || st.visibility === 'hidden' || Number(st.opacity) === 0) continue;
+      const r = el.getBoundingClientRect();
+      const elShift = knobShiftForRect(r, g);
+      if (!elShift) continue;
+      const target = el.closest(KNOB_TARGETS);
+      if (!target) continue;
+      let shift = elShift;
+      if (target.matches(KNOB_WRAP_TARGETS)) {
+        // Left-aligned wrapping rows don't move with padding until they wrap;
+        // narrow the whole row to the dial boundary so trailing items wrap.
+        shift = knobShiftForRect(target.getBoundingClientRect(), g);
+        if (!shift) continue;
+      }
+      if (shift > (desired.get(target) || 0)) desired.set(target, shift);
+    }
+    desired.forEach((shift, t) => {
+      const prop = t.matches(KNOB_BOX_TARGETS) ? 'marginRight' : 'paddingRight';
+      let b = knobState.base.get(t);
+      if (!b) {
+        const cs = getComputedStyle(t);
+        b = { prop: prop, inline: t.style[prop], px: parseFloat(cs[prop]) || 0 };
+        knobState.base.set(t, b);
+      }
+      t.style[b.prop] = (b.px + shift) + 'px';
+      knobState.shifted.push(t);
+    });
+  }
+
+  function scheduleKnobAvoidance() {
+    if (knobState.frame) return;
+    knobState.frame = requestAnimationFrame(() => {
+      knobState.frame = 0;
+      applyKnobAvoidance();
+    });
+  }
+
+  function updateKnobSafeArea() {
+    scheduleKnobAvoidance();
+  }
+
   /* ---------------- derived data ---------------- */
 
   const NODES_SORT_OPTIONS = [
@@ -3058,6 +3151,7 @@
     }, { passive: false });
   }
   window.addEventListener('resize', () => {
+    updateKnobSafeArea();
     if (ui.mapOpen) {
       clampMapCam();
       renderMap();
@@ -3365,6 +3459,12 @@
 
   /* ---------------- boot ---------------- */
 
+  updateKnobSafeArea();
+  const knobObserver = new MutationObserver(scheduleKnobAvoidance);
+  knobObserver.observe(document.getElementById('app') || document.body, {
+    childList: true, subtree: true, attributes: true, attributeFilter: ['class']
+  });
+  document.addEventListener('scroll', scheduleKnobAvoidance, true);
   applyPrefs(ui.prefs, { force: true });
   fetch('/api/prefs')
     .then((r) => (r.ok ? r.json() : null))
