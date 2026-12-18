@@ -760,6 +760,22 @@
 
   let worldTexture = null;
   let mapDrag = null;
+  let mapRedrawPending = false;
+  let mapLandRings = null;
+  let mapLandLoading = false;
+  const mapRegionData = {};
+  const mapRegionLoading = {};
+
+  const MAP_MAX_ZOOM = 120;
+  const MAP_DETAIL_ZOOM = 3.0;
+  const MAP_REGIONS = {
+    'north-america': { lon: [-170, -50], lat: [5, 78] },
+    'south-america': { lon: [-90, -30], lat: [-60, 15] },
+    'europe': { lon: [-25, 45], lat: [30, 72] },
+    'africa': { lon: [-20, 55], lat: [-36, 38] },
+    'asia': { lon: [25, 180], lat: [-12, 80] },
+    'oceania': { lon: [110, 180], lat: [-50, 5] },
+  };
 
   function nodeHasPosition(n) {
     if (!n || n.latitude === null || n.latitude === undefined || n.longitude === null || n.longitude === undefined) return false;
@@ -840,7 +856,7 @@
     cw = cw || els.mapCanvas.clientWidth || 1;
     ch = ch || els.mapCanvas.clientHeight || 1;
     const base = Math.min(cw / 2, ch);
-    cam.zoom = clamp(Number(cam.zoom) || 1, 1, 24);
+    cam.zoom = clamp(Number(cam.zoom) || 1, 1, MAP_MAX_ZOOM);
     cam.cx = ((Number(cam.cx) || 0) % 2 + 2) % 2;
     const scale = base * cam.zoom;
     const halfH = (ch / 2) / scale;
@@ -884,7 +900,7 @@
     const cx = (minX + maxX) / 2;
     const cy = (minY + maxY) / 2;
     const scaleFit = Math.min(cw * 0.82 / spanX, ch * 0.78 / spanY);
-    ui.mapCam = { cx, cy, zoom: clamp(scaleFit / base, 1, 24) };
+    ui.mapCam = { cx, cy, zoom: clamp(scaleFit / base, 1, MAP_MAX_ZOOM) };
     clampMapCam(cw, ch);
     renderMap();
   }
@@ -905,6 +921,186 @@
     return best;
   }
 
+  function prepareMapPaths(raw) {
+    const out = [];
+    if (!Array.isArray(raw)) return out;
+    for (let i = 0; i < raw.length; i++) {
+      const line = raw[i];
+      if (!line || line.length < 2) continue;
+      const pts = new Float32Array(line.length * 2);
+      let minx = Infinity;
+      let maxx = -Infinity;
+      let miny = Infinity;
+      let maxy = -Infinity;
+      for (let j = 0; j < line.length; j++) {
+        const wx = (Number(line[j][0]) + 180) / 360 * 2;
+        const wy = (90 - Number(line[j][1])) / 180;
+        pts[j * 2] = wx;
+        pts[j * 2 + 1] = wy;
+        if (wx < minx) minx = wx;
+        if (wx > maxx) maxx = wx;
+        if (wy < miny) miny = wy;
+        if (wy > maxy) maxy = wy;
+      }
+      out.push({ pts, minx, maxx, miny, maxy });
+    }
+    return out;
+  }
+
+  function loadMapLand() {
+    if (mapLandRings || mapLandLoading) return;
+    mapLandLoading = true;
+    fetch('/map/land.json')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((raw) => {
+        mapLandLoading = false;
+        if (!raw) return;
+        mapLandRings = prepareMapPaths(raw);
+        if (ui.mapOpen) renderMap();
+      })
+      .catch(() => { mapLandLoading = false; });
+  }
+
+  function loadMapRegion(key) {
+    if (mapRegionData[key] || mapRegionLoading[key]) return;
+    mapRegionLoading[key] = true;
+    fetch('/map/region-' + key + '.json')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((raw) => {
+        mapRegionLoading[key] = false;
+        if (!raw) return;
+        mapRegionData[key] = {
+          states: prepareMapPaths(raw.states),
+          major: prepareMapPaths(raw.major),
+          minor: prepareMapPaths(raw.minor),
+        };
+        if (ui.mapOpen) renderMap();
+      })
+      .catch(() => { mapRegionLoading[key] = false; });
+  }
+
+  function viewWorldBounds(cw, ch, cam, scale) {
+    const halfW = (cw / 2) / scale;
+    const halfH = (ch / 2) / scale;
+    return { minX: cam.cx - halfW, maxX: cam.cx + halfW, minY: cam.cy - halfH, maxY: cam.cy + halfH };
+  }
+
+  function ensureMapDetail(vb) {
+    const zoom = ui.mapCam ? ui.mapCam.zoom : 1;
+    if (zoom < MAP_DETAIL_ZOOM) return;
+    loadMapLand();
+    const latA = 90 - vb.minY * 180;
+    const latB = 90 - vb.maxY * 180;
+    const latMin = Math.min(latA, latB);
+    const latMax = Math.max(latA, latB);
+    const lonMin = vb.minX * 180 - 180;
+    const lonMax = vb.maxX * 180 - 180;
+    for (const key in MAP_REGIONS) {
+      const r = MAP_REGIONS[key];
+      if (latMax < r.lat[0] || latMin > r.lat[1]) continue;
+      let hit = false;
+      for (let k = -1; k <= 1; k++) {
+        const a = r.lon[0] + k * 360;
+        const b = r.lon[1] + k * 360;
+        if (b >= lonMin && a <= lonMax) { hit = true; break; }
+      }
+      if (hit) loadMapRegion(key);
+    }
+  }
+
+  function mapWrapShifts(vb) {
+    const shifts = [0];
+    if (vb.minX < 0) shifts.push(2);
+    if (vb.maxX > 2) shifts.push(-2);
+    return shifts;
+  }
+
+  function drawDetailLand(ctx, cw, ch, cam, scale, vb) {
+    const tx = cw / 2 - cam.cx * scale;
+    const ty = ch / 2 - cam.cy * scale;
+    const shifts = mapWrapShifts(vb);
+    for (let si = 0; si < shifts.length; si++) {
+      const shift = shifts[si];
+      ctx.save();
+      ctx.translate(tx + shift * scale, ty);
+      ctx.scale(scale, scale);
+      ctx.beginPath();
+      let any = false;
+      for (let i = 0; i < mapLandRings.length; i++) {
+        const r = mapLandRings[i];
+        if (r.maxx + shift < vb.minX || r.minx + shift > vb.maxX || r.maxy < vb.minY || r.miny > vb.maxY) continue;
+        const pts = r.pts;
+        ctx.moveTo(pts[0], pts[1]);
+        for (let j = 2; j < pts.length; j += 2) ctx.lineTo(pts[j], pts[j + 1]);
+        ctx.closePath();
+        any = true;
+      }
+      if (any) {
+        ctx.fillStyle = '#12231c';
+        ctx.fill('evenodd');
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = '#2f4d40';
+        ctx.lineWidth = 0.9 / scale;
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+  }
+
+  function drawDetailLayer(ctx, layer, style, cw, ch, cam, scale, vb) {
+    const tx = cw / 2 - cam.cx * scale;
+    const ty = ch / 2 - cam.cy * scale;
+    const shifts = mapWrapShifts(vb);
+    for (let si = 0; si < shifts.length; si++) {
+      const shift = shifts[si];
+      ctx.save();
+      ctx.translate(tx + shift * scale, ty);
+      ctx.scale(scale, scale);
+      ctx.beginPath();
+      let any = false;
+      for (const key in mapRegionData) {
+        const pack = mapRegionData[key];
+        const lines = pack && pack[layer];
+        if (!lines || !lines.length) continue;
+        const r = MAP_REGIONS[key];
+        // Coarse region reject against the viewport for this wrap copy.
+        if (r) {
+          const rx0 = (r.lon[0] + 180) / 360 * 2 + shift;
+          const rx1 = (r.lon[1] + 180) / 360 * 2 + shift;
+          const ry0 = (90 - r.lat[1]) / 180;
+          const ry1 = (90 - r.lat[0]) / 180;
+          if (rx1 < vb.minX || rx0 > vb.maxX || ry1 < vb.minY || ry0 > vb.maxY) continue;
+        }
+        for (let i = 0; i < lines.length; i++) {
+          const ln = lines[i];
+          if (ln.maxx + shift < vb.minX || ln.minx + shift > vb.maxX || ln.maxy < vb.minY || ln.miny > vb.maxY) continue;
+          const pts = ln.pts;
+          ctx.moveTo(pts[0], pts[1]);
+          for (let j = 2; j < pts.length; j += 2) ctx.lineTo(pts[j], pts[j + 1]);
+          any = true;
+        }
+      }
+      if (any) {
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.lineWidth = style.width / scale;
+        ctx.strokeStyle = style.color;
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+  }
+
+  function requestMapRedraw() {
+    if (mapRedrawPending) return;
+    mapRedrawPending = true;
+    const raf = window.requestAnimationFrame || ((cb) => setTimeout(cb, 16));
+    raf(() => {
+      mapRedrawPending = false;
+      if (ui.mapOpen) renderMap();
+    });
+  }
+
   function renderMap() {
     if (!ui.mapOpen) return;
     const m = setupMapCanvas();
@@ -921,44 +1117,61 @@
     ctx.fillStyle = '#08120f';
     ctx.fillRect(0, 0, cw, ch);
 
-    // Graticule
+    const vb = viewWorldBounds(cw, ch, cam, scale);
+    ensureMapDetail(vb);
+
+    // Graticule (gets finer as the user zooms in)
+    let grateStep = 30;
+    if (cam.zoom >= 60) grateStep = 1;
+    else if (cam.zoom >= 20) grateStep = 5;
+    else if (cam.zoom >= 6) grateStep = 10;
     ctx.lineWidth = 1;
-    ctx.strokeStyle = 'rgba(78,116,104,0.20)';
     for (const shift of [-2, 0, 2]) {
-      for (let lon = -180; lon < 180; lon += 30) {
+      for (let lon = -180; lon < 180; lon += grateStep) {
         const wx = (lon + 180) / 360 * 2 + shift;
         const sx = cw / 2 + (wx - cam.cx) * scale;
         if (sx < -1 || sx > cw + 1) continue;
+        ctx.strokeStyle = lon === 0 ? 'rgba(100,148,131,0.28)' : 'rgba(78,116,104,0.16)';
         ctx.beginPath();
         ctx.moveTo(sx, 0);
         ctx.lineTo(sx, ch);
         ctx.stroke();
       }
     }
-    for (let lat = -60; lat <= 60; lat += 30) {
+    for (let lat = -90 + grateStep; lat < 90; lat += grateStep) {
       const wy = (90 - lat) / 180;
       const sy = ch / 2 + (wy - cam.cy) * scale;
       if (sy < -1 || sy > ch + 1) continue;
-      ctx.strokeStyle = lat === 0 ? 'rgba(110,160,142,0.34)' : 'rgba(78,116,104,0.20)';
+      ctx.strokeStyle = lat === 0 ? 'rgba(110,160,142,0.34)' : 'rgba(78,116,104,0.16)';
       ctx.beginPath();
       ctx.moveTo(0, sy);
       ctx.lineTo(cw, sy);
       ctx.stroke();
     }
 
-    // Land texture (wrapped horizontally)
-    const tex = buildWorldTexture();
-    const left = cw / 2 - cam.cx * scale;
-    const top = ch / 2 - cam.cy * scale;
-    const worldW = 2 * scale;
-    const worldH = scale;
-    if (tex) {
-      for (let k = -2; k <= 2; k++) {
-        const tx = left + k * worldW;
-        if (tx > cw || tx + worldW < 0) continue;
-        ctx.drawImage(tex, tx, top, worldW, worldH);
+    // Land: high-detail vector coastlines when zoomed in, cached 110m texture otherwise.
+    ctx.lineJoin = 'round';
+    if (cam.zoom >= MAP_DETAIL_ZOOM && mapLandRings) {
+      drawDetailLand(ctx, cw, ch, cam, scale, vb);
+    } else {
+      const tex = buildWorldTexture();
+      const left = cw / 2 - cam.cx * scale;
+      const top = ch / 2 - cam.cy * scale;
+      const worldW = 2 * scale;
+      const worldH = scale;
+      if (tex) {
+        for (let k = -2; k <= 2; k++) {
+          const tx = left + k * worldW;
+          if (tx > cw || tx + worldW < 0) continue;
+          ctx.drawImage(tex, tx, top, worldW, worldH);
+        }
       }
     }
+
+    // Regional vector layers: state/province borders and main roads.
+    if (cam.zoom >= 3.0) drawDetailLayer(ctx, 'states', { width: 0.95, color: 'rgba(122,158,143,0.42)' }, cw, ch, cam, scale, vb);
+    if (cam.zoom >= 4.0) drawDetailLayer(ctx, 'major', { width: 1.35, color: 'rgba(205,158,89,0.68)' }, cw, ch, cam, scale, vb);
+    if (cam.zoom >= 8.0) drawDetailLayer(ctx, 'minor', { width: 0.9, color: 'rgba(150,122,80,0.45)' }, cw, ch, cam, scale, vb);
 
     // Markers
     const located = nodesForDisplay().filter(nodeHasPosition);
@@ -1051,7 +1264,7 @@
 
   function zoomMap(factor) {
     if (!ui.mapCam) return;
-    ui.mapCam.zoom = clamp(ui.mapCam.zoom * factor, 1, 24);
+    ui.mapCam.zoom = clamp(ui.mapCam.zoom * factor, 1, MAP_MAX_ZOOM);
     clampMapCam();
     renderMap();
   }
@@ -2804,7 +3017,7 @@
         ui.mapCam.cx = mapDrag.camx - dx / scale;
         ui.mapCam.cy = mapDrag.camy - dy / scale;
         clampMapCam(cw, ch);
-        renderMap();
+        requestMapRedraw();
       }
       e.preventDefault();
     });

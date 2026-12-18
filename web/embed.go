@@ -3,7 +3,7 @@ package web
 
 import "embed"
 
-// FS holds index.html, app.js, world.js, and style.css.
+// FS holds index.html, app.js, world.js, style.css, and offline map detail.
 //
-//go:embed index.html app.js world.js style.css
+//go:embed index.html app.js world.js style.css map/*.json
 var FS embed.FS

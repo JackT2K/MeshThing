@@ -347,13 +347,19 @@ composer, and the on-screen QWERTY/numeric keyboard.
   3 days, 7 days, 30 days), **Direct nodes only**, and **Hide MQTT nodes**.
   The local node stays pinned first and the toolbar shows filtered/total counts;
   sort and filters are persisted in preferences. The **Map** button opens an
-  offline world map (embedded Natural Earth 1:110m land outlines, no internet
-  or tiles required): located nodes are drawn as coloured markers (local node
+  offline world map (embedded Natural Earth data, no internet or tiles
+  required): a 1:110m land texture for the world overview, with 1:10m land
+  coastlines, 1:10m state/province borders and 1:10m main roads (major
+  highways plus secondary/road lines) loaded on demand as regional detail
+  layers (North America, South America, Europe, Africa, Asia, Oceania) when
+  zoomed in. Zoom is deep (up to 120×, city/metro scale) with adaptive
+  lat/lon grid lines. Located nodes are drawn as coloured markers (local node
   highlighted) with short-name labels, auto-fitted to the filtered nodes.
   Drag to pan, use −/+/Fit, turn the rotary knob or mouse wheel to zoom;
   tapping a marker (or pressing the knob near one) opens the full node
   detail/tools panel. Filters apply to the map and hidden-by-filter counts
-  are shown in the footer. The roster is **virtualized**
+  are shown in the footer. Map detail layers are generated reproducibly by
+  `scripts/make_map_data.py`. The roster is **virtualized**
   (only the visible ~10 rows are in the DOM, with a cheap signature check so
   unchanged telemetry does not trigger rebuilds), which keeps 200+ node
   meshes smooth on the Car Thing's S905D2/Chromium 69.
@@ -441,10 +447,10 @@ It listens on `127.0.0.1` by default; do not expose it to untrusted networks
 ## Prebuilt custom image (Thing Labs 8.9.2 base)
 
 A ready-to-flash image is attached to the
-[v1.5.1 release](https://github.com/JackT2K/MeshThing/releases/tag/v1.5.1):
+[v1.6.0 release](https://github.com/JackT2K/MeshThing/releases/tag/v1.6.0):
 
-- [MeshThing-CarThing-ThingLabs-8.9.2.zip](https://github.com/JackT2K/MeshThing/releases/download/v1.5.1/MeshThing-CarThing-ThingLabs-8.9.2.zip)
-- [SHA-256 checksum](https://github.com/JackT2K/MeshThing/releases/download/v1.5.1/MeshThing-CarThing-ThingLabs-8.9.2.zip.sha256)
+- [MeshThing-CarThing-ThingLabs-8.9.2.zip](https://github.com/JackT2K/MeshThing/releases/download/v1.6.0/MeshThing-CarThing-ThingLabs-8.9.2.zip)
+- [SHA-256 checksum](https://github.com/JackT2K/MeshThing/releases/download/v1.6.0/MeshThing-CarThing-ThingLabs-8.9.2.zip.sha256)
 
 For easy setup, `scripts/build-custom-image.sh` builds a ready-to-flash restore
 zip from the Thing Labs 8.9.2 firmware image, with MeshThing baked in and a
@@ -624,6 +630,10 @@ Covered:
   parsing, thermal sensor reading and missing-proc tolerance.
 - `internal/app` also covers live storage partition reporting for the
   MeshThing data directory.
+- Map detail assets (`web/map/`, `web/world.js`) are generated from Natural
+  Earth data by `scripts/make_map_data.py`: 10m land simplified to ~0.04°,
+  10m admin-1 borders and 10m main roads simplified to ~0.02°, split into six
+  regional JSON files fetched on demand when the map is zoomed in.
 - `internal/mesh` also covers rolling history persistence across restarts,
   corrupt-file tolerance, `ClearHistory` wiping RAM + disk, node settings
   schema and admin passkey/set_config handshake + validation, node clock
@@ -636,7 +646,8 @@ Covered:
   endpoints.
 - UI is also checked against headless Chromium for custom picker controls
   (clock/timezone/knob/text size), node roster sort/filter modes (heard window,
-  direct-only, hide MQTT, persistence), offline node map (auto-fit, zoom, pan,
+  direct-only, hide MQTT, persistence), offline node map (auto-fit, deep zoom
+  to 120×, pan, knob/wheel zoom, regional land/state/road detail loading,
   marker tap → node detail, filters, list toggle), system stats and storage
   rows, unread badges + banners and history reload without false unread, node
   detail + tool buttons, channel editor and key generation, node settings
@@ -727,7 +738,8 @@ tooling and open-source projects. Full attribution — including Thing Labs,
 Bishop Dynamics / `superbird-tool`, `pyamlboot`, Terbium, the Meshtastic
 project and protobufs, Spotify Car Thing, Buildroot and the stock image's
 bundled open-source components, plus the Natural Earth public-domain map data
-used by the offline node map — is in [CREDITS.md](CREDITS.md), which is also
+(1:110m/1:10m land, 1:10m admin-1 borders and 1:10m roads) used by the offline
+node map — is in [CREDITS.md](CREDITS.md), which is also
 included inside the custom image at `/usr/share/meshthing/CREDITS.md`.
 
 ---
