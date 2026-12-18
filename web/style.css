@@ -992,8 +992,18 @@ input[type="range"]:disabled::-webkit-slider-thumb { background: #7d938d; cursor
 .node-detail-title { flex: 1; min-width: 0; }
 .node-detail-title .node-name { font-size: 16px; }
 .node-detail-title .node-id { margin-left: 0; margin-top: 2px; display: block; }
-.node-detail-actions { margin-top: 10px; }
-.node-detail-actions .btn { margin-bottom: 6px; }
+.node-detail-actions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin-top: 10px;
+}
+.node-detail-actions .btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0 8px 6px 0;
+}
+.node-detail-actions .btn:nth-child(3n) { margin-right: 0; }
 .node-detail-section { margin-top: 10px; }
 .node-detail-section h4 {
   margin: 0 0 4px;

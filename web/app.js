@@ -76,6 +76,7 @@
     nodeIdx: 0,
     nodeSig: '',
     nodeRenderedIdx: -1,
+    nodesWindowKey: '',
     nodesScrollPending: false,
     radioSel: 0,
     extraDmPeers: new Set(),
@@ -789,9 +790,9 @@
   // Only the visible window of the (often 200+ entry) node roster is in the
   // DOM. This keeps scrolling and knob navigation fast on the Car Thing's
   // Chromium 69 / S905D2.
-  function renderNodesWindow() {
+  function renderNodesWindow(force) {
     const nodes = nodesForDisplay();
-    if (!nodes.length) return;
+    if (!nodes.length) { ui.nodesWindowKey = ''; return; }
     const el = els.nodesList;
     const padTop = 8;
     const scrollTop = el.scrollTop;
@@ -799,6 +800,9 @@
     const first = clamp(Math.floor((scrollTop - padTop) / NODE_ROW_H) - 2, 0, Math.max(0, nodes.length - 1));
     const count = Math.ceil(viewH / NODE_ROW_H) + 5;
     const last = Math.min(nodes.length, first + count);
+    const key = ui.nodeSig + '|' + first + '|' + last;
+    if (!force && key === ui.nodesWindowKey) return;
+    ui.nodesWindowKey = key;
     const rows = [];
     for (let i = first; i < last; i++) {
       rows.push(`<div class="v-row">${nodeRowHTML(nodes[i], i)}</div>`);
@@ -807,6 +811,7 @@
     const after = Math.max(0, (nodes.length - last) * NODE_ROW_H);
     el.innerHTML = `<div class="v-spacer" style="height:${before}px"></div>` + rows.join('') +
       `<div class="v-spacer" style="height:${after}px"></div>`;
+    applyKnobAvoidance();
   }
 
   function renderNodesView() {
@@ -838,6 +843,7 @@
       els.nodesList.innerHTML = `<div class="empty-state"><div class="big">✦</div>${msg}</div>`;
       ui.nodeSig = '';
       ui.nodeRenderedIdx = -1;
+      ui.nodesWindowKey = '';
       return;
     }
     ui.nodeIdx = clamp(ui.nodeIdx, 0, nodes.length - 1);
@@ -847,7 +853,7 @@
     ui.nodeSig = sig;
     ui.nodeRenderedIdx = ui.nodeIdx;
     if (changed) ensureNodeVisible(nodes);
-    renderNodesWindow();
+    renderNodesWindow(true);
   }
 
   /* ---------------- node map ---------------- */
@@ -3213,7 +3219,7 @@
     const raf = window.requestAnimationFrame || ((cb) => setTimeout(cb, 50));
     raf(() => {
       ui.nodesScrollPending = false;
-      if (ui.tab === 'nodes') renderNodesWindow();
+      if (ui.tab === 'nodes') renderNodesWindow(false);
     });
   }, { passive: true });
 
