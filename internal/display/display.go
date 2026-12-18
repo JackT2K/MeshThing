@@ -123,6 +123,10 @@ func New(settingsPath string, log *slog.Logger) *Manager {
 			m.currentRaw = raw
 		}
 	}
+	// Recover if the previous run exited while the panel was asleep (raw 0).
+	if m.supported && m.currentRaw == 0 {
+		m.restoreBrightnessLocked()
+	}
 	return m
 }
 
@@ -447,15 +451,15 @@ func (m *Manager) writeBlPowerLocked(off bool) bool {
 }
 
 func (m *Manager) setPanelOffLocked() {
-	// The aml-bl controller is inverted: max_brightness is the dimmest/off
-	// level (0% duty). Its bl_power attribute accepts writes but does not
-	// actually blank the panel on the Car Thing, so drive brightness to max.
-	if m.powerPath != "" {
-		m.writeBlPowerLocked(false)
+	// aml_bl only runs its power-off sequence when the requested brightness is
+	// exactly 0 (bl_power is not honoured by this driver). Writing 0 clears
+	// BL_STATE_BL_ON and turns the backlight truly off; writing any non-zero
+	// level later runs bl_power_on again.
+	if err := os.WriteFile(m.brightnessPath(), []byte("0"), 0o644); err != nil {
+		slog.Warn("could not turn off backlight", "path", m.brightnessPath(), "err", err)
+		return
 	}
-	if m.writeBrightnessLocked(m.maxBrightness) {
-		m.currentRaw = m.maxBrightness
-	}
+	m.currentRaw = 0
 }
 
 func (m *Manager) setPanelOnLocked() {

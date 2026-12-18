@@ -290,20 +290,20 @@ func TestSetSleepPowersOffAndRestores(t *testing.T) {
 	if got := readBlPower(t, blDir); got != "0" {
 		t.Errorf("sleep bl_power = %q, want 0 (brightness handles off)", got)
 	}
-	// On the Car Thing's inverted aml-bl controller max brightness (255) is 0%.
-	if got := readBrightness(t, blDir); got != 255 {
-		t.Errorf("sleep raw = %d, want 255", got)
+	// aml_bl runs its real backlight power-off sequence only for raw 0.
+	if got := readBrightness(t, blDir); got != 0 {
+		t.Errorf("sleep raw = %d, want 0", got)
 	}
 	// Auto ticks and idle updates must not touch the powered-off panel.
 	m.Tick()
-	if got := readBrightness(t, blDir); got != 255 {
+	if got := readBrightness(t, blDir); got != 0 {
 		t.Errorf("asleep Tick changed brightness to %d", got)
 	}
 	info = m.SetIdle(true)
 	if info.Asleep != true || info.Idle {
 		t.Errorf("SetIdle while asleep changed state: %+v", info)
 	}
-	if got := readBrightness(t, blDir); got != 255 {
+	if got := readBrightness(t, blDir); got != 0 {
 		t.Errorf("SetIdle while asleep changed brightness to %d", got)
 	}
 	info = m.SetSleep(false)
@@ -350,8 +350,8 @@ func TestSetSleepFallbackWithoutBlPower(t *testing.T) {
 	if !info.Asleep || info.Current != 0 {
 		t.Errorf("fallback sleep info = %+v", info)
 	}
-	if got := readBrightness(t, blDir); got != 255 {
-		t.Errorf("fallback sleep raw = %d, want 255", got)
+	if got := readBrightness(t, blDir); got != 0 {
+		t.Errorf("fallback sleep raw = %d, want 0", got)
 	}
 	info = m.SetSleep(false)
 	if info.Asleep || info.Current != 60 {
