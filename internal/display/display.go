@@ -447,12 +447,14 @@ func (m *Manager) writeBlPowerLocked(off bool) bool {
 }
 
 func (m *Manager) setPanelOffLocked() {
-	if m.writeBlPowerLocked(true) {
-		return
+	// The aml-bl controller is inverted: max_brightness is the dimmest/off
+	// level (0% duty). Its bl_power attribute accepts writes but does not
+	// actually blank the panel on the Car Thing, so drive brightness to max.
+	if m.powerPath != "" {
+		m.writeBlPowerLocked(false)
 	}
-	// Fallback for backlight drivers without bl_power: try raw 0.
-	if err := os.WriteFile(m.brightnessPath(), []byte("0"), 0o644); err != nil {
-		slog.Warn("could not turn off backlight", "path", m.brightnessPath(), "err", err)
+	if m.writeBrightnessLocked(m.maxBrightness) {
+		m.currentRaw = m.maxBrightness
 	}
 }
 
