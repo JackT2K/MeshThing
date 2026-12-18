@@ -26,6 +26,10 @@ runs a Chromium kiosk UI.
 | --- | --- |
 | ![Nodes scrolling with dynamic knob-safe layout](docs/screenshots/nodes-scroll.gif) | ![Settings scrolling with dynamic knob-safe layout](docs/screenshots/settings-scroll.gif) |
 
+**Wheel-click typing** (mock data): rotate the rotary knob to walk the focus highlight across the on-screen keyboard, press the knob to type each letter, then move to Send.
+
+![Wheel-click typing on the on-screen keyboard](docs/screenshots/keyboard-typing.gif)
+
 > **Status.** The daemon, protocol client, BLE transport, HTTP/SSE API and
 > kiosk UI are implemented and covered by automated tests (including the race
 > detector and a headless‑Chromium UI smoke test against the built‑in mock
