@@ -131,6 +131,13 @@
 
   const ESC_MAP = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
   const esc = (s) => String(s === undefined || s === null ? '' : s).replace(/[&<>"']/g, (c) => ESC_MAP[c]);
+
+  // Wrap emoji sequences in a span so they use Noto Color Emoji without
+  // changing the metrics/fallback of surrounding text.
+  const EMOJI_SEQ = /([\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{2300}-\u{23FF}\u{FE0F}\u{200D}\u{20E3}]+)/gu;
+  function emojiHTML(text) {
+    return esc(text).replace(EMOJI_SEQ, '<span class="emoji-glyph">$1</span>');
+  }
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
   const encoder = new TextEncoder();
   const byteLen = (s) => encoder.encode(s || '').length;
@@ -656,7 +663,7 @@
           ${unread ? `<span class="thread-badge">${unread > 99 ? '99+' : unread}</span>` : ''}
           <span class="thread-time">${t.last ? esc(fmtTime(t.last.time)) : ''}</span>
         </div>
-        <div class="thread-prev">${esc(threadPreview(t))}</div>
+        <div class="thread-prev">${emojiHTML(threadPreview(t))}</div>
       </div>`;
     }).join('');
     els.threads.innerHTML = html;
@@ -675,7 +682,7 @@
       parts.push(`<span class="status ${esc(m.status || 'sent')}">${esc(statusLabel(m))}</span>`);
     }
     const meta = ui.prefs.show_metadata !== false ? `<div class="meta">${parts.join(' · ')}</div>` : '';
-    return `<div class="msg ${mine ? 'out' : 'in'}">${who}<div class="txt">${esc(m.text)}</div>${meta}</div>`;
+    return `<div class="msg ${mine ? 'out' : 'in'}">${who}<div class="txt">${emojiHTML(m.text)}</div>${meta}</div>`;
   }
 
   function renderThreadPane(threads) {
@@ -726,7 +733,8 @@
     let placeholder = 'Message…';
     if (!ready) placeholder = 'Radio not ready…';
     else if (thread) placeholder = thread.kind === 'channel' ? `Message #${thread.title}` : `Message @${thread.title}`;
-    els.composerBox.textContent = draft || placeholder;
+    if (draft) els.composerBox.innerHTML = emojiHTML(draft);
+    else els.composerBox.textContent = placeholder;
     els.composerBox.classList.toggle('placeholder', !draft);
     const bytes = byteLen(draft);
     const max = state.max_message_bytes || 233;
@@ -2097,7 +2105,8 @@
     const over = kb.target === 'composer' && bytes > max;
     const placeholder = kb.target === 'composer' ? 'Type a message…' :
       (kb.target === 'field' ? (kb.numeric ? 'Enter a number…' : 'Type here…') : '');
-    els.kbDraft.textContent = draft || placeholder;
+    if (draft) els.kbDraft.innerHTML = emojiHTML(draft);
+    else els.kbDraft.textContent = placeholder;
     els.kbDraft.classList.toggle('placeholder', !draft);
     els.kbAction.textContent = kb.target === 'composer' ? 'Send' : 'Done';
     els.kbAction.classList.toggle('disabled', kb.target === 'composer' && (!draft.trim() || over));

@@ -352,7 +352,9 @@ composer, and the on-screen QWERTY/numeric keyboard.
   uppercases the next letter; pressing Shift twice enables **Caps Lock**
   (`CAPS` highlighted), and a third press clears it. The smiley key opens a
   32-emoji color grid (with ABC and backspace) that works by touch or rotary
-  knob; emoji backspace removes the whole emoji. With the keyboard open the
+  knob; emoji backspace removes the whole emoji. Emojis render in color via
+  Noto Color Emoji in the draft, thread previews, and sent/received message
+  bubbles, while surrounding text keeps the normal UI font. With the keyboard open the
   rotary wheel walks the keys in reading order — left-to-right across a row,
   then onto the next row (reversing the wheel walks backwards; pressing the
   knob types the highlighted key).
@@ -475,10 +477,10 @@ It listens on `127.0.0.1` by default; do not expose it to untrusted networks
 ## Prebuilt custom image (Thing Labs 8.9.2 base)
 
 A ready-to-flash image is attached to the
-[v1.8.4 release](https://github.com/JackT2K/MeshThing/releases/tag/v1.8.4):
+[v1.8.5 release](https://github.com/JackT2K/MeshThing/releases/tag/v1.8.5):
 
-- [MeshThing-CarThing-ThingLabs-8.9.2.zip](https://github.com/JackT2K/MeshThing/releases/download/v1.8.4/MeshThing-CarThing-ThingLabs-8.9.2.zip)
-- [SHA-256 checksum](https://github.com/JackT2K/MeshThing/releases/download/v1.8.4/MeshThing-CarThing-ThingLabs-8.9.2.zip.sha256)
+- [MeshThing-CarThing-ThingLabs-8.9.2.zip](https://github.com/JackT2K/MeshThing/releases/download/v1.8.5/MeshThing-CarThing-ThingLabs-8.9.2.zip)
+- [SHA-256 checksum](https://github.com/JackT2K/MeshThing/releases/download/v1.8.5/MeshThing-CarThing-ThingLabs-8.9.2.zip.sha256)
 
 For easy setup, `scripts/build-custom-image.sh` builds a ready-to-flash restore
 zip from the Thing Labs 8.9.2 firmware image, with MeshThing baked in and a
