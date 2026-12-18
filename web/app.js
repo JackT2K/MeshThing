@@ -2037,29 +2037,39 @@
       ['q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p'],
       ['a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l'],
       ['shift', 'z', 'x', 'c', 'v', 'b', 'n', 'm', 'back'],
-      ['123', 'comma', 'space', 'dot', 'send'],
+      ['123', 'emoji', 'comma', 'space', 'dot', 'send'],
     ],
     num: [
       ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'],
       ['-', '_', '=', '+', '/', ':', ';', '(', ')'],
       ['@', '#', '$', '%', '&', '*', '?', '!', 'back'],
-      ['abc', 'comma', 'space', 'dot', 'send'],
+      ['abc', 'emoji', 'comma', 'space', 'dot', 'send'],
     ],
   };
+
+  const KB_EMOJI_ROWS = [
+    ['😀', '😂', '🙂', '😊', '😍', '😎', '🤔', '😢'],
+    ['😭', '😡', '👍', '👎', '👌', '🙏', '👋', '💪'],
+    ['💖', '🔥', '🎉', '✅', '❌', '🚨', '🚗', '📍'],
+    ['🔋', '⚡', '🌙', '⭐', '🌞', '📡', 'emoji-abc', 'back'],
+  ];
 
   function currentKbRows() {
     const kb = ui.kb;
     if (!kb) return [];
+    if (kb.layer === 'emoji') return KB_EMOJI_ROWS;
     return KB_LAYOUTS[kb.layer] || KB_LAYOUTS.abc;
   }
 
   function keyLabel(k) {
-    if (k === 'shift') return '⇧';
+    if (k === 'shift') return ui.kb && ui.kb.shift === 2 ? 'CAPS' : '⇧';
     if (k === 'back') return '⌫';
     if (k === 'space') return 'space';
     if (k === 'send') return ui.kb && ui.kb.target === 'field' ? 'Done' : 'Send';
     if (k === 'comma') return ',';
     if (k === 'dot') return '.';
+    if (k === 'emoji') return '😀';
+    if (k === 'emoji-abc') return 'ABC';
     if (/^[a-z]$/.test(k)) return ui.kb && ui.kb.shift ? k.toUpperCase() : k;
     return k;
   }
@@ -2102,11 +2112,15 @@
     if (!kb.focus) kb.focus = { row: 0, col: 0 };
     kb.focus.row = clamp(kb.focus.row, 0, rows.length - 1);
     kb.focus.col = clamp(kb.focus.col, 0, rows[kb.focus.row].length - 1);
+    const emojiPanel = kb.layer === 'emoji';
     els.kbRows.innerHTML = rows.map((row, r) => `<div class="kb-row">${row.map((k, c) => {
       let cls = 'key';
+      const isEmojiChar = emojiPanel && k !== 'emoji-abc' && k !== 'back';
       if (k === 'space') cls += ' wide-space';
-      else if (k === 'shift' || k === 'back' || k === '123' || k === 'abc') cls += ' special';
-      if (k === 'shift' && kb.shift) cls += ' active';
+      else if (k === 'shift' || k === 'back' || k === '123' || k === 'abc' || k === 'emoji' || k === 'emoji-abc') cls += ' special';
+      if (isEmojiChar || k === 'emoji') cls += ' emoji';
+      if (k === 'shift' && kb.shift === 1) cls += ' active';
+      if (k === 'shift' && kb.shift === 2) cls += ' active caps';
       if (k === 'send') cls += ' accent';
       if (r === kb.focus.row && c === kb.focus.col) cls += ' focus';
       return `<button type="button" class="${cls}" data-key="${esc(k)}">${esc(keyLabel(k))}</button>`;
@@ -2123,7 +2137,7 @@
     if (target === 'composer') draft = ui.composerDraft || '';
     else if (target === 'addr') draft = ui.addrInput || '';
     else if (target === 'pin') draft = ui.pinInput || '';
-    ui.kb = { target, draft, layer: target === 'pin' ? 'num' : 'abc', shift: false, focus: { row: 0, col: 0 } };
+    ui.kb = { target, draft, layer: target === 'pin' ? 'num' : 'abc', shift: 0, focus: { row: 0, col: 0 } };
     try { el.focus({ preventScroll: true }); } catch { /* ignore */ }
     try { el.setSelectionRange(el.value.length, el.value.length); } catch { /* ignore */ }
     renderKeyboard();
@@ -2142,7 +2156,7 @@
       maxLen: opts.maxLen || 60,
       numeric: !!opts.numeric,
       layer: opts.layer || (opts.numeric ? 'num' : 'abc'),
-      shift: false,
+      shift: 0,
       focus: { row: 0, col: 0 },
       onDone: opts.onDone || null,
     };
@@ -2201,9 +2215,16 @@
   function pressKey(k) {
     const kb = ui.kb;
     if (!kb || !k) return;
-    if (k === 'shift') { kb.shift = !kb.shift; renderKeyboard(); return; }
-    if (k === '123') { kb.layer = 'num'; kb.shift = false; kb.focus = { row: 0, col: 0 }; renderKeyboard(); return; }
-    if (k === 'abc') { kb.layer = 'abc'; kb.shift = false; kb.focus = { row: 0, col: 0 }; renderKeyboard(); return; }
+    if (k === 'shift') {
+      // 0 = off, 1 = shift one letter, 2 = caps lock. Cycle off -> once -> caps -> off.
+      kb.shift = kb.shift === 2 ? 0 : (kb.shift === 1 ? 2 : 1);
+      renderKeyboard();
+      return;
+    }
+    if (k === '123') { kb.layer = 'num'; kb.shift = 0; kb.focus = { row: 0, col: 0 }; renderKeyboard(); return; }
+    if (k === 'abc') { kb.layer = 'abc'; kb.shift = 0; kb.focus = { row: 0, col: 0 }; renderKeyboard(); return; }
+    if (k === 'emoji') { kb.layer = 'emoji'; kb.shift = 0; kb.focus = { row: 0, col: 0 }; renderKeyboard(); return; }
+    if (k === 'emoji-abc') { kb.layer = 'abc'; kb.shift = 0; kb.focus = { row: 3, col: 1 }; renderKeyboard(); return; }
     if (k === 'back') {
       kb.draft = Array.from(kb.draft || '').slice(0, -1).join('');
       syncKbDraft();
@@ -2225,7 +2246,7 @@
     else if (kb.target === 'field' && kb.maxLen) draft = Array.from(draft).slice(0, kb.maxLen).join('');
     else if (draft.length > 400) draft = draft.slice(0, 400);
     kb.draft = draft;
-    if (/^[a-z]$/i.test(k)) kb.shift = false;
+    if (/^[a-z]$/.test(k) && kb.shift === 1) kb.shift = 0; // one-shot shift; caps stays on
     syncKbDraft();
     renderKeyboard();
   }

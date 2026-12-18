@@ -347,8 +347,12 @@ composer, and the on-screen QWERTY/numeric keyboard.
   `sending… → sent → ✓ delivered`, or `failed: <routing error>` / `no ack`.
 - **Sending** — channel broadcast or direct message (`want_ack` on DMs, sent on
   the primary channel as Meshtastic expects), 233-byte UTF-8 limit, byte
-  counter, on-screen keyboard (letters, Shift, digits/symbols, backspace,
-  comma/period/space) navigable by knob and by touch. With the keyboard open the
+  counter, on-screen keyboard (letters, digits/symbols, color emoji panel,
+  backspace, comma/period/space) navigable by knob and by touch. Shift once
+  uppercases the next letter; pressing Shift twice enables **Caps Lock**
+  (`CAPS` highlighted), and a third press clears it. The smiley key opens a
+  32-emoji color grid (with ABC and backspace) that works by touch or rotary
+  knob; emoji backspace removes the whole emoji. With the keyboard open the
   rotary wheel walks the keys in reading order — left-to-right across a row,
   then onto the next row (reversing the wheel walks backwards; pressing the
   knob types the highlighted key).
@@ -471,10 +475,10 @@ It listens on `127.0.0.1` by default; do not expose it to untrusted networks
 ## Prebuilt custom image (Thing Labs 8.9.2 base)
 
 A ready-to-flash image is attached to the
-[v1.8.3 release](https://github.com/JackT2K/MeshThing/releases/tag/v1.8.3):
+[v1.8.4 release](https://github.com/JackT2K/MeshThing/releases/tag/v1.8.4):
 
-- [MeshThing-CarThing-ThingLabs-8.9.2.zip](https://github.com/JackT2K/MeshThing/releases/download/v1.8.3/MeshThing-CarThing-ThingLabs-8.9.2.zip)
-- [SHA-256 checksum](https://github.com/JackT2K/MeshThing/releases/download/v1.8.3/MeshThing-CarThing-ThingLabs-8.9.2.zip.sha256)
+- [MeshThing-CarThing-ThingLabs-8.9.2.zip](https://github.com/JackT2K/MeshThing/releases/download/v1.8.4/MeshThing-CarThing-ThingLabs-8.9.2.zip)
+- [SHA-256 checksum](https://github.com/JackT2K/MeshThing/releases/download/v1.8.4/MeshThing-CarThing-ThingLabs-8.9.2.zip.sha256)
 
 For easy setup, `scripts/build-custom-image.sh` builds a ready-to-flash restore
 zip from the Thing Labs 8.9.2 firmware image, with MeshThing baked in and a
