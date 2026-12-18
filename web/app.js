@@ -223,10 +223,10 @@
   // upper-right of the 800x480 display. On each render/scroll, dynamically
   // move any control that would sit under the dial just far enough left.
   const KNOB_AVOID = { refH: 480, radius: 145, centerY: 132, centerX: 6, margin: 8 };
-  const KNOB_PROTECTED = 'button, input, select, textarea, a, [role="button"], .switch, .node, .thread, .scan-device, .composer-box, .me, .batt, .clock';
-  const KNOB_TARGETS = '.setting-row, .channel-row, .btn-row, .filter-options, .node-detail-actions, .node-detail-head, .nodes-toolbar, .map-toolbar, .modal-head, .picker-head, .picker-list, .kb-top, .scan-device, .node, .thread, .kv, .topbar';
+  const KNOB_PROTECTED = 'button, input, select, textarea, a, [role="button"], .switch, .thread, .scan-device, .composer-box, .me, .batt, .clock';
+  const KNOB_TARGETS = '.setting-row, .channel-row, .btn-row, .filter-options, .nodes-toolbar, .map-toolbar, .modal-head, .picker-head, .picker-list, .kb-top, .scan-device, .thread, .kv, .topbar';
   const KNOB_WRAP_TARGETS = '.btn-row, .filter-options';
-  const KNOB_BOX_TARGETS = '.node, .thread, .scan-device';
+  const KNOB_BOX_TARGETS = '.thread, .scan-device';
   const knobState = { frame: 0, shifted: [], base: new WeakMap() };
 
   function knobGeometry() {
@@ -270,7 +270,7 @@
     const els = document.querySelectorAll(KNOB_PROTECTED);
     for (let i = 0; i < els.length; i++) {
       const el = els[i];
-      if (el.closest('.hidden')) continue;
+      if (el.closest('.hidden') || el.closest('.node-detail') || el.closest('.node')) continue;
       const st = getComputedStyle(el);
       if (st.display === 'none' || st.visibility === 'hidden' || Number(st.opacity) === 0) continue;
       const r = el.getBoundingClientRect();
@@ -309,6 +309,7 @@
   }
 
   function updateKnobSafeArea() {
+    if (document.body) document.body.classList.toggle('knob-layout', !!knobGeometry());
     scheduleKnobAvoidance();
   }
 
