@@ -371,8 +371,10 @@ composer, and the on-screen QWERTY/numeric keyboard.
     stack).
   - **System & Maintenance** — version, mode, uptime, adapter link, clock
     sync (from live node packet `rx_time`; stale queued packets never move the
-    clock backwards), saved node, history count, live **CPU**, **RAM**,
-    load average and thermal temperature, free storage, backlight info;
+    clock backwards), saved node, history count + history file size, live
+    **CPU**, **RAM**, load average, thermal temperature, per-filesystem
+    **storage used/free** (MeshThing data, the writable data partition, and
+    system root), and backlight info;
     two-tap-confirmed **Forget node** (clears saved address/PIN, disconnects,
     removes the BlueZ bond), **Clear history** (also resets local unread
     state), **Restart Bluetooth** (power-cycles `hci0` with LE on / Secure
@@ -428,10 +430,10 @@ It listens on `127.0.0.1` by default; do not expose it to untrusted networks
 ## Prebuilt custom image (Thing Labs 8.9.2 base)
 
 A ready-to-flash image is attached to the
-[v1.4.1 release](https://github.com/JackT2K/MeshThing/releases/tag/v1.4.1):
+[v1.4.2 release](https://github.com/JackT2K/MeshThing/releases/tag/v1.4.2):
 
-- [MeshThing-CarThing-ThingLabs-8.9.2.zip](https://github.com/JackT2K/MeshThing/releases/download/v1.4.1/MeshThing-CarThing-ThingLabs-8.9.2.zip)
-- [SHA-256 checksum](https://github.com/JackT2K/MeshThing/releases/download/v1.4.1/MeshThing-CarThing-ThingLabs-8.9.2.zip.sha256)
+- [MeshThing-CarThing-ThingLabs-8.9.2.zip](https://github.com/JackT2K/MeshThing/releases/download/v1.4.2/MeshThing-CarThing-ThingLabs-8.9.2.zip)
+- [SHA-256 checksum](https://github.com/JackT2K/MeshThing/releases/download/v1.4.2/MeshThing-CarThing-ThingLabs-8.9.2.zip.sha256)
 
 For easy setup, `scripts/build-custom-image.sh` builds a ready-to-flash restore
 zip from the Thing Labs 8.9.2 firmware image, with MeshThing baked in and a
@@ -470,7 +472,11 @@ Persistent state lives on the device's settings/data partitions:
 `/var/lib/meshthing/state.json` (saved node address/PIN),
 `/var/lib/meshthing/messages.json` (rolling message log),
 `/var/lib/meshthing/settings.json` (brightness / auto brightness) and
-`/var/lib/meshthing/prefs.json` (UI preferences). The image
+`/var/lib/meshthing/prefs.json` (UI preferences). On the Car Thing
+`/var/lib/meshthing` is on the 240 MB `/dev/settings` partition while
+`/dev/data` (2 GB, mounted at `/var` and `/home`) holds logs/cache and has
+about 1.8 GB free; the Settings page reports live used/free space for both
+(plus the system rootfs) and for the history file. The image
 ships with no saved node, so on first boot the UI opens the **Radio** tab and
 starts scanning automatically; pick your node, enter the PIN shown on it, and
 connect. Warm reboots are recovered automatically by the launcher (GPIO493
@@ -605,6 +611,8 @@ Covered:
   convergence, idle dim/restore, reset defaults, unsupported-display behavior.
 - `internal/sysinfo` — `/proc/stat` CPU delta calculation, memory and load
   parsing, thermal sensor reading and missing-proc tolerance.
+- `internal/app` also covers live storage partition reporting for the
+  MeshThing data directory.
 - `internal/mesh` also covers rolling history persistence across restarts,
   corrupt-file tolerance, `ClearHistory` wiping RAM + disk, node settings
   schema and admin passkey/set_config handshake + validation, node clock
@@ -696,6 +704,18 @@ Not covered by automated tests: real BlueZ D‑Bus calls and real evdev devices
 | Knob does nothing | run `meshthing --input-probe`; add `--input-map` overrides; or use touch |
 | Knob moves selection twice | run with `--input-grab` (default in the systemd unit) |
 | `sending…` sticks / `no ack` | DM ACKs need the destination node to be reachable; the radio might still deliver the message — check `no ack` vs `failed` |
+
+---
+
+## Credits & attribution
+
+MeshThing is an independent community project. The prebuilt image is built
+from the Thing Labs 8.9.2 community firmware base and relies on community
+tooling and open-source projects. Full attribution — including Thing Labs,
+Bishop Dynamics / `superbird-tool`, `pyamlboot`, Terbium, the Meshtastic
+project and protobufs, Spotify Car Thing, Buildroot and the stock image's
+bundled open-source components — is in [CREDITS.md](CREDITS.md), which is also
+included inside the custom image at `/usr/share/meshthing/CREDITS.md`.
 
 ---
 

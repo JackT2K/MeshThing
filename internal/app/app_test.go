@@ -307,3 +307,28 @@ func TestPrefsPersistenceAndAutoConnectPause(t *testing.T) {
 		t.Errorf("negative nodes heard window should be rejected")
 	}
 }
+
+func TestStorageInfoReportsDataDirectory(t *testing.T) {
+	dir := t.TempDir()
+	settings := filepath.Join(dir, "settings.json")
+	if err := os.WriteFile(settings, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a := New(Config{Mock: true, SettingsFile: settings}, bus.New(), testLogger())
+	st := a.storageInfo()
+	if len(st) == 0 {
+		t.Fatal("storageInfo returned no partitions")
+	}
+	first := st[0]
+	if first.Key != "meshthing" || first.Path != dir {
+		t.Errorf("first partition = %+v, want meshthing at %s", first, dir)
+	}
+	if first.TotalBytes == 0 || first.FreeBytes > first.TotalBytes || first.UsedBytes > first.TotalBytes {
+		t.Errorf("invalid storage values: %+v", first)
+	}
+	// Report values are visible through Settings too.
+	info := a.Settings()
+	if len(info.Storage) == 0 || info.Storage[0].Key != "meshthing" {
+		t.Errorf("Settings().Storage = %+v", info.Storage)
+	}
+}

@@ -169,6 +169,15 @@
 
   const fmtSnr = (v) => `${v > 0 ? '+' : ''}${Number(v).toFixed(1)} dB`;
 
+  function fmtBytes(bytes) {
+    let n = Number(bytes) || 0;
+    const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+    let i = 0;
+    while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
+    const digits = i >= 3 ? 2 : (i === 2 ? 1 : 0);
+    return `${n.toFixed(digits)} ${units[i]}`;
+  }
+
   const nodeByNum = (num) => (state.nodes || []).find((n) => n.num === num) || null;
   const selfNode = () => (state.nodes || []).find((n) => n.is_self) || ((state.my_node_num && nodeByNum(state.my_node_num)) || null);
   const nodeLabel = (num) => {
@@ -1847,7 +1856,7 @@
         ['Adapter link', linkText + (info.link_error ? ` · ${info.link_error}` : '')],
         ['Clock', info.clock_synced ? 'Synced from node' : 'Not synced'],
         ['Saved node', saved],
-        ['History', `${Number(info.history_count) || 0} messages`],
+        ['History', `${Number(info.history_count) || 0} messages${info.history_bytes ? ` · ${fmtBytes(info.history_bytes)}` : ''}`],
         ['CPU', `${Number(info.cpu_percent || 0).toFixed(0)}%`],
         ['Memory', memText],
         ['Load avg', `${Number(info.load1 || 0).toFixed(2)}`],
@@ -1855,7 +1864,17 @@
       if (info.temperature_c !== undefined && info.temperature_c !== null) {
         rows.push(['Temperature', `${Number(info.temperature_c).toFixed(1)} °C`]);
       }
-      rows.push(['Storage free', info.storage_free_mb ? `${info.storage_free_mb} MB` : '—']);
+      const storage = Array.isArray(info.storage) ? info.storage : [];
+      if (storage.length) {
+        storage.forEach((part) => {
+          rows.push([
+            part.label || part.key || 'Storage',
+            `${fmtBytes(part.used_bytes)} used · ${fmtBytes(part.free_bytes)} free of ${fmtBytes(part.total_bytes)}`,
+          ]);
+        });
+      } else {
+        rows.push(['MeshThing data', info.storage_free_mb ? `${info.storage_free_mb} MB free` : '—']);
+      }
       rows.push(['Backlight', info.supported ? ((info.backlight || 'sysfs') + (info.max_brightness ? ` · max ${info.max_brightness}` : '')) : 'not available']);
       els.settingsSystemInfo.innerHTML = rows.map(([k, v]) =>
         `<div class="kv"><span class="k">${esc(k)}</span><span class="v">${esc(v)}</span></div>`).join('');

@@ -624,23 +624,25 @@ func (a *App) SendText(req mesh.SendRequest) (uint32, error) {
 // SettingsInfo is the JSON payload returned by /api/settings.
 type SettingsInfo struct {
 	display.Info
-	Version       string   `json:"version"`
-	Mode          string   `json:"mode"`
-	UptimeSeconds int64    `json:"uptime_seconds"`
-	SavedAddress  string   `json:"saved_address,omitempty"`
-	Mock          bool     `json:"mock"`
-	Prefs         Prefs    `json:"prefs"`
-	Link          string   `json:"link"`
-	LinkError     string   `json:"link_error,omitempty"`
-	ClockSynced   bool     `json:"clock_synced"`
-	HistoryCount  int      `json:"history_count"`
-	StorageFreeMB int64    `json:"storage_free_mb,omitempty"`
-	CPUPercent    float64  `json:"cpu_percent"`
-	MemoryPercent float64  `json:"memory_percent"`
-	MemoryUsedMB  int64    `json:"memory_used_mb"`
-	MemoryTotalMB int64    `json:"memory_total_mb"`
-	Load1         float64  `json:"load1"`
-	TemperatureC  *float64 `json:"temperature_c,omitempty"`
+	Version       string             `json:"version"`
+	Mode          string             `json:"mode"`
+	UptimeSeconds int64              `json:"uptime_seconds"`
+	SavedAddress  string             `json:"saved_address,omitempty"`
+	Mock          bool               `json:"mock"`
+	Prefs         Prefs              `json:"prefs"`
+	Link          string             `json:"link"`
+	LinkError     string             `json:"link_error,omitempty"`
+	ClockSynced   bool               `json:"clock_synced"`
+	HistoryCount  int                `json:"history_count"`
+	HistoryBytes  int64              `json:"history_bytes,omitempty"`
+	StorageFreeMB int64              `json:"storage_free_mb,omitempty"`
+	Storage       []StoragePartition `json:"storage,omitempty"`
+	CPUPercent    float64            `json:"cpu_percent"`
+	MemoryPercent float64            `json:"memory_percent"`
+	MemoryUsedMB  int64              `json:"memory_used_mb"`
+	MemoryTotalMB int64              `json:"memory_total_mb"`
+	Load1         float64            `json:"load1"`
+	TemperatureC  *float64           `json:"temperature_c,omitempty"`
 }
 
 // Settings returns display + system info for the Settings page.
@@ -670,6 +672,17 @@ func (a *App) Settings() SettingsInfo {
 	if a.sys != nil {
 		stats = a.sys.Sample()
 	}
+	storage := a.storageInfo()
+	var storageFree int64
+	if len(storage) > 0 {
+		storageFree = int64(storage[0].FreeBytes / (1024 * 1024))
+	}
+	var historyBytes int64
+	if p := strings.TrimSpace(a.cfg.HistoryFile); p != "" {
+		if fi, err := os.Stat(p); err == nil {
+			historyBytes = fi.Size()
+		}
+	}
 	return SettingsInfo{
 		Info:          info,
 		Version:       a.version,
@@ -682,7 +695,9 @@ func (a *App) Settings() SettingsInfo {
 		LinkError:     linkErr,
 		ClockSynced:   a.clockSynced.Load(),
 		HistoryCount:  histCount,
-		StorageFreeMB: a.storageFreeMB(),
+		HistoryBytes:  historyBytes,
+		StorageFreeMB: storageFree,
+		Storage:       storage,
 		CPUPercent:    stats.CPUPercent,
 		MemoryPercent: stats.MemoryPercent,
 		MemoryUsedMB:  stats.MemoryUsedMB,

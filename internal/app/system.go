@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
@@ -14,7 +15,70 @@ import (
 	"meshthing/internal/mesh"
 )
 
-func (a *App) storageFreeMB() int64 {
+// StoragePartition describes live space usage on one filesystem that matters
+// to MeshThing (its data directory, the writable data partition, and root).
+type StoragePartition struct {
+	Key         string  `json:"key"`
+	Label       string  `json:"label"`
+	Path        string  `json:"path"`
+	TotalBytes  uint64  `json:"total_bytes"`
+	UsedBytes   uint64  `json:"used_bytes"`
+	FreeBytes   uint64  `json:"free_bytes"`
+	UsedPercent float64 `json:"used_percent"`
+}
+
+func statStorage(key, label, path string) (StoragePartition, bool) {
+	var st syscall.Statfs_t
+	if err := syscall.Statfs(path, &st); err != nil {
+		return StoragePartition{}, false
+	}
+	bsize := uint64(0)
+	if st.Bsize > 0 {
+		bsize = uint64(st.Bsize)
+	}
+	total := st.Blocks * bsize
+	free := st.Bavail * bsize
+	used := uint64(0)
+	if st.Blocks >= st.Bfree {
+		used = (st.Blocks - st.Bfree) * bsize
+	}
+	if used > total {
+		used = total
+	}
+	pct := 0.0
+	if total > 0 {
+		pct = float64(int(float64(used)*1000/float64(total)+0.5)) / 10
+	}
+	return StoragePartition{
+		Key:         key,
+		Label:       label,
+		Path:        path,
+		TotalBytes:  total,
+		UsedBytes:   used,
+		FreeBytes:   free,
+		UsedPercent: pct,
+	}, true
+}
+
+func sameFilesystem(a, b string) bool {
+	sa, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	sb, err := os.Stat(b)
+	if err != nil {
+		return false
+	}
+	da, oka := sa.Sys().(*syscall.Stat_t)
+	db, okb := sb.Sys().(*syscall.Stat_t)
+	return oka && okb && da.Dev == db.Dev
+}
+
+// storageInfo reports live used/free space for the filesystems MeshThing
+// actually uses. On the Car Thing this is the MeshThing data directory
+// (/var/lib/meshthing on /dev/settings), the writable data partition
+// (/var and /home on /dev/data), and the system rootfs (/).
+func (a *App) storageInfo() []StoragePartition {
 	dir := ""
 	for _, f := range []string{a.cfg.SettingsFile, a.cfg.PrefsFile, a.cfg.HistoryFile, a.cfg.StateFile} {
 		if strings.TrimSpace(f) != "" {
@@ -23,13 +87,38 @@ func (a *App) storageFreeMB() int64 {
 		}
 	}
 	if dir == "" || dir == "." {
-		dir = "/"
+		dir = "/var/lib/meshthing"
 	}
-	var st syscall.Statfs_t
-	if err := syscall.Statfs(dir, &st); err != nil {
-		return 0
+	type candidate struct {
+		key, label, path string
 	}
-	return int64(st.Bavail) * int64(st.Bsize) / (1024 * 1024)
+	cands := []candidate{{"meshthing", "MeshThing data", dir}}
+	if fi, err := os.Stat("/var"); err == nil && fi.IsDir() && !sameFilesystem(dir, "/var") {
+		label := "Data partition (/var)"
+		if hi, err := os.Stat("/home"); err == nil && hi.IsDir() && sameFilesystem("/var", "/home") {
+			label = "Data partition (/var & /home)"
+		}
+		cands = append(cands, candidate{"data", label, "/var"})
+	}
+	if !sameFilesystem(dir, "/") {
+		already := false
+		for _, c := range cands {
+			if sameFilesystem(c.path, "/") {
+				already = true
+				break
+			}
+		}
+		if !already {
+			cands = append(cands, candidate{"system", "System (/)", "/"})
+		}
+	}
+	out := make([]StoragePartition, 0, len(cands))
+	for _, c := range cands {
+		if p, ok := statStorage(c.key, c.label, c.path); ok {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // NodeSettings returns the current Meshtastic node configuration form schema.
