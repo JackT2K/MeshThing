@@ -245,17 +245,24 @@ func TestPrefsPersistenceAndAutoConnectPause(t *testing.T) {
 	compact := true
 	meta := false
 	reverse := true
+	sortMode := "name"
+	heardSecs := 86400
+	directOnly := true
+	hideMqtt := true
 	got, err := a.UpdatePrefs(PrefsPatch{
 		AutoConnect: &auto, ScreenTimeoutSecs: &timeout, UtcOffsetMinutes: &tz,
 		HistoryLimit: &limit, ClockFormat: &clock, FontScale: &font,
 		CompactChat: &compact, ShowMetadata: &meta, KnobReverse: &reverse,
+		NodesSort: &sortMode, NodesHeardSecs: &heardSecs,
+		NodesDirectOnly: &directOnly, NodesHideMqtt: &hideMqtt,
 	})
 	if err != nil {
 		t.Fatalf("UpdatePrefs: %v", err)
 	}
 	if got.AutoConnect || got.ScreenTimeoutSecs != 30 || got.UtcOffsetMinutes != 330 ||
 		got.HistoryLimit != 500 || got.ClockFormat != "12h" || got.FontScale != "large" ||
-		!got.CompactChat || got.ShowMetadata || !got.KnobReverse {
+		!got.CompactChat || got.ShowMetadata || !got.KnobReverse || got.NodesSort != "name" ||
+		got.NodesHeardSecs != 86400 || !got.NodesDirectOnly || !got.NodesHideMqtt {
 		t.Fatalf("updated prefs = %+v", got)
 	}
 
@@ -265,7 +272,7 @@ func TestPrefsPersistenceAndAutoConnectPause(t *testing.T) {
 	if target != "AA:BB:CC:DD:EE:FF" || pin != "654321" || !paused {
 		t.Errorf("restored params: target=%q pin=%q paused=%v", target, pin, paused)
 	}
-	if p := b.Prefs(); p.ClockFormat != "12h" || p.UtcOffsetMinutes != 330 || p.ScreenTimeoutSecs != 30 || p.AutoConnect {
+	if p := b.Prefs(); p.ClockFormat != "12h" || p.UtcOffsetMinutes != 330 || p.ScreenTimeoutSecs != 30 || p.AutoConnect || p.NodesSort != "name" || p.NodesHeardSecs != 86400 || !p.NodesDirectOnly || !p.NodesHideMqtt {
 		t.Errorf("restored prefs = %+v", p)
 	}
 	// An explicit --addr still connects at startup regardless of auto-connect prefs.
@@ -290,5 +297,13 @@ func TestPrefsPersistenceAndAutoConnectPause(t *testing.T) {
 	badLimit := 99999
 	if _, err := c.UpdatePrefs(PrefsPatch{HistoryLimit: &badLimit}); err == nil {
 		t.Errorf("invalid history limit should be rejected")
+	}
+	badSort := "alphabetical"
+	if _, err := c.UpdatePrefs(PrefsPatch{NodesSort: &badSort}); err == nil {
+		t.Errorf("invalid nodes sort should be rejected")
+	}
+	badHeard := -1
+	if _, err := c.UpdatePrefs(PrefsPatch{NodesHeardSecs: &badHeard}); err == nil {
+		t.Errorf("negative nodes heard window should be rejected")
 	}
 }

@@ -41,7 +41,16 @@
       </section>
 
       <section class="view hidden" id="view-nodes">
-        <div class="nodes" id="nodesList"></div>
+        <div class="nodes-pane">
+          <div class="nodes-toolbar">
+            <span class="nodes-title" id="nodesTitle">NODES</span>
+            <div class="nodes-tools">
+              <button class="select-input picker-btn nodes-filter-btn" id="nodesFilterBtn" type="button" aria-label="Filter nodes">Filter</button>
+              <button class="select-input picker-btn nodes-sort-btn" id="nodesSortBtn" type="button" aria-label="Sort nodes">Recent</button>
+            </div>
+          </div>
+          <div class="nodes" id="nodesList"></div>
+        </div>
         <div class="node-detail hidden" id="nodeDetail"></div>
       </section>
 
@@ -189,6 +198,7 @@
     </div>
 
     <div class="modal hidden" id="channelModal"></div>
+    <div class="modal hidden" id="nodesFilterModal"></div>
 
     <div class="picker-overlay hidden" id="pickerOverlay">
       <div class="picker-panel">

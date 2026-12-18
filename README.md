@@ -337,10 +337,15 @@ composer, and the on-screen QWERTY/numeric keyboard.
   battery, utilization, uptime, position, environment/air-quality telemetry
   and the latest traceroute result. From there you can open a DM or request
   **Position**, **Device telemetry**, **Environment**, **Air quality**, or
-  **Traceroute**; replies update the panel live over SSE. The roster is
-  **virtualized** (only the visible ~10 rows are in the DOM, with a cheap
-  signature check so unchanged telemetry does not trigger rebuilds), which
-  keeps 200+ node meshes smooth on the Car Thing's S905D2/Chromium 69.
+  **Traceroute**; replies update the panel live over SSE. The Nodes toolbar
+  has a **Sort** picker (**Recent**, **Name A–Z**, **Nearest hops**, **Battery**)
+  and a **Filter** sheet: **Heard within** (any time, 15 min, 1 h, 6 h, 24 h,
+  3 days, 7 days, 30 days), **Direct nodes only**, and **Hide MQTT nodes**.
+  The local node stays pinned first and the toolbar shows filtered/total counts;
+  sort and filters are persisted in preferences. The roster is **virtualized**
+  (only the visible ~10 rows are in the DOM, with a cheap signature check so
+  unchanged telemetry does not trigger rebuilds), which keeps 200+ node
+  meshes smooth on the Car Thing's S905D2/Chromium 69.
 - **Radio** — connection state, error banner, BLE scan list (Meshtastic nodes
   flagged and sorted first), address/PIN entry with on-screen keyboard,
   Connect / Disconnect, and node info (firmware, region, modem preset, hop
@@ -423,10 +428,10 @@ It listens on `127.0.0.1` by default; do not expose it to untrusted networks
 ## Prebuilt custom image (Thing Labs 8.9.2 base)
 
 A ready-to-flash image is attached to the
-[v1.4.0 release](https://github.com/JackT2K/MeshThing/releases/tag/v1.4.0):
+[v1.4.1 release](https://github.com/JackT2K/MeshThing/releases/tag/v1.4.1):
 
-- [MeshThing-CarThing-ThingLabs-8.9.2.zip](https://github.com/JackT2K/MeshThing/releases/download/v1.4.0/MeshThing-CarThing-ThingLabs-8.9.2.zip)
-- [SHA-256 checksum](https://github.com/JackT2K/MeshThing/releases/download/v1.4.0/MeshThing-CarThing-ThingLabs-8.9.2.zip.sha256)
+- [MeshThing-CarThing-ThingLabs-8.9.2.zip](https://github.com/JackT2K/MeshThing/releases/download/v1.4.1/MeshThing-CarThing-ThingLabs-8.9.2.zip)
+- [SHA-256 checksum](https://github.com/JackT2K/MeshThing/releases/download/v1.4.1/MeshThing-CarThing-ThingLabs-8.9.2.zip.sha256)
 
 For easy setup, `scripts/build-custom-image.sh` builds a ready-to-flash restore
 zip from the Thing Labs 8.9.2 firmware image, with MeshThing baked in and a
@@ -611,10 +616,11 @@ Covered:
   restart Bluetooth) plus preferences/node-settings/node-tool/channel
   endpoints.
 - UI is also checked against headless Chromium for custom picker controls
-  (clock/timezone/knob/text size), system stats rows, unread badges + banners
-  and history reload without false unread, node detail + tool buttons, channel
-  editor and key generation, node settings forms, text/number on-screen
-  keyboard editing, and maintenance buttons.
+  (clock/timezone/knob/text size), node roster sort/filter modes (heard window,
+  direct-only, hide MQTT, persistence), system stats rows, unread badges +
+  banners and history reload without false unread, node detail + tool buttons,
+  channel editor and key generation, node settings forms, text/number
+  on-screen keyboard editing, and maintenance buttons.
 - UI — exercised in headless Chromium (Playwright) at 800×480 against the mock
   daemon: composer → on-screen keyboard → send → reply, threads, nodes → DM,
   Radio views, address/PIN on-screen editing, error toasts; no console errors.

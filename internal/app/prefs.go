@@ -20,7 +20,11 @@ type Prefs struct {
 	KnobReverse       bool   `json:"knob_reverse"`
 	ShowMetadata      bool   `json:"show_metadata"`
 	CompactChat       bool   `json:"compact_chat"`
-	FontScale         string `json:"font_scale"` // "normal" or "large"
+	FontScale         string `json:"font_scale"`       // "normal" or "large"
+	NodesSort         string `json:"nodes_sort"`       // "recent", "name", "hops", "battery"
+	NodesHeardSecs    int    `json:"nodes_heard_secs"` // 0 = any time
+	NodesDirectOnly   bool   `json:"nodes_direct_only"`
+	NodesHideMqtt     bool   `json:"nodes_hide_mqtt"`
 }
 
 // PrefsPatch is a partial preference update.
@@ -34,6 +38,10 @@ type PrefsPatch struct {
 	ShowMetadata      *bool   `json:"show_metadata,omitempty"`
 	CompactChat       *bool   `json:"compact_chat,omitempty"`
 	FontScale         *string `json:"font_scale,omitempty"`
+	NodesSort         *string `json:"nodes_sort,omitempty"`
+	NodesHeardSecs    *int    `json:"nodes_heard_secs,omitempty"`
+	NodesDirectOnly   *bool   `json:"nodes_direct_only,omitempty"`
+	NodesHideMqtt     *bool   `json:"nodes_hide_mqtt,omitempty"`
 }
 
 func defaultPrefs(historyLimit int) Prefs {
@@ -50,6 +58,10 @@ func defaultPrefs(historyLimit int) Prefs {
 		ShowMetadata:      true,
 		CompactChat:       false,
 		FontScale:         "normal",
+		NodesSort:         "recent",
+		NodesHeardSecs:    0,
+		NodesDirectOnly:   false,
+		NodesHideMqtt:     false,
 	}
 }
 
@@ -60,6 +72,9 @@ func normalizePrefs(p Prefs, fallbackHistory int) (Prefs, error) {
 	}
 	if p.FontScale == "" {
 		p.FontScale = d.FontScale
+	}
+	if p.NodesSort == "" {
+		p.NodesSort = d.NodesSort
 	}
 	if p.HistoryLimit == 0 {
 		p.HistoryLimit = d.HistoryLimit
@@ -78,6 +93,12 @@ func normalizePrefs(p Prefs, fallbackHistory int) (Prefs, error) {
 	}
 	if p.FontScale != "normal" && p.FontScale != "large" {
 		return p, errors.New("font_scale must be normal or large")
+	}
+	if p.NodesSort != "recent" && p.NodesSort != "name" && p.NodesSort != "hops" && p.NodesSort != "battery" {
+		return p, errors.New("nodes_sort must be recent, name, hops or battery")
+	}
+	if p.NodesHeardSecs < 0 || p.NodesHeardSecs > 366*24*3600 {
+		return p, errors.New("nodes_heard_secs must be between 0 and 366 days")
 	}
 	return p, nil
 }

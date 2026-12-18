@@ -730,6 +730,18 @@ func (a *App) UpdatePrefs(patch PrefsPatch) (Prefs, error) {
 	if patch.FontScale != nil {
 		next.FontScale = *patch.FontScale
 	}
+	if patch.NodesSort != nil {
+		next.NodesSort = *patch.NodesSort
+	}
+	if patch.NodesHeardSecs != nil {
+		next.NodesHeardSecs = *patch.NodesHeardSecs
+	}
+	if patch.NodesDirectOnly != nil {
+		next.NodesDirectOnly = *patch.NodesDirectOnly
+	}
+	if patch.NodesHideMqtt != nil {
+		next.NodesHideMqtt = *patch.NodesHideMqtt
+	}
 	normalized, err := normalizePrefs(next, a.cfg.HistoryLimit)
 	if err != nil {
 		cur := a.prefs

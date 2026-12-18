@@ -11,7 +11,8 @@
     viewChats: $('view-chats'), viewNodes: $('view-nodes'), viewRadio: $('view-radio'), viewSettings: $('view-settings'),
     threads: $('threads'), threadHead: $('threadHead'), messages: $('messages'),
     composerBox: $('composerBox'), charCount: $('charCount'), sendBtn: $('sendBtn'), composerInput: $('composerInput'),
-    nodesList: $('nodesList'), nodeDetail: $('nodeDetail'),
+    nodesList: $('nodesList'), nodeDetail: $('nodeDetail'), nodesSortBtn: $('nodesSortBtn'),
+    nodesFilterBtn: $('nodesFilterBtn'), nodesFilterModal: $('nodesFilterModal'), nodesTitle: $('nodesTitle'),
     radioConnStatus: $('radioConnStatus'), radioBleControls: $('radioBleControls'), radioMockNote: $('radioMockNote'),
     radioNodeInfo: $('radioNodeInfo'), addrInput: $('addrInput'), pinInput: $('pinInput'),
     scanBtn: $('scanBtn'), connectBtn: $('connectBtn'), disconnectBtn: $('disconnectBtn'),
@@ -48,7 +49,14 @@
     show_metadata: true,
     compact_chat: false,
     font_scale: 'normal',
+    nodes_sort: 'recent',
+    nodes_heard_secs: 0,
+    nodes_direct_only: false,
+    nodes_hide_mqtt: false,
   };
+
+  let nodesCache = null;
+  let nodesCacheAt = 0;
 
   let state = {
     mode: 'ble', link: 'disconnected', link_error: '', target_addr: '',
@@ -93,6 +101,7 @@
     unread: {},
     nodeDetail: null,
     channelModal: null,
+    nodesFilterOpen: false,
     picker: null,
     idle: false,
     idleTimer: null,
@@ -197,6 +206,172 @@
 
   /* ---------------- derived data ---------------- */
 
+  const NODES_SORT_OPTIONS = [
+    { value: 'recent', label: 'Recent' },
+    { value: 'name', label: 'Name A–Z' },
+    { value: 'hops', label: 'Nearest hops' },
+    { value: 'battery', label: 'Battery' },
+  ];
+
+  function nodesSortLabel(mode) {
+    for (let i = 0; i < NODES_SORT_OPTIONS.length; i++) {
+      if (NODES_SORT_OPTIONS[i].value === mode) return NODES_SORT_OPTIONS[i].label;
+    }
+    return 'Recent';
+  }
+
+  const NODES_HEARD_OPTIONS = [
+    { value: 0, label: 'Any time' },
+    { value: 900, label: '15 minutes' },
+    { value: 3600, label: '1 hour' },
+    { value: 21600, label: '6 hours' },
+    { value: 86400, label: '24 hours' },
+    { value: 259200, label: '3 days' },
+    { value: 604800, label: '7 days' },
+    { value: 2592000, label: '30 days' },
+  ];
+
+  function nodesHeardLabel(secs) {
+    secs = Number(secs) || 0;
+    for (let i = 0; i < NODES_HEARD_OPTIONS.length; i++) {
+      if (NODES_HEARD_OPTIONS[i].value === secs) return NODES_HEARD_OPTIONS[i].label;
+    }
+    if (secs % 86400 === 0) return `${secs / 86400} days`;
+    if (secs % 3600 === 0) return `${secs / 3600} hours`;
+    if (secs % 60 === 0) return `${secs / 60} minutes`;
+    return `${secs} seconds`;
+  }
+
+  function nodesFilterSummary(p) {
+    p = p || {};
+    const parts = [];
+    const heard = Number(p.nodes_heard_secs) || 0;
+    if (heard > 0) parts.push(nodesHeardLabel(heard));
+    if (p.nodes_direct_only) parts.push('Direct');
+    if (p.nodes_hide_mqtt) parts.push('No MQTT');
+    return parts.length ? `Filter: ${parts.join(' · ')}` : 'Filter';
+  }
+
+  function openNodesFilterModal() {
+    if (ui.kb) closeKeyboard(true);
+    if (ui.picker) closePicker();
+    ui.nodesFilterOpen = true;
+    renderNodesFilterModal();
+    if (els.nodesFilterModal) els.nodesFilterModal.scrollTop = 0;
+  }
+
+  function closeNodesFilterModal() {
+    if (!ui.nodesFilterOpen) return;
+    ui.nodesFilterOpen = false;
+    if (els.nodesFilterModal) {
+      els.nodesFilterModal.classList.add('hidden');
+      els.nodesFilterModal.innerHTML = '';
+    }
+  }
+
+  function renderNodesFilterModal() {
+    if (!els.nodesFilterModal) return;
+    if (!ui.nodesFilterOpen) {
+      els.nodesFilterModal.classList.add('hidden');
+      els.nodesFilterModal.innerHTML = '';
+      return;
+    }
+    const p = ui.prefs || {};
+    const heard = Number(p.nodes_heard_secs) || 0;
+    const direct = !!p.nodes_direct_only;
+    const hideMqtt = !!p.nodes_hide_mqtt;
+    els.nodesFilterModal.classList.remove('hidden');
+    els.nodesFilterModal.innerHTML = `<div class="modal-card">
+      <div class="modal-head">
+        <h3>Filter nodes</h3>
+        <button class="btn" id="nodesFilterDoneBtn" type="button">Done</button>
+      </div>
+      <div class="filter-section">
+        <div class="filter-label">Heard within</div>
+        <div class="filter-options">${NODES_HEARD_OPTIONS.map((o) =>
+          `<button class="filter-option${heard === o.value ? ' sel' : ''}" type="button" data-filter-heard="${o.value}">${esc(nodesHeardLabel(o.value))}</button>`).join('')}</div>
+      </div>
+      <div class="filter-section">
+        <div class="filter-label">Nodes</div>
+        <div class="filter-options">
+          <button class="filter-option${!direct ? ' sel' : ''}" type="button" data-filter-direct="0">All nodes</button>
+          <button class="filter-option${direct ? ' sel' : ''}" type="button" data-filter-direct="1">Direct nodes only</button>
+        </div>
+      </div>
+      <div class="filter-section">
+        <div class="filter-label">MQTT nodes</div>
+        <div class="filter-options">
+          <button class="filter-option${!hideMqtt ? ' sel' : ''}" type="button" data-filter-mqtt="0">Show MQTT nodes</button>
+          <button class="filter-option${hideMqtt ? ' sel' : ''}" type="button" data-filter-mqtt="1">Hide MQTT nodes</button>
+        </div>
+      </div>
+      <div class="btn-row modal-actions">
+        <button class="btn" id="nodesFilterClearBtn" type="button">Clear filters</button>
+      </div>
+      <div class="hint">The local node is always shown. Filters and sort order are saved with preferences.</div>
+    </div>`;
+  }
+
+  function compareNodeNames(a, b) {
+    const an = String(a.long_name || a.short_name || a.user_id || '').toLowerCase();
+    const bn = String(b.long_name || b.short_name || b.user_id || '').toLowerCase();
+    if (an < bn) return -1;
+    if (an > bn) return 1;
+    return 0;
+  }
+
+  function compareNodes(a, b) {
+    if (!!a.is_self !== !!b.is_self) return a.is_self ? -1 : 1;
+    const mode = (ui.prefs && ui.prefs.nodes_sort) || 'recent';
+    if (mode === 'name') {
+      const c = compareNodeNames(a, b);
+      if (c) return c;
+    } else if (mode === 'hops') {
+      const ah = typeof a.hops_away === 'number' && a.hops_away >= 0 ? a.hops_away : 9999;
+      const bh = typeof b.hops_away === 'number' && b.hops_away >= 0 ? b.hops_away : 9999;
+      if (ah !== bh) return ah - bh;
+    } else if (mode === 'battery') {
+      const av = typeof a.battery === 'number' ? (a.battery > 100 ? 101 : a.battery) : -1;
+      const bv = typeof b.battery === 'number' ? (b.battery > 100 ? 101 : b.battery) : -1;
+      if (av !== bv) return bv - av;
+    }
+    const al = Number(a.last_heard) || 0;
+    const bl = Number(b.last_heard) || 0;
+    if (al !== bl) return bl - al;
+    const c = compareNodeNames(a, b);
+    if (c) return c;
+    return (Number(a.num) || 0) - (Number(b.num) || 0);
+  }
+
+  function nodesForDisplay() {
+    const now = Date.now();
+    if (nodesCache && now - nodesCacheAt < 5000) return nodesCache;
+    const p = ui.prefs || {};
+    const heardSecs = Number(p.nodes_heard_secs) || 0;
+    const cutoff = heardSecs > 0 ? (now / 1000 - heardSecs) : 0;
+    const arr = (state.nodes || []).filter((n) => {
+      if (n.is_self) return true;
+      if (heardSecs > 0) {
+        const lh = Number(n.last_heard) || 0;
+        if (!lh || lh < cutoff) return false;
+      }
+      if (p.nodes_direct_only && !(typeof n.hops_away === 'number' && n.hops_away === 0)) return false;
+      if (p.nodes_hide_mqtt && n.via_mqtt) return false;
+      return true;
+    });
+    arr.sort(compareNodes);
+    nodesCache = arr;
+    nodesCacheAt = now;
+    return arr;
+  }
+
+  function openNodesSortPicker() {
+    const cur = (ui.prefs && ui.prefs.nodes_sort) || 'recent';
+    openPicker('Sort nodes', NODES_SORT_OPTIONS, cur, (val) => {
+      savePrefs({ nodes_sort: val });
+    });
+  }
+
   function buildThreads() {
     const lastByKey = {};
     for (const m of state.messages || []) {
@@ -249,6 +424,7 @@
     if (!tab || tab === ui.tab) return;
     if (ui.picker) closePicker();
     if (ui.channelModal) closeChannelModal();
+    if (ui.nodesFilterOpen) closeNodesFilterModal();
     if (ui.kb) closeKeyboard(true);
     if (tab !== 'settings') stopSettingsPolling();
     if (tab !== 'nodes') { ui.nodeDetail = null; ui.nodeDetailRendered = null; }
@@ -505,7 +681,7 @@
   // DOM. This keeps scrolling and knob navigation fast on the Car Thing's
   // Chromium 69 / S905D2.
   function renderNodesWindow() {
-    const nodes = state.nodes || [];
+    const nodes = nodesForDisplay();
     if (!nodes.length) return;
     const el = els.nodesList;
     const padTop = 8;
@@ -525,7 +701,11 @@
   }
 
   function renderNodes(force) {
-    const nodes = state.nodes || [];
+    const allNodes = state.nodes || [];
+    const nodes = nodesForDisplay();
+    if (els.nodesTitle) {
+      els.nodesTitle.textContent = nodes.length === allNodes.length ? 'NODES' : `NODES ${nodes.length}/${allNodes.length}`;
+    }
     if (ui.nodeDetail && !nodeByNum(ui.nodeDetail)) {
       ui.nodeDetail = null;
     }
@@ -533,7 +713,10 @@
     if (ui.nodeDetail) renderNodeDetail();
     else { els.nodeDetail.innerHTML = ''; ui.nodeDetailRendered = null; }
     if (!nodes.length) {
-      els.nodesList.innerHTML = `<div class="empty-state"><div class="big">✦</div>No nodes yet.<br>Connect a radio to discover the mesh.</div>`;
+      const msg = allNodes.length
+        ? 'No nodes match the current filters.<br>Tap Filter to change them.'
+        : 'No nodes yet.<br>Connect a radio to discover the mesh.';
+      els.nodesList.innerHTML = `<div class="empty-state"><div class="big">✦</div>${msg}</div>`;
       ui.nodeSig = '';
       ui.nodeRenderedIdx = -1;
       return;
@@ -957,7 +1140,7 @@
       }
       return;
     }
-    const nodes = state.nodes || [];
+    const nodes = nodesForDisplay();
     if (!nodes.length) return;
     if (act === 'up' || act === 'down') {
       ui.nodeIdx = (clamp(ui.nodeIdx, 0, nodes.length - 1) + (act === 'down' ? 1 : -1) + nodes.length) % nodes.length;
@@ -1018,6 +1201,13 @@
       if (act === 'back' || act === 'left') closeChannelModal();
       else if (act === 'up' || act === 'down') {
         if (els.channelModal) els.channelModal.scrollTop += act === 'down' ? 80 : -80;
+      }
+      return;
+    }
+    if (ui.nodesFilterOpen) {
+      if (act === 'back' || act === 'left') closeNodesFilterModal();
+      else if (act === 'up' || act === 'down') {
+        if (els.nodesFilterModal) els.nodesFilterModal.scrollTop += act === 'down' ? 80 : -80;
       }
       return;
     }
@@ -1463,6 +1653,15 @@
     setSwitch(els.prefAutoConnect, p.auto_connect);
     setSwitch(els.prefShowMetadata, p.show_metadata);
     setSwitch(els.prefCompactChat, p.compact_chat);
+    if (els.nodesSortBtn) {
+      const sort = p.nodes_sort || 'recent';
+      els.nodesSortBtn.dataset.value = sort;
+      els.nodesSortBtn.textContent = nodesSortLabel(sort);
+    }
+    if (els.nodesFilterBtn) {
+      els.nodesFilterBtn.dataset.value = nodesFilterSummary(p);
+      els.nodesFilterBtn.textContent = nodesFilterSummary(p);
+    }
   }
 
   function updateIdleTimer() {
@@ -1494,6 +1693,9 @@
     opts = opts || {};
     const next = Object.assign({}, DEFAULT_PREFS, ui.prefs || {}, p || {});
     const changed = JSON.stringify(next) !== JSON.stringify(ui.prefs || {});
+    const prev = ui.prefs || {};
+    const prevNodeView = `${prev.nodes_sort}|${prev.nodes_heard_secs}|${prev.nodes_direct_only}|${prev.nodes_hide_mqtt}`;
+    const nextNodeView = `${next.nodes_sort}|${next.nodes_heard_secs}|${next.nodes_direct_only}|${next.nodes_hide_mqtt}`;
     ui.prefs = next;
     document.body.classList.toggle('font-large', next.font_scale === 'large');
     if (els.messages) els.messages.classList.toggle('compact', !!next.compact_chat);
@@ -1501,8 +1703,15 @@
       syncPrefsUI(next);
       tickClock();
       if (changed) {
+        nodesCache = null;
+        nodesCacheAt = 0;
         updateIdleTimer();
+        if (nextNodeView !== prevNodeView) {
+          ui.nodeIdx = 0;
+          if (els.nodesList) els.nodesList.scrollTop = 0;
+        }
         if (state && state.messages && ui.tab === 'chats') render();
+        else if (state && ui.tab === 'nodes') renderNodes(true);
       }
     }
     if (ui.idleTimer === null && !ui.idle) updateIdleTimer();
@@ -1514,6 +1723,7 @@
       if (ui.settingsInfo) ui.settingsInfo.prefs = p;
       applyPrefs(p, {});
       syncPrefsUI(p);
+      if (ui.nodesFilterOpen) renderNodesFilterModal();
     } catch (e) {
       toast(e.message || 'Could not save preference');
       syncPrefsUI(ui.prefs);
@@ -2177,6 +2387,8 @@
     }
     processIncoming(next);
     state = next;
+    nodesCache = null;
+    nodesCacheAt = 0;
     render();
     if (ui.tab === 'radio') maybeAutoScan();
     if (ui.tab === 'settings') refreshNodeSettings(false);
@@ -2206,6 +2418,23 @@
 
   for (const tab of els.tabs) tab.addEventListener('click', () => switchTab(tab.dataset.tab));
   els.linkBadge.addEventListener('click', () => switchTab('radio'));
+  if (els.nodesSortBtn) els.nodesSortBtn.addEventListener('click', openNodesSortPicker);
+  if (els.nodesFilterBtn) els.nodesFilterBtn.addEventListener('click', openNodesFilterModal);
+  if (els.nodesFilterModal) {
+    els.nodesFilterModal.addEventListener('click', (e) => {
+      if (e.target.closest('#nodesFilterDoneBtn')) { closeNodesFilterModal(); return; }
+      if (e.target.closest('#nodesFilterClearBtn')) {
+        savePrefs({ nodes_heard_secs: 0, nodes_direct_only: false, nodes_hide_mqtt: false });
+        return;
+      }
+      const heard = e.target.closest('[data-filter-heard]');
+      if (heard) { savePrefs({ nodes_heard_secs: parseInt(heard.dataset.filterHeard, 10) || 0 }); return; }
+      const direct = e.target.closest('[data-filter-direct]');
+      if (direct) { savePrefs({ nodes_direct_only: direct.dataset.filterDirect === '1' }); return; }
+      const mqtt = e.target.closest('[data-filter-mqtt]');
+      if (mqtt) { savePrefs({ nodes_hide_mqtt: mqtt.dataset.filterMqtt === '1' }); return; }
+    });
+  }
 
   els.threads.addEventListener('click', (e) => {
     const el = e.target.closest('.thread');
@@ -2221,7 +2450,7 @@
     const el = e.target.closest('.node');
     if (!el) return;
     const idx = Number(el.dataset.nodeIdx);
-    const nodes = state.nodes || [];
+    const nodes = nodesForDisplay();
     const n = nodes[clamp(idx, 0, nodes.length - 1)];
     ui.nodeIdx = idx;
     if (n) openNodeDetail(n.num);
@@ -2500,6 +2729,13 @@
     .catch(() => {});
   tickClock();
   setInterval(tickClock, 1000);
+  setInterval(() => {
+    if (ui.tab === 'nodes' && !ui.nodeDetail && !ui.nodesFilterOpen && !ui.kb && Number(ui.prefs.nodes_heard_secs) > 0) {
+      nodesCache = null;
+      nodesCacheAt = 0;
+      renderNodes(false);
+    }
+  }, 30000);
   connectEvents();
 
   // expose a tiny hook for debugging / smoke tests
