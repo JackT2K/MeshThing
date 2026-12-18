@@ -766,7 +766,7 @@
   const mapRegionData = {};
   const mapRegionLoading = {};
 
-  const MAP_MAX_ZOOM = 120;
+  const MAP_MAX_ZOOM = 5000;
   const MAP_DETAIL_ZOOM = 3.0;
   const MAP_REGIONS = {
     'north-america': { lon: [-170, -50], lat: [5, 78] },
@@ -1120,35 +1120,6 @@
     const vb = viewWorldBounds(cw, ch, cam, scale);
     ensureMapDetail(vb);
 
-    // Graticule (gets finer as the user zooms in)
-    let grateStep = 30;
-    if (cam.zoom >= 60) grateStep = 1;
-    else if (cam.zoom >= 20) grateStep = 5;
-    else if (cam.zoom >= 6) grateStep = 10;
-    ctx.lineWidth = 1;
-    for (const shift of [-2, 0, 2]) {
-      for (let lon = -180; lon < 180; lon += grateStep) {
-        const wx = (lon + 180) / 360 * 2 + shift;
-        const sx = cw / 2 + (wx - cam.cx) * scale;
-        if (sx < -1 || sx > cw + 1) continue;
-        ctx.strokeStyle = lon === 0 ? 'rgba(100,148,131,0.28)' : 'rgba(78,116,104,0.16)';
-        ctx.beginPath();
-        ctx.moveTo(sx, 0);
-        ctx.lineTo(sx, ch);
-        ctx.stroke();
-      }
-    }
-    for (let lat = -90 + grateStep; lat < 90; lat += grateStep) {
-      const wy = (90 - lat) / 180;
-      const sy = ch / 2 + (wy - cam.cy) * scale;
-      if (sy < -1 || sy > ch + 1) continue;
-      ctx.strokeStyle = lat === 0 ? 'rgba(110,160,142,0.34)' : 'rgba(78,116,104,0.16)';
-      ctx.beginPath();
-      ctx.moveTo(0, sy);
-      ctx.lineTo(cw, sy);
-      ctx.stroke();
-    }
-
     // Land: high-detail vector coastlines when zoomed in, cached 110m texture otherwise.
     ctx.lineJoin = 'round';
     if (cam.zoom >= MAP_DETAIL_ZOOM && mapLandRings) {
@@ -1166,6 +1137,50 @@
           ctx.drawImage(tex, tx, top, worldW, worldH);
         }
       }
+    }
+
+    // Graticule (gets finer as the user zooms in)
+    let grateStep = 30;
+    if (cam.zoom >= 1500) grateStep = 0.05;
+    else if (cam.zoom >= 400) grateStep = 0.1;
+    else if (cam.zoom >= 120) grateStep = 0.5;
+    else if (cam.zoom >= 40) grateStep = 1;
+    else if (cam.zoom >= 15) grateStep = 5;
+    else if (cam.zoom >= 5) grateStep = 10;
+    ctx.lineWidth = 1;
+    const gshifts = mapWrapShifts(vb);
+    for (let si = 0; si < gshifts.length; si++) {
+      const shift = gshifts[si];
+      const wxMin = Math.max(0, vb.minX - shift);
+      const wxMax = Math.min(2, vb.maxX - shift);
+      if (wxMax < 0 || wxMin > 2) continue;
+      const k0 = Math.max(0, Math.ceil(wxMin * 180 / grateStep - 1e-9));
+      const k1 = Math.min(Math.round(360 / grateStep) - 1, Math.floor(wxMax * 180 / grateStep + 1e-9));
+      for (let k = k0; k <= k1; k++) {
+        const wx = k * grateStep / 180;
+        const sx = cw / 2 + (wx + shift - cam.cx) * scale;
+        if (sx < -1 || sx > cw + 1) continue;
+        ctx.strokeStyle = Math.abs(wx - 1) < 1e-9 ? 'rgba(100,148,131,0.30)' : 'rgba(78,116,104,0.23)';
+        ctx.beginPath();
+        ctx.moveTo(sx, 0);
+        ctx.lineTo(sx, ch);
+        ctx.stroke();
+      }
+    }
+    const latTop = 90 - vb.minY * 180;
+    const latBottom = 90 - vb.maxY * 180;
+    const j0 = Math.max(1, Math.ceil((Math.min(latTop, latBottom) + 90) / grateStep - 1e-9));
+    const j1 = Math.min(Math.round(180 / grateStep) - 1, Math.floor((Math.max(latTop, latBottom) + 90) / grateStep + 1e-9));
+    for (let k = j0; k <= j1; k++) {
+      const lat = -90 + k * grateStep;
+      const wy = (90 - lat) / 180;
+      const sy = ch / 2 + (wy - cam.cy) * scale;
+      if (sy < -1 || sy > ch + 1) continue;
+      ctx.strokeStyle = Math.abs(lat) < 1e-6 ? 'rgba(110,160,142,0.34)' : 'rgba(78,116,104,0.23)';
+      ctx.beginPath();
+      ctx.moveTo(0, sy);
+      ctx.lineTo(cw, sy);
+      ctx.stroke();
     }
 
     // Regional vector layers: state/province borders and main roads.
@@ -1186,10 +1201,12 @@
         const sy = ch / 2 + (p.wy - cam.cy) * scale;
         if (sx < -18 || sx > cw + 18 || sy < -18 || sy > ch + 18) continue;
         const isSelf = !!n.is_self;
-        const r = isSelf ? 6.5 : (n.hops_away === 0 ? 5 : 4);
+        const zoomFactor = cam.zoom > 500 ? 0.55 : cam.zoom > 150 ? 0.7 : cam.zoom > 50 ? 0.85 : 1;
+        const r = Math.max(2.2, (isSelf ? 6.5 : (n.hops_away === 0 ? 5 : 4)) * zoomFactor);
+        const halo = r + (zoomFactor < 1 ? 1.5 : 2.5);
         const h = hue(n.num);
         ctx.beginPath();
-        ctx.arc(sx, sy, r + 2.5, 0, Math.PI * 2);
+        ctx.arc(sx, sy, halo, 0, Math.PI * 2);
         ctx.fillStyle = 'rgba(6,14,11,0.82)';
         ctx.fill();
         ctx.beginPath();
@@ -1248,8 +1265,8 @@
     const base = Math.min(cw / 2, ch);
     const scale = base * ui.mapCam.zoom;
     const step = 70 / scale;
-    if (act === 'up') { zoomMap(1.25); return; }
-    else if (act === 'down') { zoomMap(0.8); return; }
+    if (act === 'up') { zoomMap(0.8); return; }
+    else if (act === 'down') { zoomMap(1.25); return; }
     else if (act === 'left') ui.mapCam.cx -= step;
     else if (act === 'right') ui.mapCam.cx += step;
     else if (act === 'select') {
@@ -3037,7 +3054,7 @@
     els.mapCanvas.addEventListener('wheel', (e) => {
       if (!ui.mapOpen) return;
       e.preventDefault();
-      zoomMap(e.deltaY < 0 ? 1.2 : 1 / 1.2);
+      zoomMap(e.deltaY < 0 ? 1 / 1.2 : 1.2);
     }, { passive: false });
   }
   window.addEventListener('resize', () => {

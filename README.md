@@ -352,11 +352,13 @@ composer, and the on-screen QWERTY/numeric keyboard.
   coastlines, 1:10m state/province borders and 1:10m main roads (major
   highways plus secondary/road lines) loaded on demand as regional detail
   layers (North America, South America, Europe, Africa, Asia, Oceania) when
-  zoomed in. Zoom is deep (up to 120×, city/metro scale) with adaptive
-  lat/lon grid lines. Located nodes are drawn as coloured markers (local node
+  zoomed in. Zoom is deep (up to 5000×, block/neighborhood scale) with
+  adaptive lat/lon grid lines and progressively smaller markers at extreme
+  zoom. Located nodes are drawn as coloured markers (local node
   highlighted) with short-name labels, auto-fitted to the filtered nodes.
-  Drag to pan, use −/+/Fit, turn the rotary knob or mouse wheel to zoom;
-  tapping a marker (or pressing the knob near one) opens the full node
+  Drag to pan, use −/+/Fit, turn the rotary knob or mouse wheel to zoom
+  (rotating/scrolling down zooms in, up zooms out); tapping a marker (or
+  pressing the knob near one) opens the full node
   detail/tools panel. Filters apply to the map and hidden-by-filter counts
   are shown in the footer. Map detail layers are generated reproducibly by
   `scripts/make_map_data.py`. The roster is **virtualized**
@@ -447,10 +449,10 @@ It listens on `127.0.0.1` by default; do not expose it to untrusted networks
 ## Prebuilt custom image (Thing Labs 8.9.2 base)
 
 A ready-to-flash image is attached to the
-[v1.6.0 release](https://github.com/JackT2K/MeshThing/releases/tag/v1.6.0):
+[v1.7.0 release](https://github.com/JackT2K/MeshThing/releases/tag/v1.7.0):
 
-- [MeshThing-CarThing-ThingLabs-8.9.2.zip](https://github.com/JackT2K/MeshThing/releases/download/v1.6.0/MeshThing-CarThing-ThingLabs-8.9.2.zip)
-- [SHA-256 checksum](https://github.com/JackT2K/MeshThing/releases/download/v1.6.0/MeshThing-CarThing-ThingLabs-8.9.2.zip.sha256)
+- [MeshThing-CarThing-ThingLabs-8.9.2.zip](https://github.com/JackT2K/MeshThing/releases/download/v1.7.0/MeshThing-CarThing-ThingLabs-8.9.2.zip)
+- [SHA-256 checksum](https://github.com/JackT2K/MeshThing/releases/download/v1.7.0/MeshThing-CarThing-ThingLabs-8.9.2.zip.sha256)
 
 For easy setup, `scripts/build-custom-image.sh` builds a ready-to-flash restore
 zip from the Thing Labs 8.9.2 firmware image, with MeshThing baked in and a
@@ -631,9 +633,10 @@ Covered:
 - `internal/app` also covers live storage partition reporting for the
   MeshThing data directory.
 - Map detail assets (`web/map/`, `web/world.js`) are generated from Natural
-  Earth data by `scripts/make_map_data.py`: 10m land simplified to ~0.04°,
-  10m admin-1 borders and 10m main roads simplified to ~0.02°, split into six
-  regional JSON files fetched on demand when the map is zoomed in.
+  Earth data by `scripts/make_map_data.py`: 10m land simplified to ~0.01°,
+  10m admin-1 borders and 10m main roads simplified to ~0.005°, with 4-decimal
+  (~11 m) coordinates, split into six regional JSON files fetched on demand
+  when the map is zoomed in (about 12 MB total; only visible regions load).
 - `internal/mesh` also covers rolling history persistence across restarts,
   corrupt-file tolerance, `ClearHistory` wiping RAM + disk, node settings
   schema and admin passkey/set_config handshake + validation, node clock
@@ -648,7 +651,8 @@ Covered:
   (clock/timezone/knob/text size), node roster sort/filter modes (heard window,
   direct-only, hide MQTT, persistence), offline node map (auto-fit, deep zoom
   to 120×, pan, knob/wheel zoom, regional land/state/road detail loading,
-  marker tap → node detail, filters, list toggle), system stats and storage
+  marker tap → node detail, filters, list toggle, deep 5000× zoom, reversed
+  wheel/knob zoom direction), system stats and storage
   rows, unread badges + banners and history reload without false unread, node
   detail + tool buttons, channel editor and key generation, node settings
   forms, text/number on-screen keyboard editing, and maintenance buttons.

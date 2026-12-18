@@ -9,9 +9,9 @@ Usage:
     python3 scripts/make_map_data.py /path/to/natural-earth-geojson
 
 This is a build-time asset generator only; the derived files are committed
-under web/map/ and web/world.js. Coordinates are rounded to 2 decimals (~1 km)
-and simplified with Douglas-Peucker to keep the embedded payload compact while
-allowing deep zoom (up to 120x) with on-demand regional detail layers.
+under web/map/ and web/world.js. World overview coordinates are rounded to
+2 decimals; regional detail layers keep 4 decimals (~11 m) and are simplified
+with Douglas-Peucker so deep zoom (up to 5000x) remains usable.
 """
 import json
 import math
@@ -26,8 +26,8 @@ REGIONS = {
     'asia': {'lon': (25, 180), 'lat': (-12, 80)},
     'oceania': {'lon': (110, 180), 'lat': (-50, 5)},
 }
-LAND_TOL = 0.04
-LINE_TOL = 0.02
+LAND_TOL = 0.01
+LINE_TOL = 0.005
 
 
 def lines_of(g):
@@ -96,7 +96,7 @@ def region_lines(path, pred=None):
             s = simplify([(float(x), float(y)) for x, y in line], LINE_TOL)
             if len(s) < 2:
                 continue
-            s = [[round(x, 2), round(y, 2)] for x, y in s]
+            s = [[round(x, 4), round(y, 4)] for x, y in s]
             for key, reg in REGIONS.items():
                 if intersects(s, reg):
                     out[key].append(s)
@@ -127,7 +127,7 @@ def main():
         for ring in lines_of(f['geometry']):
             s = simplify([(float(x), float(y)) for x, y in ring], LAND_TOL)
             if len(s) >= 2:
-                land.append([[round(x, 2), round(y, 2)] for x, y in s])
+                land.append([[round(x, 4), round(y, 4)] for x, y in s])
     with open(os.path.join(out_dir, 'land.json'), 'w') as fh:
         json.dump(land, fh, separators=(',', ':'))
 
