@@ -107,6 +107,7 @@
     channelModal: null,
     nodesFilterOpen: false,
     mapOpen: false,
+    mapFitting: false,
     mapCam: null,
     mapHits: [],
     picker: null,
@@ -822,10 +823,11 @@
     if (ui.mapOpen) {
       els.nodesPane.classList.add('hidden');
       els.mapPane.classList.remove('hidden');
-      renderMap();
+      if (!ui.mapFitting) renderMap();
     } else {
       els.mapPane.classList.add('hidden');
       els.nodesPane.classList.remove('hidden');
+      scheduleMapPrefetch();
       renderNodes(false);
     }
   }
@@ -863,6 +865,10 @@
   let mapRedrawPending = false;
   let mapLandRings = null;
   let mapLandLoading = false;
+  let mapDetailSuppressed = false;
+  let mapDetailTimer = 0;
+  let mapPrefetchTimer = 0;
+  let mapPrefetchKey = '';
   const mapRegionData = {};
   const mapRegionLoading = {};
 
@@ -1069,14 +1075,57 @@
       .then((raw) => {
         mapRegionLoading[key] = false;
         if (!raw) return;
-        mapRegionData[key] = {
-          states: prepareMapPaths(raw.states),
-          major: prepareMapPaths(raw.major),
-          minor: prepareMapPaths(raw.minor),
-        };
+        // Layers are projected lazily: opening at overview zoom only pays
+        // for state borders, not city streets that aren't drawn yet.
+        mapRegionData[key] = { raw: raw, states: null, major: null, minor: null };
         if (ui.mapOpen) renderMap();
       })
       .catch(() => { mapRegionLoading[key] = false; });
+  }
+
+  function ensureMapRegionLayer(key, layer) {
+    const pack = mapRegionData[key];
+    if (!pack) return [];
+    if (!pack[layer]) {
+      const rawLayer = pack.raw ? pack.raw[layer] : null;
+      pack[layer] = prepareMapPaths(rawLayer);
+      if (pack.raw) pack.raw[layer] = null;
+    }
+    return pack[layer];
+  }
+
+  function primaryMapRegion(nodes) {
+    const counts = {};
+    let best = '';
+    let bestN = 0;
+    for (let i = 0; i < nodes.length; i++) {
+      const lat = Number(nodes[i].latitude);
+      const lon = Number(nodes[i].longitude);
+      for (const key in MAP_REGIONS) {
+        const r = MAP_REGIONS[key];
+        if (lat >= r.lat[0] && lat <= r.lat[1] && lon >= r.lon[0] && lon <= r.lon[1]) {
+          counts[key] = (counts[key] || 0) + 1;
+          if (counts[key] > bestN) { bestN = counts[key]; best = key; }
+        }
+      }
+    }
+    return best;
+  }
+
+  function scheduleMapPrefetch() {
+    if (ui.mapOpen || mapPrefetchTimer) return;
+    mapPrefetchTimer = setTimeout(() => {
+      mapPrefetchTimer = 0;
+      if (ui.mapOpen) return;
+      const located = nodesForDisplay().filter(nodeHasPosition);
+      const key = primaryMapRegion(located);
+      const want = key + ':' + located.length;
+      if (want === mapPrefetchKey) return;
+      mapPrefetchKey = want;
+      buildWorldTexture();
+      loadMapLand();
+      if (key) loadMapRegion(key);
+    }, 320);
   }
 
   function viewWorldBounds(cw, ch, cam, scale) {
@@ -1160,8 +1209,7 @@
       let any = false;
       for (const key in mapRegionData) {
         const pack = mapRegionData[key];
-        const lines = pack && pack[layer];
-        if (!lines || !lines.length) continue;
+        if (!pack) continue;
         const r = MAP_REGIONS[key];
         // Coarse region reject against the viewport for this wrap copy.
         if (r) {
@@ -1171,6 +1219,8 @@
           const ry1 = (90 - r.lat[0]) / 180;
           if (rx1 < vb.minX || rx0 > vb.maxX || ry1 < vb.minY || ry0 > vb.maxY) continue;
         }
+        const lines = ensureMapRegionLayer(key, layer);
+        if (!lines.length) continue;
         for (let i = 0; i < lines.length; i++) {
           const ln = lines[i];
           if (ln.maxx + shift < vb.minX || ln.minx + shift > vb.maxX || ln.maxy < vb.minY || ln.miny > vb.maxY) continue;
@@ -1189,6 +1239,28 @@
       }
       ctx.restore();
     }
+  }
+
+  function hideMapDetailWhileMoving() {
+    if (mapDetailTimer) { clearTimeout(mapDetailTimer); mapDetailTimer = 0; }
+    mapDetailSuppressed = true;
+  }
+
+  function restoreMapDetailSoon(delay) {
+    if (mapDetailTimer) clearTimeout(mapDetailTimer);
+    mapDetailTimer = setTimeout(() => {
+      mapDetailTimer = 0;
+      if (!mapDetailSuppressed) return;
+      mapDetailSuppressed = false;
+      if (ui.mapOpen) renderMap();
+    }, delay || 140);
+  }
+
+  function showMapDetailNow() {
+    if (mapDetailTimer) { clearTimeout(mapDetailTimer); mapDetailTimer = 0; }
+    if (!mapDetailSuppressed) return;
+    mapDetailSuppressed = false;
+    if (ui.mapOpen) renderMap();
   }
 
   function requestMapRedraw() {
@@ -1284,9 +1356,12 @@
     }
 
     // Regional vector layers: state/province borders and main roads.
+    // Streets are skipped while dragging/zooming; they return when still.
     if (cam.zoom >= 3.0) drawDetailLayer(ctx, 'states', { width: 0.95, color: 'rgba(122,158,143,0.42)' }, cw, ch, cam, scale, vb);
-    if (cam.zoom >= 4.0) drawDetailLayer(ctx, 'major', { width: 1.35, color: 'rgba(205,158,89,0.68)' }, cw, ch, cam, scale, vb);
-    if (cam.zoom >= 8.0) drawDetailLayer(ctx, 'minor', { width: 0.9, color: 'rgba(150,122,80,0.45)' }, cw, ch, cam, scale, vb);
+    if (!mapDetailSuppressed) {
+      if (cam.zoom >= 4.0) drawDetailLayer(ctx, 'major', { width: 1.35, color: 'rgba(205,158,89,0.68)' }, cw, ch, cam, scale, vb);
+      if (cam.zoom >= 8.0) drawDetailLayer(ctx, 'minor', { width: 0.9, color: 'rgba(150,122,80,0.45)' }, cw, ch, cam, scale, vb);
+    }
 
     // Markers
     const located = nodesForDisplay().filter(nodeHasPosition);
@@ -1365,8 +1440,8 @@
     const base = Math.min(cw / 2, ch);
     const scale = base * ui.mapCam.zoom;
     const step = 70 / scale;
-    if (act === 'up') { zoomMap(0.8); return; }
-    else if (act === 'down') { zoomMap(1.25); return; }
+    if (act === 'up') { zoomMap(0.8, true); return; }
+    else if (act === 'down') { zoomMap(1.25, true); return; }
     else if (act === 'left') ui.mapCam.cx -= step;
     else if (act === 'right') ui.mapCam.cx += step;
     else if (act === 'select') {
@@ -1376,14 +1451,28 @@
       return;
     }
     clampMapCam(cw, ch);
-    renderMap();
+    if (act === 'left' || act === 'right') {
+      hideMapDetailWhileMoving();
+      renderMap();
+      restoreMapDetailSoon(130);
+    } else {
+      renderMap();
+    }
   }
 
-  function zoomMap(factor) {
+  function zoomMap(factor, transient) {
     if (!ui.mapCam) return;
     ui.mapCam.zoom = clamp(ui.mapCam.zoom * factor, 1, MAP_MAX_ZOOM);
     clampMapCam();
-    renderMap();
+    if (transient) {
+      hideMapDetailWhileMoving();
+      renderMap();
+      restoreMapDetailSoon(130);
+    } else {
+      if (mapDetailTimer) { clearTimeout(mapDetailTimer); mapDetailTimer = 0; }
+      mapDetailSuppressed = false;
+      renderMap();
+    }
   }
 
   function openMap() {
@@ -1394,14 +1483,20 @@
     ui.nodeDetail = null;
     ui.mapOpen = true;
     ui.mapCam = null;
+    if (mapPrefetchTimer) { clearTimeout(mapPrefetchTimer); mapPrefetchTimer = 0; }
+    if (mapLandRings === null) loadMapLand();
     buildWorldTexture();
+    ui.mapFitting = true;
     render();
+    ui.mapFitting = false;
     fitMap();
   }
 
   function closeMap() {
     ui.mapOpen = false;
     mapDrag = null;
+    if (mapDetailTimer) { clearTimeout(mapDetailTimer); mapDetailTimer = 0; }
+    mapDetailSuppressed = false;
     render();
   }
 
@@ -3134,7 +3229,9 @@
         ui.mapCam.cx = mapDrag.camx - dx / scale;
         ui.mapCam.cy = mapDrag.camy - dy / scale;
         clampMapCam(cw, ch);
+        hideMapDetailWhileMoving();
         requestMapRedraw();
+        restoreMapDetailSoon(260);
       }
       e.preventDefault();
     });
@@ -3143,6 +3240,7 @@
       const drag = mapDrag;
       mapDrag = null;
       try { els.mapCanvas.releasePointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+      if (drag.moved) showMapDetailNow();
       if (!drag.moved && e.type !== 'pointercancel') {
         const rect = els.mapCanvas.getBoundingClientRect();
         const num = pickMapNode(e.clientX - rect.left, e.clientY - rect.top, 20);
@@ -3154,7 +3252,7 @@
     els.mapCanvas.addEventListener('wheel', (e) => {
       if (!ui.mapOpen) return;
       e.preventDefault();
-      zoomMap(e.deltaY < 0 ? 1 / 1.2 : 1.2);
+      zoomMap(e.deltaY < 0 ? 1 / 1.2 : 1.2, true);
     }, { passive: false });
   }
   window.addEventListener('resize', () => {
@@ -3478,6 +3576,7 @@
     .then((p) => { if (p) applyPrefs(p, {}); })
     .catch(() => {});
   tickClock();
+  setTimeout(() => { buildWorldTexture(); loadMapLand(); }, 900);
   setInterval(tickClock, 1000);
   setInterval(() => {
     if (ui.tab === 'nodes' && !ui.nodeDetail && !ui.nodesFilterOpen && !ui.kb && Number(ui.prefs.nodes_heard_secs) > 0) {
