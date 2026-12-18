@@ -13,6 +13,9 @@
     composerBox: $('composerBox'), charCount: $('charCount'), sendBtn: $('sendBtn'), composerInput: $('composerInput'),
     nodesList: $('nodesList'), nodeDetail: $('nodeDetail'), nodesSortBtn: $('nodesSortBtn'),
     nodesFilterBtn: $('nodesFilterBtn'), nodesFilterModal: $('nodesFilterModal'), nodesTitle: $('nodesTitle'),
+    nodesPane: $('nodesPane'), nodesMapBtn: $('nodesMapBtn'), mapPane: $('mapPane'), mapCanvas: $('mapCanvas'),
+    mapTitle: $('mapTitle'), mapZoomOutBtn: $('mapZoomOutBtn'), mapZoomInBtn: $('mapZoomInBtn'),
+    mapFitBtn: $('mapFitBtn'), mapListBtn: $('mapListBtn'), mapFoot: $('mapFoot'),
     radioConnStatus: $('radioConnStatus'), radioBleControls: $('radioBleControls'), radioMockNote: $('radioMockNote'),
     radioNodeInfo: $('radioNodeInfo'), addrInput: $('addrInput'), pinInput: $('pinInput'),
     scanBtn: $('scanBtn'), connectBtn: $('connectBtn'), disconnectBtn: $('disconnectBtn'),
@@ -102,6 +105,9 @@
     nodeDetail: null,
     channelModal: null,
     nodesFilterOpen: false,
+    mapOpen: false,
+    mapCam: null,
+    mapHits: [],
     picker: null,
     idle: false,
     idleTimer: null,
@@ -709,18 +715,28 @@
       `<div class="v-spacer" style="height:${after}px"></div>`;
   }
 
+  function renderNodesView() {
+    if (ui.nodeDetail && !nodeByNum(ui.nodeDetail)) ui.nodeDetail = null;
+    els.nodeDetail.classList.toggle('hidden', !ui.nodeDetail);
+    if (ui.nodeDetail) renderNodeDetail();
+    else { els.nodeDetail.innerHTML = ''; ui.nodeDetailRendered = null; }
+    if (ui.mapOpen) {
+      els.nodesPane.classList.add('hidden');
+      els.mapPane.classList.remove('hidden');
+      renderMap();
+    } else {
+      els.mapPane.classList.add('hidden');
+      els.nodesPane.classList.remove('hidden');
+      renderNodes(false);
+    }
+  }
+
   function renderNodes(force) {
     const allNodes = state.nodes || [];
     const nodes = nodesForDisplay();
     if (els.nodesTitle) {
       els.nodesTitle.textContent = nodes.length === allNodes.length ? 'NODES' : `NODES ${nodes.length}/${allNodes.length}`;
     }
-    if (ui.nodeDetail && !nodeByNum(ui.nodeDetail)) {
-      ui.nodeDetail = null;
-    }
-    els.nodeDetail.classList.toggle('hidden', !ui.nodeDetail);
-    if (ui.nodeDetail) renderNodeDetail();
-    else { els.nodeDetail.innerHTML = ''; ui.nodeDetailRendered = null; }
     if (!nodes.length) {
       const msg = allNodes.length
         ? 'No nodes match the current filters.<br>Tap Filter to change them.'
@@ -738,6 +754,325 @@
     ui.nodeRenderedIdx = ui.nodeIdx;
     if (changed) ensureNodeVisible(nodes);
     renderNodesWindow();
+  }
+
+  /* ---------------- node map ---------------- */
+
+  let worldTexture = null;
+  let mapDrag = null;
+
+  function nodeHasPosition(n) {
+    if (!n || n.latitude === null || n.latitude === undefined || n.longitude === null || n.longitude === undefined) return false;
+    const lat = Number(n.latitude);
+    const lon = Number(n.longitude);
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) return false;
+    if (lat < -90 || lat > 90 || lon < -180 || lon > 180) return false;
+    if (Math.abs(lat) < 0.0001 && Math.abs(lon) < 0.0001) return false;
+    return true;
+  }
+
+  function mapProject(lat, lon) {
+    return {
+      wx: (lon + 180) / 360 * 2,
+      wy: (90 - lat) / 180,
+    };
+  }
+
+  function buildWorldTexture() {
+    if (worldTexture) return worldTexture;
+    const W = 2048;
+    const H = 1024;
+    const c = document.createElement('canvas');
+    c.width = W;
+    c.height = H;
+    const g = c.getContext('2d');
+    if (!g) return null;
+    const rings = window.WORLD_LAND || [];
+    g.lineJoin = 'round';
+    g.strokeStyle = '#2c4a3d';
+    g.fillStyle = '#12231c';
+    g.lineWidth = 1.3;
+    for (const shift of [-W, 0, W]) {
+      g.beginPath();
+      for (let r = 0; r < rings.length; r++) {
+        const ring = rings[r];
+        if (!ring || !ring.length) continue;
+        for (let i = 0; i < ring.length; i++) {
+          const lon = ring[i][0];
+          const lat = ring[i][1];
+          const x = (lon + 180) / 360 * W + shift;
+          const y = (90 - lat) / 180 * H;
+          if (i === 0) g.moveTo(x, y);
+          else g.lineTo(x, y);
+        }
+        g.closePath();
+      }
+      g.fill('evenodd');
+      g.stroke();
+    }
+    worldTexture = c;
+    return worldTexture;
+  }
+
+  function setupMapCanvas() {
+    const canvas = els.mapCanvas;
+    if (!canvas) return null;
+    const rect = canvas.getBoundingClientRect();
+    const cw = Math.round(rect.width || canvas.clientWidth || 0);
+    const ch = Math.round(rect.height || canvas.clientHeight || 0);
+    if (cw < 2 || ch < 2) return null;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const pw = Math.max(1, Math.round(cw * dpr));
+    const ph = Math.max(1, Math.round(ch * dpr));
+    if (canvas.width !== pw || canvas.height !== ph) {
+      canvas.width = pw;
+      canvas.height = ph;
+    }
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    return { cw, ch, ctx };
+  }
+
+  function clampMapCam(cw, ch) {
+    const cam = ui.mapCam;
+    if (!cam) return;
+    cw = cw || els.mapCanvas.clientWidth || 1;
+    ch = ch || els.mapCanvas.clientHeight || 1;
+    const base = Math.min(cw / 2, ch);
+    cam.zoom = clamp(Number(cam.zoom) || 1, 1, 24);
+    cam.cx = ((Number(cam.cx) || 0) % 2 + 2) % 2;
+    const scale = base * cam.zoom;
+    const halfH = (ch / 2) / scale;
+    if (halfH >= 0.5) cam.cy = 0.5;
+    else cam.cy = clamp(Number(cam.cy) || 0, halfH, 1 - halfH);
+  }
+
+  function fitMap() {
+    if (!ui.mapOpen) return;
+    const cw = els.mapCanvas.clientWidth || Math.round(els.mapCanvas.getBoundingClientRect().width) || 0;
+    const ch = els.mapCanvas.clientHeight || Math.round(els.mapCanvas.getBoundingClientRect().height) || 0;
+    if (cw < 2 || ch < 2) return;
+    const base = Math.min(cw / 2, ch);
+    const located = nodesForDisplay().filter(nodeHasPosition);
+    if (!located.length) {
+      ui.mapCam = { cx: 1, cy: 0.5, zoom: 1 };
+      clampMapCam(cw, ch);
+      renderMap();
+      return;
+    }
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (let i = 0; i < located.length; i++) {
+      const p = mapProject(Number(located[i].latitude), Number(located[i].longitude));
+      if (p.wx < minX) minX = p.wx;
+      if (p.wx > maxX) maxX = p.wx;
+      if (p.wy < minY) minY = p.wy;
+      if (p.wy > maxY) maxY = p.wy;
+    }
+    let spanX = Math.max(maxX - minX, 0.08);
+    const spanY = Math.max(maxY - minY, 0.05);
+    // If nodes straddle the antimeridian, fall back to a world-ish view.
+    if (maxX - minX > 1.2) {
+      ui.mapCam = { cx: 0, cy: 0.5, zoom: 1.6 };
+      clampMapCam(cw, ch);
+      renderMap();
+      return;
+    }
+    const cx = (minX + maxX) / 2;
+    const cy = (minY + maxY) / 2;
+    const scaleFit = Math.min(cw * 0.82 / spanX, ch * 0.78 / spanY);
+    ui.mapCam = { cx, cy, zoom: clamp(scaleFit / base, 1, 24) };
+    clampMapCam(cw, ch);
+    renderMap();
+  }
+
+  function pickMapNode(px, py, maxDist) {
+    let best = null;
+    let bestD = (maxDist || 18) * (maxDist || 18);
+    const hits = ui.mapHits || [];
+    for (let i = 0; i < hits.length; i++) {
+      const dx = hits[i].x - px;
+      const dy = hits[i].y - py;
+      const d = dx * dx + dy * dy;
+      if (d <= bestD) {
+        bestD = d;
+        best = hits[i].num;
+      }
+    }
+    return best;
+  }
+
+  function renderMap() {
+    if (!ui.mapOpen) return;
+    const m = setupMapCanvas();
+    if (!m) return;
+    const cw = m.cw;
+    const ch = m.ch;
+    const ctx = m.ctx;
+    if (!ui.mapCam) ui.mapCam = { cx: 1, cy: 0.5, zoom: 1 };
+    clampMapCam(cw, ch);
+    const cam = ui.mapCam;
+    const base = Math.min(cw / 2, ch);
+    const scale = base * cam.zoom;
+
+    ctx.fillStyle = '#08120f';
+    ctx.fillRect(0, 0, cw, ch);
+
+    // Graticule
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = 'rgba(78,116,104,0.20)';
+    for (const shift of [-2, 0, 2]) {
+      for (let lon = -180; lon < 180; lon += 30) {
+        const wx = (lon + 180) / 360 * 2 + shift;
+        const sx = cw / 2 + (wx - cam.cx) * scale;
+        if (sx < -1 || sx > cw + 1) continue;
+        ctx.beginPath();
+        ctx.moveTo(sx, 0);
+        ctx.lineTo(sx, ch);
+        ctx.stroke();
+      }
+    }
+    for (let lat = -60; lat <= 60; lat += 30) {
+      const wy = (90 - lat) / 180;
+      const sy = ch / 2 + (wy - cam.cy) * scale;
+      if (sy < -1 || sy > ch + 1) continue;
+      ctx.strokeStyle = lat === 0 ? 'rgba(110,160,142,0.34)' : 'rgba(78,116,104,0.20)';
+      ctx.beginPath();
+      ctx.moveTo(0, sy);
+      ctx.lineTo(cw, sy);
+      ctx.stroke();
+    }
+
+    // Land texture (wrapped horizontally)
+    const tex = buildWorldTexture();
+    const left = cw / 2 - cam.cx * scale;
+    const top = ch / 2 - cam.cy * scale;
+    const worldW = 2 * scale;
+    const worldH = scale;
+    if (tex) {
+      for (let k = -2; k <= 2; k++) {
+        const tx = left + k * worldW;
+        if (tx > cw || tx + worldW < 0) continue;
+        ctx.drawImage(tex, tx, top, worldW, worldH);
+      }
+    }
+
+    // Markers
+    const located = nodesForDisplay().filter(nodeHasPosition);
+    const totalLocated = (state.nodes || []).filter(nodeHasPosition).length;
+    ui.mapHits = [];
+    const markers = [];
+    for (let i = 0; i < located.length; i++) {
+      const n = located[i];
+      const p = mapProject(Number(n.latitude), Number(n.longitude));
+      for (const shift of [-2, 0, 2]) {
+        const sx = cw / 2 + (p.wx + shift - cam.cx) * scale;
+        const sy = ch / 2 + (p.wy - cam.cy) * scale;
+        if (sx < -18 || sx > cw + 18 || sy < -18 || sy > ch + 18) continue;
+        const isSelf = !!n.is_self;
+        const r = isSelf ? 6.5 : (n.hops_away === 0 ? 5 : 4);
+        const h = hue(n.num);
+        ctx.beginPath();
+        ctx.arc(sx, sy, r + 2.5, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(6,14,11,0.82)';
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(sx, sy, r, 0, Math.PI * 2);
+        ctx.fillStyle = isSelf ? '#1ed760' : `hsl(${h},64%,62%)`;
+        ctx.fill();
+        ctx.lineWidth = isSelf ? 2 : 1;
+        ctx.strokeStyle = isSelf ? '#04150c' : 'rgba(4,12,9,0.9)';
+        ctx.stroke();
+        ui.mapHits.push({ x: sx, y: sy, num: n.num });
+        markers.push({ x: sx, y: sy, num: n.num, self: isSelf, label: n.short_name || shortLabel(n.num) });
+      }
+    }
+
+    // Labels (on top of dots)
+    const labelAll = located.length <= 60;
+    if (markers.length && (labelAll || located.some((n) => n.is_self))) {
+      ctx.font = '600 10px "DejaVu Sans", sans-serif';
+      ctx.textBaseline = 'middle';
+      for (let i = 0; i < markers.length; i++) {
+        const mk = markers[i];
+        if (!labelAll && !mk.self) continue;
+        const tw = ctx.measureText(mk.label).width;
+        const gap = mk.self ? 9 : 7;
+        let tx = mk.x + gap;
+        if (tx + tw > cw - 4) tx = mk.x - gap - tw;
+        if (tx < 4) tx = 4;
+        const ty = clamp(mk.y, 10, ch - 8);
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(4,10,8,0.88)';
+        ctx.strokeText(mk.label, tx, ty);
+        ctx.fillStyle = mk.self ? '#d9ffe8' : '#e2eeea';
+        ctx.fillText(mk.label, tx, ty);
+      }
+    }
+
+    if (els.mapTitle) {
+      els.mapTitle.textContent = located.length ? `NODE MAP · ${located.length} LOCATED` : 'NODE MAP';
+    }
+    if (els.mapFoot) {
+      const hidden = Math.max(0, totalLocated - located.length);
+      if (located.length) {
+        els.mapFoot.textContent = `${located.length} located${hidden ? ` · ${hidden} hidden by filters` : ''} · tap a marker for details · drag to pan`;
+      } else if (totalLocated) {
+        els.mapFoot.textContent = 'No located nodes match the active filters.';
+      } else {
+        els.mapFoot.textContent = 'No nodes with position reported yet — drag to pan the world map.';
+      }
+    }
+  }
+
+  function mapAction(act) {
+    if (!ui.mapCam) return;
+    const cw = els.mapCanvas.clientWidth || 1;
+    const ch = els.mapCanvas.clientHeight || 1;
+    const base = Math.min(cw / 2, ch);
+    const scale = base * ui.mapCam.zoom;
+    const step = 70 / scale;
+    if (act === 'up') ui.mapCam.cy -= step;
+    else if (act === 'down') ui.mapCam.cy += step;
+    else if (act === 'left') ui.mapCam.cx -= step;
+    else if (act === 'right') ui.mapCam.cx += step;
+    else if (act === 'select') {
+      const num = pickMapNode(cw / 2, ch / 2, 80);
+      if (num) { openNodeDetail(num); return; }
+    } else {
+      return;
+    }
+    clampMapCam(cw, ch);
+    renderMap();
+  }
+
+  function zoomMap(factor) {
+    if (!ui.mapCam) return;
+    ui.mapCam.zoom = clamp(ui.mapCam.zoom * factor, 1, 24);
+    clampMapCam();
+    renderMap();
+  }
+
+  function openMap() {
+    if (ui.kb) closeKeyboard(true);
+    if (ui.picker) closePicker();
+    if (ui.channelModal) closeChannelModal();
+    if (ui.nodesFilterOpen) closeNodesFilterModal();
+    ui.nodeDetail = null;
+    ui.mapOpen = true;
+    ui.mapCam = null;
+    buildWorldTexture();
+    render();
+    fitMap();
+  }
+
+  function closeMap() {
+    ui.mapOpen = false;
+    mapDrag = null;
+    render();
   }
 
   /* ---------------- node detail & tools ---------------- */
@@ -869,13 +1204,13 @@
     ui.nodeDetail = num;
     ui.nodeDetailRendered = null;
     els.nodeDetail.scrollTop = 0;
-    renderNodes(true);
+    render();
   }
 
   function closeNodeDetail() {
     if (!ui.nodeDetail) return;
     ui.nodeDetail = null;
-    renderNodes(true);
+    render();
   }
 
   async function requestNodeTool(num, tool) {
@@ -987,7 +1322,7 @@
       renderThreads(threads);
       renderThreadPane(threads);
     } else if (ui.tab === 'nodes') {
-      renderNodes(false);
+      renderNodesView();
     } else if (ui.tab === 'radio') {
       renderRadio();
     } else if (ui.tab === 'settings') {
@@ -1149,6 +1484,10 @@
       }
       return;
     }
+    if (ui.mapOpen) {
+      mapAction(act);
+      return;
+    }
     const nodes = nodesForDisplay();
     if (!nodes.length) return;
     if (act === 'up' || act === 'down') {
@@ -1226,6 +1565,7 @@
     if (act === 'preset4') { switchTab('settings'); return; }
     if (act === 'back') {
       if (ui.tab === 'nodes' && ui.nodeDetail) { closeNodeDetail(); return; }
+      if (ui.tab === 'nodes' && ui.mapOpen) { closeMap(); return; }
       if (ui.tab !== 'chats') { switchTab('chats'); return; }
       if (toast._t) { els.toast.classList.add('hidden'); }
       return;
@@ -1720,7 +2060,7 @@
           if (els.nodesList) els.nodesList.scrollTop = 0;
         }
         if (state && state.messages && ui.tab === 'chats') render();
-        else if (state && ui.tab === 'nodes') renderNodes(true);
+        else if (state && ui.tab === 'nodes') render();
       }
     }
     if (ui.idleTimer === null && !ui.idle) updateIdleTimer();
@@ -2439,6 +2779,60 @@
   els.linkBadge.addEventListener('click', () => switchTab('radio'));
   if (els.nodesSortBtn) els.nodesSortBtn.addEventListener('click', openNodesSortPicker);
   if (els.nodesFilterBtn) els.nodesFilterBtn.addEventListener('click', openNodesFilterModal);
+  if (els.nodesMapBtn) els.nodesMapBtn.addEventListener('click', openMap);
+  if (els.mapListBtn) els.mapListBtn.addEventListener('click', closeMap);
+  if (els.mapFitBtn) els.mapFitBtn.addEventListener('click', fitMap);
+  if (els.mapZoomInBtn) els.mapZoomInBtn.addEventListener('click', () => zoomMap(1.4));
+  if (els.mapZoomOutBtn) els.mapZoomOutBtn.addEventListener('click', () => zoomMap(1 / 1.4));
+  if (els.mapCanvas) {
+    els.mapCanvas.addEventListener('pointerdown', (e) => {
+      if (!ui.mapOpen || !ui.mapCam) return;
+      if (e.button !== undefined && e.button !== 0) return;
+      mapDrag = { id: e.pointerId, x: e.clientX, y: e.clientY, camx: ui.mapCam.cx, camy: ui.mapCam.cy, moved: false };
+      try { els.mapCanvas.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+      e.preventDefault();
+    });
+    els.mapCanvas.addEventListener('pointermove', (e) => {
+      if (!mapDrag || e.pointerId !== mapDrag.id || !ui.mapOpen || !ui.mapCam) return;
+      const dx = e.clientX - mapDrag.x;
+      const dy = e.clientY - mapDrag.y;
+      if (!mapDrag.moved && dx * dx + dy * dy > 16) mapDrag.moved = true;
+      if (mapDrag.moved) {
+        const cw = els.mapCanvas.clientWidth || 1;
+        const ch = els.mapCanvas.clientHeight || 1;
+        const scale = Math.min(cw / 2, ch) * ui.mapCam.zoom;
+        ui.mapCam.cx = mapDrag.camx - dx / scale;
+        ui.mapCam.cy = mapDrag.camy - dy / scale;
+        clampMapCam(cw, ch);
+        renderMap();
+      }
+      e.preventDefault();
+    });
+    const endMapPointer = (e) => {
+      if (!mapDrag || e.pointerId !== mapDrag.id) return;
+      const drag = mapDrag;
+      mapDrag = null;
+      try { els.mapCanvas.releasePointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+      if (!drag.moved && e.type !== 'pointercancel') {
+        const rect = els.mapCanvas.getBoundingClientRect();
+        const num = pickMapNode(e.clientX - rect.left, e.clientY - rect.top, 20);
+        if (num) openNodeDetail(num);
+      }
+    };
+    els.mapCanvas.addEventListener('pointerup', endMapPointer);
+    els.mapCanvas.addEventListener('pointercancel', endMapPointer);
+    els.mapCanvas.addEventListener('wheel', (e) => {
+      if (!ui.mapOpen) return;
+      e.preventDefault();
+      zoomMap(e.deltaY < 0 ? 1.2 : 1 / 1.2);
+    }, { passive: false });
+  }
+  window.addEventListener('resize', () => {
+    if (ui.mapOpen) {
+      clampMapCam();
+      renderMap();
+    }
+  });
   if (els.nodesFilterModal) {
     els.nodesFilterModal.addEventListener('click', (e) => {
       if (e.target.closest('#nodesFilterDoneBtn')) { closeNodesFilterModal(); return; }

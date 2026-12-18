@@ -16,6 +16,10 @@ runs a Chromium kiosk UI.
 | --- | --- | --- | --- |
 | ![Keyboard](docs/screenshots/keyboard.png) | ![Nodes](docs/screenshots/nodes.png) | ![Radio](docs/screenshots/radio-mock.png) | ![Settings](docs/screenshots/settings.png) |
 
+**Node map** (offline, works without Wi-Fi/internet; mock nodes shown):
+
+![Node map](docs/screenshots/map.png)
+
 > **Status.** The daemon, protocol client, BLE transport, HTTP/SSE API and
 > kiosk UI are implemented and covered by automated tests (including the race
 > detector and a headless‑Chromium UI smoke test against the built‑in mock
@@ -342,7 +346,13 @@ composer, and the on-screen QWERTY/numeric keyboard.
   and a **Filter** sheet: **Heard within** (any time, 15 min, 1 h, 6 h, 24 h,
   3 days, 7 days, 30 days), **Direct nodes only**, and **Hide MQTT nodes**.
   The local node stays pinned first and the toolbar shows filtered/total counts;
-  sort and filters are persisted in preferences. The roster is **virtualized**
+  sort and filters are persisted in preferences. The **Map** button opens an
+  offline world map (embedded Natural Earth 1:110m land outlines, no internet
+  or tiles required): located nodes are drawn as coloured markers (local node
+  highlighted) with short-name labels, auto-fitted to the filtered nodes.
+  Drag to pan, use −/+/Fit, or navigate with the knob; tapping a marker (or
+  pressing the knob near one) opens the full node detail/tools panel. Filters
+  apply to the map and hidden-by-filter counts are shown in the footer. The roster is **virtualized**
   (only the visible ~10 rows are in the DOM, with a cheap signature check so
   unchanged telemetry does not trigger rebuilds), which keeps 200+ node
   meshes smooth on the Car Thing's S905D2/Chromium 69.
@@ -430,10 +440,10 @@ It listens on `127.0.0.1` by default; do not expose it to untrusted networks
 ## Prebuilt custom image (Thing Labs 8.9.2 base)
 
 A ready-to-flash image is attached to the
-[v1.4.2 release](https://github.com/JackT2K/MeshThing/releases/tag/v1.4.2):
+[v1.5.0 release](https://github.com/JackT2K/MeshThing/releases/tag/v1.5.0):
 
-- [MeshThing-CarThing-ThingLabs-8.9.2.zip](https://github.com/JackT2K/MeshThing/releases/download/v1.4.2/MeshThing-CarThing-ThingLabs-8.9.2.zip)
-- [SHA-256 checksum](https://github.com/JackT2K/MeshThing/releases/download/v1.4.2/MeshThing-CarThing-ThingLabs-8.9.2.zip.sha256)
+- [MeshThing-CarThing-ThingLabs-8.9.2.zip](https://github.com/JackT2K/MeshThing/releases/download/v1.5.0/MeshThing-CarThing-ThingLabs-8.9.2.zip)
+- [SHA-256 checksum](https://github.com/JackT2K/MeshThing/releases/download/v1.5.0/MeshThing-CarThing-ThingLabs-8.9.2.zip.sha256)
 
 For easy setup, `scripts/build-custom-image.sh` builds a ready-to-flash restore
 zip from the Thing Labs 8.9.2 firmware image, with MeshThing baked in and a
@@ -625,10 +635,11 @@ Covered:
   endpoints.
 - UI is also checked against headless Chromium for custom picker controls
   (clock/timezone/knob/text size), node roster sort/filter modes (heard window,
-  direct-only, hide MQTT, persistence), system stats rows, unread badges +
-  banners and history reload without false unread, node detail + tool buttons,
-  channel editor and key generation, node settings forms, text/number
-  on-screen keyboard editing, and maintenance buttons.
+  direct-only, hide MQTT, persistence), offline node map (auto-fit, zoom, pan,
+  marker tap → node detail, filters, list toggle), system stats and storage
+  rows, unread badges + banners and history reload without false unread, node
+  detail + tool buttons, channel editor and key generation, node settings
+  forms, text/number on-screen keyboard editing, and maintenance buttons.
 - UI — exercised in headless Chromium (Playwright) at 800×480 against the mock
   daemon: composer → on-screen keyboard → send → reply, threads, nodes → DM,
   Radio views, address/PIN on-screen editing, error toasts; no console errors.
@@ -714,7 +725,8 @@ from the Thing Labs 8.9.2 community firmware base and relies on community
 tooling and open-source projects. Full attribution — including Thing Labs,
 Bishop Dynamics / `superbird-tool`, `pyamlboot`, Terbium, the Meshtastic
 project and protobufs, Spotify Car Thing, Buildroot and the stock image's
-bundled open-source components — is in [CREDITS.md](CREDITS.md), which is also
+bundled open-source components, plus the Natural Earth public-domain map data
+used by the offline node map — is in [CREDITS.md](CREDITS.md), which is also
 included inside the custom image at `/usr/share/meshthing/CREDITS.md`.
 
 ---

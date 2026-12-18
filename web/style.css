@@ -1252,3 +1252,71 @@ button.select-input::after {
   border-color: var(--accent);
   color: #04150c;
 }
+
+/* ---------- node map ---------- */
+.nodes-map-btn {
+  flex: none;
+  height: 30px;
+  min-width: 58px;
+  padding: 4px 10px;
+  margin-left: 0;
+  font-size: 11.5px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.map-pane {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: #08120f;
+}
+.map-toolbar {
+  flex: none;
+  height: 42px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 12px 4px;
+  border-bottom: 1px solid var(--line);
+}
+.map-controls { display: flex; align-items: center; }
+.map-controls > * + * { margin-left: 6px; }
+.map-btn {
+  height: 30px;
+  min-width: 34px;
+  padding: 4px 10px;
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.map-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  background: #08120f;
+}
+#mapCanvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  cursor: grab;
+}
+#mapCanvas:active { cursor: grabbing; }
+.map-foot {
+  flex: none;
+  min-height: 24px;
+  padding: 4px 12px 6px;
+  border-top: 1px solid var(--line);
+  font-size: 10.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: var(--panel);
+}

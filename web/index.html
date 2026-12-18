@@ -41,15 +41,31 @@
       </section>
 
       <section class="view hidden" id="view-nodes">
-        <div class="nodes-pane">
+        <div class="nodes-pane" id="nodesPane">
           <div class="nodes-toolbar">
             <span class="nodes-title" id="nodesTitle">NODES</span>
             <div class="nodes-tools">
               <button class="select-input picker-btn nodes-filter-btn" id="nodesFilterBtn" type="button" aria-label="Filter nodes">Filter</button>
               <button class="select-input picker-btn nodes-sort-btn" id="nodesSortBtn" type="button" aria-label="Sort nodes">Recent</button>
+              <button class="btn nodes-map-btn" id="nodesMapBtn" type="button" aria-label="Open node map">Map</button>
             </div>
           </div>
           <div class="nodes" id="nodesList"></div>
+        </div>
+        <div class="map-pane hidden" id="mapPane">
+          <div class="map-toolbar">
+            <span class="nodes-title" id="mapTitle">NODE MAP</span>
+            <div class="map-controls">
+              <button class="btn map-btn" id="mapZoomOutBtn" type="button" aria-label="Zoom out">−</button>
+              <button class="btn map-btn" id="mapZoomInBtn" type="button" aria-label="Zoom in">+</button>
+              <button class="btn map-btn" id="mapFitBtn" type="button">Fit</button>
+              <button class="btn map-btn" id="mapListBtn" type="button">List</button>
+            </div>
+          </div>
+          <div class="map-wrap" id="mapWrap">
+            <canvas id="mapCanvas"></canvas>
+          </div>
+          <div class="map-foot" id="mapFoot"></div>
         </div>
         <div class="node-detail hidden" id="nodeDetail"></div>
       </section>
@@ -212,6 +228,7 @@
 
     <div class="toast hidden" id="toast"></div>
   </div>
+  <script src="/world.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

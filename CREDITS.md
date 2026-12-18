@@ -50,6 +50,12 @@ flashing tools' own credits).
   redistributing a modified or stripped image, retain that license notice (or
   an equivalent copy under `/usr/share/meshthing/licenses/`).
 
+## Map data
+
+- **Natural Earth** — <https://www.naturalearthdata.com/>  
+  The offline node-map land outlines in `web/world.js` are derived from Natural
+  Earth 1:110m land polygons. Natural Earth data is in the public domain.
+
 ## MeshThing
 
 - MeshThing daemon, kiosk UI, image builder, boot splash and documentation are
