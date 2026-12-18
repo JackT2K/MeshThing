@@ -20,6 +20,10 @@ runs a Chromium kiosk UI.
 
 ![Node map](docs/screenshots/map.png)
 
+**Nodes scrolling with the knob-aware action wave** (mock nodes shown; rows near the physical Car Thing dial shift their actions left as they pass through the upper-right knob zone and slide back when clear):
+
+![Nodes scrolling with dynamic knob-safe layout](docs/screenshots/nodes-scroll.gif)
+
 > **Status.** The daemon, protocol client, BLE transport, HTTP/SSE API and
 > kiosk UI are implemented and covered by automated tests (including the race
 > detector and a headless‑Chromium UI smoke test against the built‑in mock
