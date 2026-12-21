@@ -16,6 +16,7 @@
     nodesPane: $('nodesPane'), nodesMapBtn: $('nodesMapBtn'), mapPane: $('mapPane'), mapCanvas: $('mapCanvas'),
     mapTitle: $('mapTitle'), mapZoomOutBtn: $('mapZoomOutBtn'), mapZoomInBtn: $('mapZoomInBtn'),
     mapFitBtn: $('mapFitBtn'), mapListBtn: $('mapListBtn'), mapFoot: $('mapFoot'),
+    mapRangeBtn: $('mapRangeBtn'), mapRangeLegend: $('mapRangeLegend'),
     radioConnStatus: $('radioConnStatus'), radioBleControls: $('radioBleControls'), radioMockNote: $('radioMockNote'),
     radioNodeInfo: $('radioNodeInfo'), addrInput: $('addrInput'), pinInput: $('pinInput'),
     scanBtn: $('scanBtn'), connectBtn: $('connectBtn'), disconnectBtn: $('disconnectBtn'),
@@ -174,6 +175,7 @@
     mapLabelCount: 0,
     mapLabelStats: { countries: 0, states: 0, cities: 0 },
     mapFocusNode: null,
+    mapRange: true,
     clickGuardUntil: 0,
     picker: null,
     idle: false,
@@ -1336,6 +1338,80 @@
     'oceania': { lon: [110, 180], lat: [-50, 5] },
   };
 
+  // Typical direct-range estimates (km) for Meshtastic modem presets. These
+  // are planning rings, not guarantees; terrain, antennas, height and foliage
+  // dominate real coverage.
+  const MAP_RANGE_PRESETS = {
+    SHORT_TURBO: { km: 1, label: 'Short Turbo' },
+    SHORT_FAST: { km: 3, label: 'Short Fast' },
+    SHORT_SLOW: { km: 5, label: 'Short Slow' },
+    MEDIUM_FAST: { km: 5, label: 'Medium Fast' },
+    MEDIUM_SLOW: { km: 8, label: 'Medium Slow' },
+    MEDIUM_TURBO: { km: 5, label: 'Medium Turbo' },
+    LONG_TURBO: { km: 10, label: 'Long Turbo' },
+    LONG_FAST: { km: 10, label: 'Long Fast' },
+    LONG_MODERATE: { km: 20, label: 'Long Moderate' },
+    LONG_SLOW: { km: 30, label: 'Long Slow' },
+    VERY_LONG_SLOW: { km: 40, label: 'Very Long Slow' },
+    LITE_FAST: { km: 5, label: 'Lite Fast' },
+    LITE_SLOW: { km: 10, label: 'Lite Slow' },
+    NARROW_FAST: { km: 5, label: 'Narrow Fast' },
+    NARROW_SLOW: { km: 10, label: 'Narrow Slow' },
+    TINY_FAST: { km: 10, label: 'Tiny Fast' },
+    TINY_SLOW: { km: 20, label: 'Tiny Slow' },
+  };
+
+  function mapRangeEnabled() {
+    return ui.mapRange !== false;
+  }
+
+  function mapRangeEstimate() {
+    const raw = String((state && state.modem_preset) || '').trim();
+    const key = raw.toUpperCase().replace(/[^A-Z0-9]+/g, '_');
+    const preset = MAP_RANGE_PRESETS[key];
+    if (preset) return { km: preset.km, label: preset.label };
+    return { km: 10, label: 'Long Fast default' };
+  }
+
+  function drawMapRangeRings(ctx, cw, ch, cam, scale, vb, located) {
+    if (!mapRangeEnabled() || !located || !located.length) return;
+    const est = mapRangeEstimate();
+    const shifts = mapWrapShifts(vb);
+    const seen = new Set();
+    ctx.save();
+    ctx.lineWidth = 1.2;
+    ctx.setLineDash([5, 4]);
+    for (let i = 0; i < located.length; i++) {
+      const n = located[i];
+      if (!nodeHasPosition(n)) continue;
+      const lat = Number(n.latitude);
+      const lon = Number(n.longitude);
+      const key = `${Math.round(lat * 10000)}:${Math.round(lon * 10000)}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const p = mapProject(lat, lon);
+      // Approximate geodesic radius in the equirectangular map projection.
+      const cos = Math.max(0.12, Math.cos(lat * Math.PI / 180));
+      let rx = est.km / (111.32 * cos) * scale / 180;
+      let ry = est.km / 110.574 * scale / 180;
+      if (rx < 2 && ry < 2) continue; // too small to read at this zoom
+      rx = Math.min(rx, 12000);
+      ry = Math.min(ry, 12000);
+      const isSelf = !!n.is_self;
+      const h = hue(n.num);
+      ctx.strokeStyle = isSelf ? 'rgba(30,215,96,0.78)' : `hsla(${h},68%,66%,0.58)`;
+      for (let si = 0; si < shifts.length; si++) {
+        const sx = cw / 2 + (p.wx + shifts[si] - cam.cx) * scale;
+        const sy = ch / 2 + (p.wy - cam.cy) * scale;
+        if (sx + rx < -4 || sx - rx > cw + 4 || sy + ry < -4 || sy - ry > ch + 4) continue;
+        ctx.beginPath();
+        ctx.ellipse(sx, sy, rx, ry, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
   function nodeHasPosition(n) {
     if (!n || n.latitude === null || n.latitude === undefined || n.longitude === null || n.longitude === undefined) return false;
     const lat = Number(n.latitude);
@@ -2017,6 +2093,12 @@
 
     const vb = viewWorldBounds(cw, ch, cam, scale);
     ensureMapDetail(vb);
+    let located = nodesForDisplay().filter(nodeHasPosition);
+    if (ui.mapFocusNode) {
+      const fn = nodeByNum(ui.mapFocusNode);
+      if (fn && nodeHasPosition(fn) && !located.some((x) => x.num === fn.num)) located = located.concat([fn]);
+    }
+    const totalLocated = (state.nodes || []).filter(nodeHasPosition).length;
 
     // Land: high-detail vector coastlines when zoomed in, cached 110m texture otherwise.
     ctx.lineJoin = 'round';
@@ -2071,6 +2153,10 @@
       ctx.stroke();
     }
 
+    // Estimated direct-coverage rings for located nodes, drawn under map
+    // detail labels and above the base land/grid.
+    drawMapRangeRings(ctx, cw, ch, cam, scale, vb, located);
+
     // Regional vector layers and labels are suspended while moving so
     // dragging/zooming only pays for the cached texture, grid and markers.
     ui.mapLabelCount = 0;
@@ -2098,12 +2184,6 @@
     // Markers: nodes whose dots or labels would overlap at this zoom are
     // grouped into a numbered bubble; bubbles split automatically as the map
     // zooms in and their member boxes stop overlapping.
-    let located = nodesForDisplay().filter(nodeHasPosition);
-    if (ui.mapFocusNode) {
-      const fn = nodeByNum(ui.mapFocusNode);
-      if (fn && nodeHasPosition(fn) && !located.some((x) => x.num === fn.num)) located = located.concat([fn]);
-    }
-    const totalLocated = (state.nodes || []).filter(nodeHasPosition).length;
     const zoomFactor = cam.zoom > 500 ? 0.55 : cam.zoom > 150 ? 0.7 : cam.zoom > 50 ? 0.85 : 1;
     const copies = [];
     ctx.font = '600 10px "DejaVu Sans", sans-serif';
@@ -2295,6 +2375,19 @@
     }
 
     if (els.mapWaypointBtn) els.mapWaypointBtn.classList.toggle('active', !!ui.waypointDrop);
+    if (els.mapRangeBtn) {
+      const on = mapRangeEnabled();
+      els.mapRangeBtn.classList.toggle('active', on);
+      els.mapRangeBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    }
+    if (els.mapRangeLegend) {
+      const on = mapRangeEnabled() && located.length > 0;
+      els.mapRangeLegend.classList.toggle('hidden', !on);
+      if (on) {
+        const est = mapRangeEstimate();
+        els.mapRangeLegend.textContent = `Est. direct coverage ~${est.km} km · ${est.label}`;
+      }
+    }
     if (els.mapTitle) {
       const suffix = wps.length ? ` · ${wps.length} WP` : '';
       els.mapTitle.textContent = (located.length ? `NODE MAP · ${located.length} LOCATED` : 'NODE MAP') + suffix;
@@ -2532,6 +2625,11 @@
   function toggleWaypointDrop() {
     ui.waypointDrop = !ui.waypointDrop;
     if (ui.waypointDrop) toast('Tap the map to place a waypoint', 2500);
+    if (ui.mapOpen) renderMap();
+  }
+
+  function toggleMapRange() {
+    ui.mapRange = !mapRangeEnabled();
     if (ui.mapOpen) renderMap();
   }
 
@@ -6333,6 +6431,7 @@
   if (els.nodesMapBtn) els.nodesMapBtn.addEventListener('click', openMap);
   if (els.mapListBtn) els.mapListBtn.addEventListener('click', closeMap);
   if (els.nodesTopologyBtn) els.nodesTopologyBtn.addEventListener('click', openTopology);
+  if (els.mapRangeBtn) els.mapRangeBtn.addEventListener('click', toggleMapRange);
   if (els.mapWaypointBtn) els.mapWaypointBtn.addEventListener('click', toggleWaypointDrop);
   if (els.composerQuickBtn) els.composerQuickBtn.addEventListener('click', openQuickRepliesPicker);
   if (els.mapFitBtn) els.mapFitBtn.addEventListener('click', fitMap);

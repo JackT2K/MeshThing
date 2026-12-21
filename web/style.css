@@ -1953,6 +1953,21 @@ button.select-input::after {
   cursor: grab;
 }
 #mapCanvas:active { cursor: grabbing; }
+.map-range-legend {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 3;
+  padding: 4px 9px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: rgba(7, 15, 13, 0.84);
+  color: var(--muted-soft);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.25;
+  pointer-events: none;
+}
 .map-foot {
   flex: none;
   min-height: 24px;

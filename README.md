@@ -492,7 +492,13 @@ composer, and the on-screen QWERTY/numeric keyboard.
   zoom. Located nodes are drawn as coloured markers (local node
   highlighted) with short-name labels for every visible marker, auto-fitted to
   the filtered nodes.
-  Drag to pan, use −/+/Fit, turn the rotary knob or mouse wheel to zoom
+  The **Range** toggle (on by default) draws dashed estimated direct-coverage
+  rings around each located node in its marker colour, sized from the current
+  modem preset's typical Meshtastic range (for example Long Fast ~10 km,
+  Short Fast ~3 km, Long Moderate ~20 km). A small map legend shows the active
+  estimate; tap **Range** again to hide the rings. These are planning
+  estimates only — terrain, antenna, height and foliage change real coverage.
+  Drag to pan, use −/+/Fit/Range, turn the rotary knob or mouse wheel to zoom
   (rotating/scrolling down zooms in, up zooms out); tapping a marker (or
   pressing the knob near one) opens the full node
   detail/tools panel. Shared **waypoints** are drawn as diamond markers with
@@ -840,7 +846,8 @@ Covered:
   (clock/timezone/knob/text size), node roster sort/filter modes (heard window,
   direct-only, hide MQTT, persistence), offline node map (auto-fit, deep zoom
   to 120×, pan, knob/wheel zoom, regional land/state/road detail loading,
-  marker tap → node detail, filters, list toggle, deep 5000× zoom, reversed
+  coverage range rings toggle/legend, marker tap → node detail, filters, list
+  toggle, deep 5000× zoom, reversed
   wheel/knob zoom direction), system stats and storage
   rows, unread badges + banners and history reload without false unread, node
   detail + tool buttons, channel editor and key generation, node settings
