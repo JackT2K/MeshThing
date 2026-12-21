@@ -65,14 +65,14 @@
               <button class="btn map-btn" id="mapZoomOutBtn" type="button" aria-label="Zoom out">−</button>
               <button class="btn map-btn" id="mapZoomInBtn" type="button" aria-label="Zoom in">+</button>
               <button class="btn map-btn" id="mapFitBtn" type="button">Fit</button>
-              <button class="btn map-btn active" id="mapRangeBtn" type="button" aria-pressed="true" title="Estimated direct coverage rings from the current modem preset">Range</button>
+              <button class="btn map-btn" id="mapCoverageBtn" type="button" aria-pressed="false" title="Show estimated direct coverage blobs from the current modem preset">Coverage</button>
               <button class="btn map-btn" id="mapWaypointBtn" type="button" title="Drop a waypoint on the map">Drop</button>
               <button class="btn map-btn" id="mapListBtn" type="button">List</button>
             </div>
           </div>
           <div class="map-wrap" id="mapWrap">
             <canvas id="mapCanvas"></canvas>
-            <div class="map-range-legend hidden" id="mapRangeLegend"></div>
+            <div class="map-coverage-legend hidden" id="mapCoverageLegend"></div>
           </div>
           <div class="map-foot" id="mapFoot"></div>
         </div>

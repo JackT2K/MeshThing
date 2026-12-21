@@ -16,7 +16,7 @@
     nodesPane: $('nodesPane'), nodesMapBtn: $('nodesMapBtn'), mapPane: $('mapPane'), mapCanvas: $('mapCanvas'),
     mapTitle: $('mapTitle'), mapZoomOutBtn: $('mapZoomOutBtn'), mapZoomInBtn: $('mapZoomInBtn'),
     mapFitBtn: $('mapFitBtn'), mapListBtn: $('mapListBtn'), mapFoot: $('mapFoot'),
-    mapRangeBtn: $('mapRangeBtn'), mapRangeLegend: $('mapRangeLegend'),
+    mapCoverageBtn: $('mapCoverageBtn'), mapCoverageLegend: $('mapCoverageLegend'),
     radioConnStatus: $('radioConnStatus'), radioBleControls: $('radioBleControls'), radioMockNote: $('radioMockNote'),
     radioNodeInfo: $('radioNodeInfo'), addrInput: $('addrInput'), pinInput: $('pinInput'),
     scanBtn: $('scanBtn'), connectBtn: $('connectBtn'), disconnectBtn: $('disconnectBtn'),
@@ -175,7 +175,7 @@
     mapLabelCount: 0,
     mapLabelStats: { countries: 0, states: 0, cities: 0 },
     mapFocusNode: null,
-    mapRange: true,
+    mapCoverage: false,
     clickGuardUntil: 0,
     picker: null,
     idle: false,
@@ -1339,8 +1339,8 @@
   };
 
   // Typical direct-range estimates (km) for Meshtastic modem presets. These
-  // are planning rings, not guarantees; terrain, antennas, height and foliage
-  // dominate real coverage.
+  // drive the optional coverage blob overlay; terrain, antennas, height and
+  // foliage dominate real coverage, so these are planning estimates only.
   const MAP_RANGE_PRESETS = {
     SHORT_TURBO: { km: 1, label: 'Short Turbo' },
     SHORT_FAST: { km: 3, label: 'Short Fast' },
@@ -1361,11 +1361,13 @@
     TINY_SLOW: { km: 20, label: 'Tiny Slow' },
   };
 
-  function mapRangeEnabled() {
-    return ui.mapRange !== false;
+  let mapCoverageSprite = null;
+
+  function mapCoverageEnabled() {
+    return !!ui.mapCoverage;
   }
 
-  function mapRangeEstimate() {
+  function mapCoverageEstimate() {
     const raw = String((state && state.modem_preset) || '').trim();
     const key = raw.toUpperCase().replace(/[^A-Z0-9]+/g, '_');
     const preset = MAP_RANGE_PRESETS[key];
@@ -1373,20 +1375,44 @@
     return { km: 10, label: 'Long Fast default' };
   }
 
-  function drawMapRangeRings(ctx, cw, ch, cam, scale, vb, located) {
-    if (!mapRangeEnabled() || !located || !located.length) return;
-    const est = mapRangeEstimate();
+  function coverageBlobSprite(color) {
+    const key = String(color || '#1ed760');
+    if (mapCoverageSprite && mapCoverageSprite.key === key) return mapCoverageSprite.canvas;
+    const size = 96;
+    const c = document.createElement('canvas');
+    c.width = size;
+    c.height = size;
+    const g = c.getContext('2d');
+    if (!g) return null;
+    const r = size / 2;
+    const grad = g.createRadialGradient(r, r, 0, r, r, r);
+    grad.addColorStop(0, 'rgba(255,255,255,0.34)');
+    grad.addColorStop(0.45, 'rgba(255,255,255,0.24)');
+    grad.addColorStop(0.78, 'rgba(255,255,255,0.085)');
+    grad.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = grad;
+    g.fillRect(0, 0, size, size);
+    g.globalCompositeOperation = 'source-in';
+    g.fillStyle = key;
+    g.fillRect(0, 0, size, size);
+    mapCoverageSprite = { key, canvas: c };
+    return c;
+  }
+
+  function drawMapCoverage(ctx, cw, ch, cam, scale, vb, located, pal) {
+    if (!mapCoverageEnabled() || !located || !located.length) return;
+    const est = mapCoverageEstimate();
+    const sprite = coverageBlobSprite(pal.cluster);
+    if (!sprite) return;
     const shifts = mapWrapShifts(vb);
     const seen = new Set();
     ctx.save();
-    ctx.lineWidth = 1.2;
-    ctx.setLineDash([5, 4]);
     for (let i = 0; i < located.length; i++) {
       const n = located[i];
       if (!nodeHasPosition(n)) continue;
       const lat = Number(n.latitude);
       const lon = Number(n.longitude);
-      const key = `${Math.round(lat * 10000)}:${Math.round(lon * 10000)}`;
+      const key = `${Math.round(lat * 2000)}:${Math.round(lon * 2000)}`;
       if (seen.has(key)) continue;
       seen.add(key);
       const p = mapProject(lat, lon);
@@ -1394,19 +1420,17 @@
       const cos = Math.max(0.12, Math.cos(lat * Math.PI / 180));
       let rx = est.km / (111.32 * cos) * scale / 180;
       let ry = est.km / 110.574 * scale / 180;
-      if (rx < 2 && ry < 2) continue; // too small to read at this zoom
-      rx = Math.min(rx, 12000);
-      ry = Math.min(ry, 12000);
-      const isSelf = !!n.is_self;
-      const h = hue(n.num);
-      ctx.strokeStyle = isSelf ? 'rgba(30,215,96,0.78)' : `hsla(${h},68%,66%,0.58)`;
+      // Keep the overlay readable when zoomed out; once zoomed in the blob
+      // expands to its true estimated radius.
+      rx = Math.min(Math.max(rx, 30), 6000);
+      ry = Math.min(Math.max(ry, 30), 6000);
       for (let si = 0; si < shifts.length; si++) {
         const sx = cw / 2 + (p.wx + shifts[si] - cam.cx) * scale;
         const sy = ch / 2 + (p.wy - cam.cy) * scale;
         if (sx + rx < -4 || sx - rx > cw + 4 || sy + ry < -4 || sy - ry > ch + 4) continue;
-        ctx.beginPath();
-        ctx.ellipse(sx, sy, rx, ry, 0, 0, Math.PI * 2);
-        ctx.stroke();
+        // Soft radial blob: overlapping nodes blend naturally and movement
+        // only needs one cached sprite stamp per node.
+        ctx.drawImage(sprite, sx - rx, sy - ry, rx * 2, ry * 2);
       }
     }
     ctx.restore();
@@ -2153,9 +2177,9 @@
       ctx.stroke();
     }
 
-    // Estimated direct-coverage rings for located nodes, drawn under map
-    // detail labels and above the base land/grid.
-    drawMapRangeRings(ctx, cw, ch, cam, scale, vb, located);
+    // Optional soft estimated-coverage blobs for located nodes, drawn under
+    // map detail labels and above the base land/grid.
+    drawMapCoverage(ctx, cw, ch, cam, scale, vb, located, pal);
 
     // Regional vector layers and labels are suspended while moving so
     // dragging/zooming only pays for the cached texture, grid and markers.
@@ -2375,17 +2399,17 @@
     }
 
     if (els.mapWaypointBtn) els.mapWaypointBtn.classList.toggle('active', !!ui.waypointDrop);
-    if (els.mapRangeBtn) {
-      const on = mapRangeEnabled();
-      els.mapRangeBtn.classList.toggle('active', on);
-      els.mapRangeBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    if (els.mapCoverageBtn) {
+      const on = mapCoverageEnabled();
+      els.mapCoverageBtn.classList.toggle('active', on);
+      els.mapCoverageBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
     }
-    if (els.mapRangeLegend) {
-      const on = mapRangeEnabled() && located.length > 0;
-      els.mapRangeLegend.classList.toggle('hidden', !on);
+    if (els.mapCoverageLegend) {
+      const on = mapCoverageEnabled() && located.length > 0;
+      els.mapCoverageLegend.classList.toggle('hidden', !on);
       if (on) {
-        const est = mapRangeEstimate();
-        els.mapRangeLegend.textContent = `Est. direct coverage ~${est.km} km · ${est.label}`;
+        const est = mapCoverageEstimate();
+        els.mapCoverageLegend.textContent = `Coverage ~${est.km} km direct est. · ${est.label}`;
       }
     }
     if (els.mapTitle) {
@@ -2628,8 +2652,8 @@
     if (ui.mapOpen) renderMap();
   }
 
-  function toggleMapRange() {
-    ui.mapRange = !mapRangeEnabled();
+  function toggleMapCoverage() {
+    ui.mapCoverage = !mapCoverageEnabled();
     if (ui.mapOpen) renderMap();
   }
 
@@ -6431,7 +6455,7 @@
   if (els.nodesMapBtn) els.nodesMapBtn.addEventListener('click', openMap);
   if (els.mapListBtn) els.mapListBtn.addEventListener('click', closeMap);
   if (els.nodesTopologyBtn) els.nodesTopologyBtn.addEventListener('click', openTopology);
-  if (els.mapRangeBtn) els.mapRangeBtn.addEventListener('click', toggleMapRange);
+  if (els.mapCoverageBtn) els.mapCoverageBtn.addEventListener('click', toggleMapCoverage);
   if (els.mapWaypointBtn) els.mapWaypointBtn.addEventListener('click', toggleWaypointDrop);
   if (els.composerQuickBtn) els.composerQuickBtn.addEventListener('click', openQuickRepliesPicker);
   if (els.mapFitBtn) els.mapFitBtn.addEventListener('click', fitMap);
