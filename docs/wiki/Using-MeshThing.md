@@ -19,8 +19,9 @@ Tap the upper-left **MESHTHING** corner **5 times within a few seconds** to laun
 
 - Turn the rotary dial to aim the highlighted beam; press the knob or preset button **1** to ACK packets before they reach the center.
 - You have **three lives** (shown as hearts). Each packet that reaches the core costs one life; when all lives are gone the round ends. There is no timer — keep playing as long as you can.
+- The HUD tracks **Score**, **Lives**, **Time** survived, and **Combo**. Completed runs with points are saved to a local **Leaderboard** showing points and time; use the **Points** and **Time** buttons to sort it. The top 10 runs are kept on the Car Thing.
 - Press the knob or **1** to start or play again; the Back button or **Exit game** closes it.
-- Touch controls are also shown for turning and ACKing. The local best score is saved on the Car Thing.
+- Touch controls are also shown for turning and ACKing.
 
 ## Screen sleep and wake
 

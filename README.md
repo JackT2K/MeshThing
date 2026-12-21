@@ -427,8 +427,9 @@ composer, and the on-screen QWERTY/numeric keyboard.
 - **MeshPing mini game** — tap the upper-left **MESHTHING** corner five times
   within a few seconds to launch a tiny radar game. Turn the rotary dial to aim
   the beam, press the knob or preset button **1** to ACK incoming packets before
-  they reach the core, and survive on three lives to chase a local high score.
-  Back exits.
+  they reach the core, and survive on three lives. Each run records points and
+  survived time on a local leaderboard (top 10 saved, sortable by **Points** or
+  **Time**). Back exits.
 - **Message reactions & replies** — press and hold a message (touch or mouse) to
   open a tapback/reply menu. Pick one of eight color emoji reactions (👍 ❤️ 😂 😮
   😢 🙏 🎉 🔥) or **Reply**; the rotary knob moves focus across the options and

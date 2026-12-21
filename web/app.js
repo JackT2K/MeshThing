@@ -59,7 +59,8 @@
     searchOverlay: $('searchOverlay'), searchInput: $('searchInput'),
     searchSummary: $('searchSummary'), searchResults: $('searchResults'), searchCloseBtn: $('searchCloseBtn'),
     gameOverlay: $('gameOverlay'), gameCanvas: $('gameCanvas'), gameBest: $('gameBest'),
-    gameScore: $('gameScore'), gameLives: $('gameLives'), gameCombo: $('gameCombo'), gameMsg: $('gameMsg'),
+    gameScore: $('gameScore'), gameLives: $('gameLives'), gameElapsed: $('gameElapsed'), gameCombo: $('gameCombo'), gameMsg: $('gameMsg'),
+    gameBoardList: $('gameBoardList'), gameSortScoreBtn: $('gameSortScoreBtn'), gameSortTimeBtn: $('gameSortTimeBtn'),
     gameStartBtn: $('gameStartBtn'), gameExitBtn: $('gameExitBtn'), gameFireBtn: $('gameFireBtn'),
     gameLeftBtn: $('gameLeftBtn'), gameRightBtn: $('gameRightBtn'),
   };
@@ -146,6 +147,7 @@
     searchQuery: '',
     searchHighlightId: null,
     meshPingTaps: [],
+    gameLeaderboardSort: 'score',
     game: null,
     drafts: {},
     telemetry: { nodes: {} },
@@ -2948,6 +2950,9 @@
   const GAME_SECTORS = 12;
   const GAME_LIVES = 3;
   const GAME_CX = 190, GAME_CY = 190, GAME_R = 170;
+  const GAME_BOARD_KEY = 'meshthing.meshping.leaderboard.v1';
+  const GAME_BOARD_MAX = 10;
+  const GAME_BOARD_SHOW = 4;
 
   function readGameColors() {
     const cs = getComputedStyle(document.body);
@@ -2975,6 +2980,89 @@
     try { localStorage.setItem('meshthing.meshping.best', String(Number(v) || 0)); } catch (e) { /* ignore */ }
   }
 
+  function fmtGameTime(sec) {
+    sec = Math.max(0, Number(sec) || 0);
+    if (sec < 60) return `${sec.toFixed(1)}s`;
+    const m = Math.floor(sec / 60);
+    const s = Math.floor(sec % 60);
+    return `${m}:${two(s)}`;
+  }
+
+  function sortGameBoard(entries, mode) {
+    const list = (Array.isArray(entries) ? entries : []).filter((e) => e && Number.isFinite(Number(e.score)) && Number.isFinite(Number(e.time))).map((e) => ({
+      score: Math.max(0, Math.round(Number(e.score) || 0)),
+      time: Math.max(0, Math.round((Number(e.time) || 0) * 10) / 10),
+      caught: Math.max(0, Math.round(Number(e.caught) || 0)),
+      lost: Math.max(0, Math.round(Number(e.lost) || 0)),
+      ts: Number(e.ts) || 0,
+    }));
+    if (mode === 'time') {
+      list.sort((a, b) => (b.time - a.time) || (b.score - a.score) || (b.ts - a.ts));
+    } else {
+      list.sort((a, b) => (b.score - a.score) || (b.time - a.time) || (b.ts - a.ts));
+    }
+    return list;
+  }
+
+  function loadGameLeaderboard() {
+    try {
+      const raw = localStorage.getItem(GAME_BOARD_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return sortGameBoard(parsed, 'score').slice(0, GAME_BOARD_MAX);
+    } catch (e) { return []; }
+  }
+
+  function saveGameLeaderboard(entries) {
+    try { localStorage.setItem(GAME_BOARD_KEY, JSON.stringify(entries.slice(0, GAME_BOARD_MAX))); } catch (e) { /* ignore */ }
+  }
+
+  function recordGameRun(g) {
+    if (!g || g.recorded) return;
+    g.recorded = true;
+    if (!(g.caught > 0) || !(g.score > 0)) return;
+    const entries = loadGameLeaderboard();
+    const entry = {
+      score: Math.round(g.score || 0),
+      time: Math.round((g.elapsed || 0) * 10) / 10,
+      caught: g.caught || 0,
+      lost: g.dropped || 0,
+      ts: Date.now(),
+    };
+    entries.push(entry);
+    const top = sortGameBoard(entries, 'score').slice(0, GAME_BOARD_MAX);
+    saveGameLeaderboard(top);
+    g.leaderboard = top;
+    g.lastRunTs = entry.ts;
+    if (entry.score > g.best || g.best < entry.score) {
+      g.best = entry.score;
+      saveGameBest(g.best);
+    }
+  }
+
+  function renderGameLeaderboard() {
+    const g = ui.game;
+    if (!g || !els.gameBoardList) return;
+    const mode = ui.gameLeaderboardSort === 'time' ? 'time' : 'score';
+    if (els.gameSortScoreBtn) els.gameSortScoreBtn.classList.toggle('on', mode === 'score');
+    if (els.gameSortTimeBtn) els.gameSortTimeBtn.classList.toggle('on', mode === 'time');
+    const sorted = sortGameBoard(g.leaderboard || [], mode);
+    const shown = sorted.slice(0, GAME_BOARD_SHOW);
+    const key = mode + '|' + (g.lastRunTs || 0) + '|' + shown.map((e) => `${e.ts}:${e.score}:${e.time}`).join(',');
+    if (g.boardKey === key) return;
+    g.boardKey = key;
+    if (!shown.length) {
+      els.gameBoardList.innerHTML = '<div class="game-board-empty">No runs yet — catch packets to set a record.</div>';
+      return;
+    }
+    els.gameBoardList.innerHTML = shown.map((e, i) =>
+      `<div class="game-board-row${e.ts && e.ts === g.lastRunTs ? ' me' : ''}">` +
+      `<span class="rank">#${i + 1}</span>` +
+      `<span class="pts">${Number(e.score) || 0} pts</span>` +
+      `<span class="time">${esc(fmtGameTime(e.time))}</span></div>`
+    ).join('');
+  }
+
   function gameSectorAngle(sector) {
     return -Math.PI / 2 + (Number(sector) || 0) * (Math.PI * 2 / GAME_SECTORS);
   }
@@ -2987,6 +3075,7 @@
       state: 'ready', score: 0, best: loadGameBest(), combo: 0, lives: GAME_LIVES,
       sector: 0, packets: [], particles: [], pulses: [], spawnTimer: 0.25, elapsed: 0,
       caught: 0, dropped: 0, lastFire: 0, raf: 0, lastTs: 0, hudTimer: 0,
+      leaderboard: loadGameLeaderboard(), recorded: false, lastRunTs: 0, boardKey: '',
       colors: readGameColors(),
       msg: 'Turn the dial to aim the beam. Press the knob or preset 1 to ACK packets before they reach the core. You have 3 lives.',
     };
@@ -3028,6 +3117,8 @@
     g.caught = 0;
     g.dropped = 0;
     g.lastFire = 0;
+    g.recorded = false;
+    g.lastRunTs = 0;
     g.msg = 'Packets incoming! Line one up with the beam, then press the knob or preset 1 to ACK it. You have 3 lives.';
     renderGameHud(true);
     drawGame(0);
@@ -3099,8 +3190,19 @@
       const l = Math.max(0, Math.min(GAME_LIVES, Number(g.lives) || 0));
       els.gameLives.textContent = '♥'.repeat(l) + '♡'.repeat(GAME_LIVES - l);
     }
+    if (els.gameElapsed) els.gameElapsed.textContent = fmtGameTime(g.elapsed || 0);
     if (els.gameCombo) els.gameCombo.textContent = `×${g.combo}`;
-    if (els.gameBest) els.gameBest.textContent = `BEST ${g.best}`;
+    if (els.gameBest) {
+      let bestScore = Number(g.best) || 0;
+      let bestTime = 0;
+      const board = g.leaderboard || [];
+      for (let i = 0; i < board.length; i++) {
+        if (Number(board[i].score) > bestScore) bestScore = Number(board[i].score);
+        if (Number(board[i].time) > bestTime) bestTime = Number(board[i].time);
+      }
+      els.gameBest.textContent = `BEST ${bestScore}` + (bestTime > 0 ? ` · ${fmtGameTime(bestTime)}` : '');
+    }
+    renderGameLeaderboard();
     if (els.gameMsg) {
       const text = g.msg + (g.state === 'over' ? ' Press the knob or preset 1 to play again.' : '');
       els.gameMsg.textContent = text;
@@ -3334,7 +3436,8 @@
         g.lives = 0;
         g.state = 'over';
         g.combo = 0;
-        g.msg = `Game over! Score ${g.score} · caught ${g.caught} · lost ${g.dropped} · best ${g.best}.`;
+        recordGameRun(g);
+        g.msg = `Game over! Score ${g.score} · ${fmtGameTime(g.elapsed)} · caught ${g.caught} · lost ${g.dropped} · best ${g.best}.`;
         renderGameHud(true);
       } else {
         g.hudTimer += dt;
@@ -5492,6 +5595,14 @@
   if (els.gameLeftBtn) els.gameLeftBtn.addEventListener('click', () => gameRotate(-1));
   if (els.gameRightBtn) els.gameRightBtn.addEventListener('click', () => gameRotate(1));
   if (els.gameExitBtn) els.gameExitBtn.addEventListener('click', closeMeshPing);
+  if (els.gameSortScoreBtn) els.gameSortScoreBtn.addEventListener('click', () => {
+    ui.gameLeaderboardSort = 'score';
+    if (ui.game) { ui.game.boardKey = ''; renderGameHud(true); }
+  });
+  if (els.gameSortTimeBtn) els.gameSortTimeBtn.addEventListener('click', () => {
+    ui.gameLeaderboardSort = 'time';
+    if (ui.game) { ui.game.boardKey = ''; renderGameHud(true); }
+  });
 
   for (const tab of els.tabs) tab.addEventListener('click', () => switchTab(tab.dataset.tab));
   els.linkBadge.addEventListener('click', () => switchTab('radio'));
