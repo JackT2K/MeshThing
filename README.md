@@ -32,6 +32,12 @@ Screenshots and animations use the built-in themes (**Forest**, **Ocean**, **Emb
 
 ![Node map](docs/screenshots/map.png)
 
+**Node details and traceroute** (tap a node for hardware, battery, position, telemetry, and live tool replies):
+
+| Node details | Traceroute response |
+| --- | --- |
+| ![Node details](docs/screenshots/node-detail.png) | ![Traceroute response](docs/screenshots/traceroute.png) |
+
 **Pairing a radio** (Scan, pick a Meshtastic node, PIN, Connect):
 
 ![Radio pairing](docs/screenshots/radio-pairing.png)
