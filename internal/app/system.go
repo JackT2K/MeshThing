@@ -313,3 +313,14 @@ func (a *App) ShareChannels() (mesh.ChannelShareInfo, error) {
 	}
 	return client.ShareChannels()
 }
+
+// ShareChannel returns a single-channel Meshtastic share URL and channel name.
+func (a *App) ShareChannel(index int32) (mesh.ChannelShareInfo, error) {
+	a.mu.Lock()
+	client := a.client
+	a.mu.Unlock()
+	if client == nil {
+		return mesh.ChannelShareInfo{}, errors.New("not connected to a Meshtastic node")
+	}
+	return client.ShareChannel(index)
+}

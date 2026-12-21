@@ -64,6 +64,23 @@ func TestNodeActionResendWaypointAndShareEndpoints(t *testing.T) {
 	}
 	backend.shareErr = nil
 
+	// Single-channel share via ?index=.
+	rec, out = doJSON(t, h, http.MethodGet, "/api/channel-share?index=1", "")
+	if rec.Code != http.StatusOK || out["url"] != "https://meshtastic.org/e/#demo?single=1" || backend.lastShareIndex != 1 {
+		t.Fatalf("GET /api/channel-share?index=1: %d %v last=%d", rec.Code, out, backend.lastShareIndex)
+	}
+	if chs, ok := out["channels"].([]any); !ok || len(chs) != 1 || chs[0] != "Ops" {
+		t.Errorf("single share channels = %v", out["channels"])
+	}
+	for _, path := range []string{"/api/channel-share?index=8", "/api/channel-share?index=nope", "/api/channel-share?index=-1"} {
+		if rec, _ := doJSON(t, h, http.MethodGet, path, ""); rec.Code != http.StatusBadRequest {
+			t.Errorf("%s status = %d, want 400", path, rec.Code)
+		}
+	}
+	if rec, _ := doJSON(t, h, http.MethodGet, "/api/channel-share?index=7", ""); rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("single share not ready status = %d", rec.Code)
+	}
+
 	rec, out = doJSON(t, h, http.MethodPost, "/api/maintenance", `{"action":"clear_thread","thread":"ch:1"}`)
 	if rec.Code != http.StatusOK || out["ok"] != true || backend.lastThread != "ch:1" {
 		t.Fatalf("clear_thread: %d %v last=%q", rec.Code, out, backend.lastThread)

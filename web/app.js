@@ -54,7 +54,8 @@
     prefQuickRepliesBtn: $('prefQuickRepliesBtn'), prefQuickRepliesLabel: $('prefQuickRepliesLabel'),
     lockBanner: $('lockBanner'), lockBannerText: $('lockBannerText'),
     quickRepliesModal: $('quickRepliesModal'), topologyModal: $('topologyModal'),
-    waypointModal: $('waypointModal'), channelShareModal: $('channelShareModal'),
+    waypointModal: $('waypointModal'), channelDetailModal: $('channelDetailModal'),
+    channelShareModal: $('channelShareModal'),
     searchOverlay: $('searchOverlay'), searchInput: $('searchInput'),
     searchSummary: $('searchSummary'), searchResults: $('searchResults'), searchCloseBtn: $('searchCloseBtn'),
   };
@@ -148,6 +149,8 @@
     waypointDrop: false,
     waypointDraft: null,
     channelShare: null,
+    channelDetail: null,
+    channelDetailTimer: null,
     quickRepliesOpen: false,
     nodeActionConfirm: '',
     nodeActionTimer: null,
@@ -900,7 +903,7 @@
         return `
         <div class="thread${t.key === ui.thread ? ' sel' : ''}${silent ? ' muted' : ''}" data-thread-idx="${i}">
           <div class="thread-top">
-            <span class="thread-title">${t.kind === 'channel' ? '#' : '@'} ${esc(t.title)}</span>
+            <span class="thread-title"${t.kind === 'channel' ? ` data-channel-index="${t.index}"` : ''}>${t.kind === 'channel' ? '#' : '@'} ${esc(t.title)}</span>
             ${tag}
             ${unread ? `<span class="thread-badge">${unread > 99 ? '99+' : unread}</span>` : ''}
             <span class="thread-time">${t.last ? esc(fmtTime(t.last.time)) : ''}</span>
@@ -960,7 +963,7 @@
     }
     const moreBtn = `<button class="mini-btn thread-more-btn" id="threadMenuBtn" type="button" aria-label="Thread actions" title="Thread actions">⋯</button>`;
     if (thread.kind === 'channel') {
-      els.threadHead.innerHTML = `<span class="hash">#</span><span>${esc(thread.title)}</span>` +
+      els.threadHead.innerHTML = `<span class="hash">#</span><span class="channel-title-name" data-channel-index="${thread.index}">${esc(thread.title)}</span>` +
         `<span class="sub">channel ${thread.index}${thread.index === 0 ? ' · primary' : ''}${isMutedChannel(thread.index) ? ' · muted' : ''}</span>` +
         `<span class="head-hint">${state.link === 'ready' ? 'select / tap to type' : ''}</span>` + moreBtn;
     } else {
@@ -2403,6 +2406,7 @@
       renderSettings();
     }
     if (ui.kb) renderKeyboard();
+    if (ui.channelDetail) renderChannelDetail();
   }
 
   /* ---------------- actions ---------------- */
@@ -2871,6 +2875,7 @@
       if (ui.topologyOpen) { closeTopology(); return; }
       if (ui.waypointModal) { closeWaypointModal(); return; }
       if (ui.channelShare) { closeShareModal(); return; }
+      if (ui.channelDetail) { closeChannelDetail(); return; }
     }
     touchActivity();
     if (ui.prefs && ui.prefs.knob_reverse) {
@@ -4379,6 +4384,11 @@
       const adding = m.mode === 'add';
       closeChannelModal();
       renderNodeSettings();
+      if (ui.channelDetail) {
+        ui.channelDetail.ns = info;
+        ui.channelDetail.loading = false;
+        renderChannelDetail();
+      }
       toast(adding ? 'Channel added — node may restart' : 'Channel saved — node may restart', 4000);
     } catch (e) {
       const cur = ui.channelModal || m;
@@ -4402,10 +4412,15 @@
     m.error = '';
     renderChannelModal();
     try {
-      const info = await apiPost('/api/node-channels', { action: 'delete', index: m.index });
+      const idx = m.index;
+      const info = await apiPost('/api/node-channels', { action: 'delete', index: idx });
       ui.nodeSettings = info;
       closeChannelModal();
       renderNodeSettings();
+      if (ui.channelDetail) {
+        if (Number(ui.channelDetail.index) === Number(idx)) closeChannelDetail();
+        else { ui.channelDetail.ns = info; renderChannelDetail(); }
+      }
       toast('Channel deleted — node may restart', 4000);
     } catch (e) {
       const cur = ui.channelModal || m;
@@ -4522,6 +4537,200 @@
     </div>`;
   }
 
+  /* ---------------- channel detail & analytics ---------------- */
+
+  function channelInfoForDetail(index) {
+    const idx = Number(index);
+    const d = ui.channelDetail;
+    const ns = (d && d.ns) || ui.nodeSettings;
+    if (ns && Array.isArray(ns.channels)) {
+      for (let i = 0; i < ns.channels.length; i++) {
+        if (Number(ns.channels[i].index) === idx) return ns.channels[i];
+      }
+    }
+    const st = (state && state.channels) || [];
+    for (let i = 0; i < st.length; i++) {
+      if (Number(st[i].index) === idx) {
+        return { index: st[i].index, name: st[i].name || `Channel ${idx + 1}`, role: st[i].role || (st[i].primary ? 'primary' : 'secondary') };
+      }
+    }
+    return { index: idx, name: `Channel ${idx + 1}`, role: idx === 0 ? 'primary' : 'secondary' };
+  }
+
+  function channelAnalytics(index) {
+    const idx = Number(index);
+    const all = ((state && state.messages) || []).filter((m) => !m.direct && Number(m.channel) === idx);
+    const msgs = all.filter((m) => !m.reaction);
+    const reactions = all.length - msgs.length;
+    const replies = msgs.filter((m) => !!m.reply_id).length;
+    const now = Math.floor(Date.now() / 1000);
+    let last24 = 0;
+    const senders = {};
+    const buckets = [0, 0, 0, 0, 0, 0, 0];
+    let lastTs = 0;
+    for (let i = 0; i < msgs.length; i++) {
+      const m = msgs[i];
+      const ts = Number(m.time) || 0;
+      if (ts) {
+        if (now - ts <= 86400) last24++;
+        if (ts > lastTs) lastTs = ts;
+        const days = Math.floor((now - ts) / 86400);
+        if (days >= 0 && days < 7) buckets[6 - days]++;
+      } else {
+        buckets[6]++;
+      }
+      const num = m.mine ? state.my_node_num : m.from;
+      if (num) senders[num] = (senders[num] || 0) + 1;
+    }
+    const topSenders = Object.keys(senders).map((k) => ({ num: Number(k), count: senders[k] }))
+      .sort((a, b) => b.count - a.count).slice(0, 5);
+    const incoming = msgs.filter((m) => !m.mine);
+    const snrs = incoming.map((m) => Number(m.rx_snr)).filter((v) => Number.isFinite(v) && v !== 0);
+    const hops = incoming.map((m) => Number(m.hops)).filter((v) => Number.isFinite(v) && v >= 0);
+    const avg = (arr) => arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : null;
+    return {
+      total: msgs.length, reactions, replies, last24, unread: Number(ui.unread[`ch:${idx}`]) || 0,
+      participants: Object.keys(senders).length, topSenders, buckets, lastTs,
+      avgSnr: avg(snrs), bestSnr: snrs.length ? Math.max.apply(null, snrs) : null,
+      avgHops: avg(hops),
+    };
+  }
+
+  function channelActivitySVG(buckets) {
+    const W = 380, H = 86, pad = 4, dayW = (W - pad * 2) / 7;
+    const max = Math.max.apply(null, buckets.concat([1]));
+    const bars = [];
+    for (let i = 0; i < buckets.length; i++) {
+      const c = buckets[i];
+      const h = c ? Math.max(3, Math.round(c / max * 50)) : 1;
+      const x = pad + i * dayW + dayW * 0.16;
+      const bw = dayW * 0.68;
+      const y = 62 - h;
+      const cx = x + bw / 2;
+      bars.push(`<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${h}" rx="2" fill="var(--accent)" opacity="${c ? 0.85 : 0.25}"></rect>` +
+        (c ? `<text x="${cx.toFixed(1)}" y="${(y - 2).toFixed(1)}" text-anchor="middle" font-size="8" fill="var(--muted)">${c}</text>` : '') +
+        `<text x="${cx.toFixed(1)}" y="76" text-anchor="middle" font-size="8" fill="var(--faint)">${i === 6 ? 'Today' : `-${6 - i}d`}</text>`);
+    }
+    return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Channel messages per day for the last 7 days">${bars.join('')}</svg>`;
+  }
+
+  function closeChannelDetail() {
+    if (!ui.channelDetail) return;
+    clearTimeout(ui.channelDetailTimer);
+    ui.channelDetailTimer = null;
+    ui.channelDetail = null;
+    if (els.channelDetailModal) {
+      els.channelDetailModal.classList.add('hidden');
+      els.channelDetailModal.innerHTML = '';
+    }
+  }
+
+  function openChannelDetail(index) {
+    const idx = Number(index);
+    if (!Number.isFinite(idx) || idx < 0) return;
+    if (ui.kb) closeKeyboard(true);
+    ui.channelDetail = { index: idx, ns: ui.nodeSettings || null, loading: !ui.nodeSettings, error: '', confirmClear: false };
+    renderChannelDetail();
+    fetch('/api/node-settings')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((ns) => {
+        if (!ui.channelDetail || Number(ui.channelDetail.index) !== idx) return;
+        ui.channelDetail.loading = false;
+        if (ns && ns.available) {
+          ui.nodeSettings = ns;
+          ui.channelDetail.ns = ns;
+        } else {
+          ui.channelDetail.ns = null;
+          ui.channelDetail.error = (ns && ns.reason) || 'Channel settings unavailable while disconnected.';
+        }
+        renderChannelDetail();
+      })
+      .catch(() => {
+        if (!ui.channelDetail || Number(ui.channelDetail.index) !== idx) return;
+        ui.channelDetail.loading = false;
+        ui.channelDetail.error = 'Channel settings unavailable while disconnected.';
+        renderChannelDetail();
+      });
+  }
+
+  function renderChannelDetail() {
+    const modal = els.channelDetailModal;
+    if (!modal) return;
+    const d = ui.channelDetail;
+    if (!d) {
+      modal.classList.add('hidden');
+      modal.innerHTML = '';
+      return;
+    }
+    const prevScroll = modal.scrollTop;
+    const ch = channelInfoForDetail(d.index);
+    const a = channelAnalytics(d.index);
+    const muted = isMutedChannel(d.index);
+    const keyText = d.loading ? 'Reading…' : (ch.psk_kind ? channelKeyDesc(ch.psk_kind, ch.psk_bytes) : (d.error || 'Not reported by node'));
+    const infoRows = [
+      ['Channel', `# ${ch.name || `Channel ${d.index + 1}`}`],
+      ['Index', `${d.index}${Number(d.index) === 0 || ch.role === 'primary' ? ' · primary' : ' · secondary'}`],
+      ['Key', keyText],
+      ['MQTT uplink', ch.uplink_enabled === undefined ? '—' : (ch.uplink_enabled ? 'Enabled' : 'Off')],
+      ['MQTT downlink', ch.downlink_enabled === undefined ? '—' : (ch.downlink_enabled ? 'Enabled' : 'Off')],
+      ['Alerts', muted ? 'Muted' : 'On'],
+    ];
+    const stats = [
+      ['Messages', String(a.total)],
+      ['Last 24h', String(a.last24)],
+      ['Participants', String(a.participants)],
+      ['Unread', String(a.unread)],
+      ['Reactions', String(a.reactions)],
+      ['Replies', String(a.replies)],
+      ['Avg SNR', a.avgSnr === null ? '—' : fmtSnr(a.avgSnr)],
+      ['Best SNR', a.bestSnr === null ? '—' : fmtSnr(a.bestSnr)],
+      ['Avg hops', a.avgHops === null ? '—' : `${a.avgHops.toFixed(1)}`],
+      ['Last message', a.lastTs ? `${fmtTime(a.lastTs)} · ${relTime(a.lastTs)}` : 'None'],
+    ];
+    const sendersHTML = a.topSenders.length ? a.topSenders.map((s) => {
+      const label = Number(s.num) === Number(state.my_node_num) ? 'You' : nodeLabel(s.num);
+      return `<button type="button" class="channel-sender-row" data-sender-num="${Number(s.num)}">` +
+        `<span class="channel-sender-name">${esc(label)}</span><span class="channel-sender-count">${s.count} msg${s.count === 1 ? '' : 's'}</span></button>`;
+    }).join('') : '<div class="channel-detail-empty">No messages on this channel yet.</div>';
+    modal.classList.remove('hidden');
+    modal.innerHTML = `<div class="modal-card channel-detail-card">
+      <div class="modal-head">
+        <h3>Channel details</h3>
+        <button class="btn" id="channelDetailCloseBtn" type="button">Back</button>
+      </div>
+      <div class="channel-detail-hero">
+        <span class="hash">#</span>
+        <div class="channel-detail-hero-title">
+          <div class="channel-detail-hero-name">${esc(ch.name || `Channel ${d.index + 1}`)}</div>
+          <div class="channel-detail-hero-sub">channel ${d.index} · ${esc(ch.role || 'secondary')}${muted ? ' · muted' : ''}</div>
+        </div>
+      </div>
+      <div class="btn-row channel-detail-actions">
+        <button class="btn primary" type="button" data-ch-detail-action="edit"${d.loading ? ' disabled' : ''}>Edit channel</button>
+        <button class="btn" type="button" data-ch-detail-action="share">Share channel</button>
+        <button class="btn" type="button" data-ch-detail-action="mute">${muted ? 'Unmute channel' : 'Mute channel'}</button>
+        <button class="btn" type="button" data-ch-detail-action="unread">${a.unread > 0 ? 'Mark read' : 'Mark unread'}</button>
+        <button class="btn danger" type="button" data-ch-detail-action="clear">${d.confirmClear ? 'Confirm clear messages' : 'Clear messages'}</button>
+      </div>
+      ${d.error ? `<div class="hint error">${esc(d.error)}</div>` : ''}
+      <div class="channel-detail-section">
+        <h4>Channel settings</h4>
+        ${kvRowsHTML(infoRows)}
+      </div>
+      <div class="channel-detail-section">
+        <h4>Activity</h4>
+        <div class="channel-analytics-grid">${stats.map(([k, v]) => `<div class="channel-stat"><span class="k">${esc(k)}</span><span class="v">${esc(v)}</span></div>`).join('')}</div>
+        <div class="channel-activity-chart">${channelActivitySVG(a.buckets)}</div>
+      </div>
+      <div class="channel-detail-section">
+        <h4>Top senders</h4>
+        <div class="channel-sender-list">${sendersHTML}</div>
+      </div>
+      <div class="hint">${d.confirmClear ? 'Tap “Confirm clear messages” again to remove this channel\'s local history.' : 'Hold a channel name in Chats or the thread header to open these details and analytics. Analytics are computed on this Car Thing from local message history.'}</div>
+    </div>`;
+    modal.scrollTop = prevScroll;
+  }
+
   /* ---------------- channel share QR ---------------- */
 
   function closeShareModal() {
@@ -4532,18 +4741,20 @@
     }
   }
 
-  async function openShareModal() {
+  async function openShareModal(index) {
     if (ui.kb) closeKeyboard(true);
-    ui.channelShare = { loading: true };
+    const hasIndex = index !== undefined && index !== null;
+    ui.channelShare = { loading: true, index: hasIndex ? Number(index) : null };
     renderShareModal();
     try {
-      const r = await fetch('/api/channel-share');
+      const url = hasIndex ? `/api/channel-share?index=${encodeURIComponent(Number(index))}` : '/api/channel-share';
+      const r = await fetch(url);
       let data = {};
       try { data = await r.json(); } catch (e) { data = {}; }
       if (!r.ok) throw new Error(data.error || 'Could not create share code');
-      ui.channelShare = { loading: false, data };
+      ui.channelShare = { loading: false, index: hasIndex ? Number(index) : null, data };
     } catch (e) {
-      ui.channelShare = { loading: false, error: e.message || 'Could not create share code' };
+      ui.channelShare = { loading: false, index: hasIndex ? Number(index) : null, error: e.message || 'Could not create share code' };
     }
     renderShareModal();
   }
@@ -4556,13 +4767,17 @@
       els.channelShareModal.innerHTML = '';
       return;
     }
+    const d = st.data || {};
+    const isSingle = st.index !== null && st.index !== undefined;
+    const title = isSingle
+      ? `Share channel${d.channels && d.channels[0] ? ` · #${d.channels[0]}` : ''}`
+      : 'Share channels';
     let body = '';
     if (st.loading) {
       body = '<div class="search-empty">Building channel share code…</div>';
     } else if (st.error) {
       body = `<div class="hint error">${esc(st.error)}</div>`;
     } else {
-      const d = st.data || {};
       const channels = (d.channels || []).join(', ') || 'Channels';
       body = `<div class="share-body">
           <div class="share-qr-wrap"><img class="share-qr" alt="Channel share QR code" src="data:image/png;base64,${esc(d.qr_png_base64 || '')}"></div>
@@ -4578,7 +4793,7 @@
     els.channelShareModal.classList.remove('hidden');
     els.channelShareModal.innerHTML = `<div class="modal-card share-modal-card">
       <div class="modal-head">
-        <h3>Share channels</h3>
+        <h3>${esc(title)}</h3>
         <button class="btn" id="shareCloseBtn" type="button">Close</button>
       </div>
       ${body}
@@ -4801,6 +5016,42 @@
 
   /* ---------------- event wiring ---------------- */
 
+  let channelLongPress = null;
+  let suppressChannelClickUntil = 0;
+  function cancelChannelLongPress() {
+    if (!channelLongPress) return;
+    clearTimeout(channelLongPress.timer);
+    channelLongPress = null;
+  }
+  function startChannelLongPress(e) {
+    if (e.button !== undefined && e.button !== 0) return;
+    const target = e.target.closest ? e.target.closest('[data-channel-index]') : null;
+    if (!target) return;
+    const index = Number(target.dataset.channelIndex);
+    if (!Number.isFinite(index) || index < 0) return;
+    cancelChannelLongPress();
+    const rec = { x: e.clientX, y: e.clientY, index, timer: 0 };
+    rec.timer = setTimeout(() => {
+      if (channelLongPress !== rec) return;
+      channelLongPress = null;
+      suppressChannelClickUntil = Date.now() + 700;
+      openChannelDetail(index);
+    }, 550);
+    channelLongPress = rec;
+  }
+  function channelLongPressMove(e) {
+    if (!channelLongPress) return;
+    if (Math.abs(e.clientX - channelLongPress.x) > 10 || Math.abs(e.clientY - channelLongPress.y) > 10) cancelChannelLongPress();
+  }
+  [els.threads, els.threadHead].forEach((host) => {
+    if (!host) return;
+    host.addEventListener('pointerdown', startChannelLongPress);
+    host.addEventListener('pointermove', channelLongPressMove);
+    host.addEventListener('pointerup', cancelChannelLongPress);
+    host.addEventListener('pointercancel', cancelChannelLongPress);
+    host.addEventListener('pointerleave', cancelChannelLongPress);
+  });
+
   for (const tab of els.tabs) tab.addEventListener('click', () => switchTab(tab.dataset.tab));
   els.linkBadge.addEventListener('click', () => switchTab('radio'));
   if (els.nodesSortBtn) els.nodesSortBtn.addEventListener('click', openNodesSortPicker);
@@ -4893,6 +5144,7 @@
   }
 
   els.threads.addEventListener('click', (e) => {
+    if (Date.now() < suppressChannelClickUntil) return;
     if (e.target.closest('#threadUnreadBtn')) {
       ui.unreadOnly = !ui.unreadOnly;
       render();
@@ -5238,6 +5490,68 @@
             renderWaypointModal();
           },
         });
+      }
+    });
+  }
+  if (els.channelDetailModal) {
+    els.channelDetailModal.addEventListener('click', (e) => {
+      if (e.target === els.channelDetailModal || e.target.closest('#channelDetailCloseBtn')) { closeChannelDetail(); return; }
+      const d = ui.channelDetail;
+      if (!d) return;
+      const sender = e.target.closest('[data-sender-num]');
+      if (sender) {
+        const num = Number(sender.dataset.senderNum);
+        closeChannelDetail();
+        if (num) openNodeDetail(num);
+        return;
+      }
+      const btn = e.target.closest('[data-ch-detail-action]');
+      if (!btn) return;
+      const act = btn.dataset.chDetailAction;
+      if (act === 'share') { openShareModal(d.index); return; }
+      if (act === 'mute') {
+        const p = togglePrefList('muted_channels', d.index);
+        if (p && p.then) p.then(() => { if (ui.channelDetail) renderChannelDetail(); });
+        else renderChannelDetail();
+        return;
+      }
+      if (act === 'unread') {
+        const key = `ch:${d.index}`;
+        const has = (Number(ui.unread[key]) || 0) > 0;
+        if (has) delete ui.unread[key];
+        else ui.unread[key] = 1;
+        render();
+        if (ui.channelDetail) renderChannelDetail();
+        return;
+      }
+      if (act === 'clear') {
+        if (!d.confirmClear) {
+          d.confirmClear = true;
+          renderChannelDetail();
+          clearTimeout(ui.channelDetailTimer);
+          ui.channelDetailTimer = setTimeout(() => {
+            if (ui.channelDetail) { ui.channelDetail.confirmClear = false; renderChannelDetail(); }
+          }, 3500);
+          return;
+        }
+        clearTimeout(ui.channelDetailTimer);
+        d.confirmClear = false;
+        clearThread(`ch:${d.index}`).then(() => { if (ui.channelDetail) renderChannelDetail(); });
+        return;
+      }
+      if (act === 'edit') {
+        const ns = d.ns || ui.nodeSettings;
+        let chInfo = null;
+        if (ns && Array.isArray(ns.channels)) {
+          for (let i = 0; i < ns.channels.length; i++) {
+            if (Number(ns.channels[i].index) === Number(d.index)) { chInfo = ns.channels[i]; break; }
+          }
+        }
+        if (!chInfo) {
+          toast(ns ? 'Channel is disabled or not reported by the node' : 'Channel settings unavailable while disconnected');
+          return;
+        }
+        openChannelModal('edit', chInfo);
       }
     });
   }

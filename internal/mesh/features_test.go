@@ -207,6 +207,40 @@ func TestShareChannelsAndNodeAction(t *testing.T) {
 	if fields != 3 { // two channels + lora config
 		t.Fatalf("share payload fields = %d, want 3", fields)
 	}
+	single, err := h.c.ShareChannel(1)
+	if err != nil {
+		t.Fatalf("ShareChannel(1): %v", err)
+	}
+	if len(single.Channels) != 1 || single.Channels[0] != "Ops" {
+		t.Fatalf("single share channels = %v", single.Channels)
+	}
+	rawSingle, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(single.URL, "https://meshtastic.org/e/#"))
+	if err != nil || len(rawSingle) == 0 {
+		t.Fatalf("decode single share payload: %v", err)
+	}
+	singleFields := 0
+	for len(rawSingle) > 0 {
+		_, typ, n := protowire.ConsumeTag(rawSingle)
+		if n < 0 || typ != protowire.BytesType {
+			t.Fatalf("bad single share wire tag")
+		}
+		rawSingle = rawSingle[n:]
+		_, n = protowire.ConsumeBytes(rawSingle)
+		if n < 0 {
+			t.Fatalf("bad single share wire bytes")
+		}
+		rawSingle = rawSingle[n:]
+		singleFields++
+	}
+	if singleFields != 2 { // selected channel + lora config
+		t.Fatalf("single share payload fields = %d, want 2", singleFields)
+	}
+	if _, err := h.c.ShareChannel(2); err == nil {
+		t.Fatal("disabled channel share should fail")
+	}
+	if _, err := h.c.ShareChannel(9); err == nil {
+		t.Fatal("unknown channel share should fail")
+	}
 
 	// Unknown action is rejected before sending anything.
 	if err := h.c.RunNodeAction(context.Background(), "bogus"); err == nil {

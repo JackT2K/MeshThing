@@ -48,6 +48,7 @@ type fakeBackend struct {
 	lastWaypoint   mesh.SendWaypointRequest
 	shareInfo      mesh.ChannelShareInfo
 	shareErr       error
+	lastShareIndex int32
 	resendErr      error
 	lastResendID   uint32
 }
@@ -576,10 +577,29 @@ func (f *fakeBackend) SendWaypoint(req mesh.SendWaypointRequest) (uint32, error)
 func (f *fakeBackend) ShareChannels() (mesh.ChannelShareInfo, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.lastShareIndex = -1
 	if f.shareErr != nil {
 		return mesh.ChannelShareInfo{}, f.shareErr
 	}
 	return f.shareInfo, nil
+}
+
+func (f *fakeBackend) ShareChannel(index int32) (mesh.ChannelShareInfo, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.lastShareIndex = index
+	if f.shareErr != nil {
+		return mesh.ChannelShareInfo{}, f.shareErr
+	}
+	if index == 7 {
+		return mesh.ChannelShareInfo{}, mesh.ErrNotReady
+	}
+	info := f.shareInfo
+	if len(info.Channels) > 1 {
+		info.Channels = []string{info.Channels[index]}
+	}
+	info.URL = info.URL + "?single=" + fmt.Sprint(index)
+	return info, nil
 }
 
 func (f *fakeBackend) RequestNodeTool(nodeNum uint32, tool string) (uint32, error) {

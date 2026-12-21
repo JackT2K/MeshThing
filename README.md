@@ -378,7 +378,12 @@ composer, and the on-screen QWERTY/numeric keyboard.
   mark it read/unread, mute the channel, ignore a DM peer, send a quick reply,
   or clear the conversation after confirmation. Per-thread drafts are saved
   locally and restored when switching threads or reloading. Failed/no-ack
-  messages can be retried from the message menu (**Resend**).
+  messages can be retried from the message menu (**Resend**). **Press and hold
+  a channel name** in the thread list or thread header to open **Channel
+  details**: edit that channel, share only that channel as a QR/link, mute it,
+  mark it read/unread, or clear its messages, plus local analytics (message and
+  24-hour counts, participants, unread, reactions, replies, average/best SNR,
+  average hops, last message, top senders, and a 7-day activity chart).
 - **Favorites, ignored nodes, and notifications** — star favorite nodes to pin
   them above other nodes, or ignore a node to silence its messages, unread
   badges, and wake alerts. Channels can be muted individually. **Wake for
@@ -528,7 +533,8 @@ composer, and the on-screen QWERTY/numeric keyboard.
     they can be shared with other nodes on that channel. **Share QR** builds a
     Meshtastic-standard `meshtastic.org/e/#…` share URL/ChannelSet (enabled
     channels plus current LoRa config), shows it as text, and renders a QR PNG
-    on-device for scanning with the Meshtastic app.
+    on-device for scanning with the Meshtastic app. **Share channel** in
+    Channel Details creates the same share code with only that single channel.
 - **Resilience** — startup auto-connect from `--addr`/state file (can be
   disabled in Settings), reconnect (5 s), config handshake retries, 30 s
   heartbeat, link-loss detection, and a serialized BLE drain loop.
@@ -556,7 +562,7 @@ The daemon exposes a small localhost API used by the kiosk UI:
 | `POST /api/node/action` | `{"action":"reboot|shutdown|reset_config|reset_nodedb|factory_reset"}` — node admin action |
 | `POST /api/resend` | `{"id":…}` — retry a failed/no-ack outgoing message |
 | `POST /api/waypoint` | `{"name":…,"description":…,"latitude":…,"longitude":…}` — broadcast a waypoint |
-| `GET /api/channel-share` | Meshtastic channel-share URL, channel names, and QR PNG (`qr_png_base64`) |
+| `GET /api/channel-share` | Meshtastic channel-share URL, channel names, and QR PNG (`qr_png_base64`); optional `?index=0..7` for one channel |
 | `POST /api/maintenance` | `{"action":"clear_history|clear_thread|forget_node|restart_bluetooth|factory_reset|reboot","thread":"ch:0|dm:…"}` |
 
 It listens on `127.0.0.1` by default; do not expose it to untrusted networks

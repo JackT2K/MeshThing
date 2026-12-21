@@ -48,6 +48,7 @@ type Backend interface {
 	ResendMessage(id uint32) (uint32, error)
 	SendWaypoint(req mesh.SendWaypointRequest) (uint32, error)
 	ShareChannels() (mesh.ChannelShareInfo, error)
+	ShareChannel(index int32) (mesh.ChannelShareInfo, error)
 	RestartBluetooth() error
 	FactoryReset() error
 }
@@ -421,7 +422,18 @@ func (s *Server) handleWaypoint(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleChannelShare(w http.ResponseWriter, r *http.Request) {
-	info, err := s.backend.ShareChannels()
+	var info mesh.ChannelShareInfo
+	var err error
+	if raw := strings.TrimSpace(r.URL.Query().Get("index")); raw != "" {
+		idx, parseErr := strconv.Atoi(raw)
+		if parseErr != nil || idx < 0 || idx > 7 {
+			writeErr(w, http.StatusBadRequest, errors.New("channel index must be between 0 and 7"))
+			return
+		}
+		info, err = s.backend.ShareChannel(int32(idx))
+	} else {
+		info, err = s.backend.ShareChannels()
+	}
 	if err != nil {
 		status := http.StatusBadRequest
 		if errors.Is(err, mesh.ErrNotReady) {
