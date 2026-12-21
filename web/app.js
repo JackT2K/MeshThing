@@ -6258,6 +6258,18 @@
     if (e.target.closest && e.target.closest('#infoCloseBtn')) { closeInfoModal(); return; }
     if (els.infoModal && e.target === els.infoModal) closeInfoModal();
   });
+  // Touch and mouse clicks can leave Chromium's focus ring on a button after
+  // a settings toggle or picker closes. Drop pointer focus once the click is
+  // handled, while leaving text inputs focused for the on-screen keyboard.
+  document.addEventListener('click', () => {
+    const active = document.activeElement;
+    if (!active || active === document.body) return;
+    const tag = active.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if (tag === 'BUTTON' || active.getAttribute('role') === 'button') {
+      try { active.blur({ preventScroll: true }); } catch (e) { active.blur(); }
+    }
+  });
 
   let channelLongPress = null;
   let suppressChannelClickUntil = 0;
