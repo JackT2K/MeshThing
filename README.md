@@ -13,8 +13,9 @@ runs a Chromium kiosk UI.
 Screenshots and animations use the built-in themes (**Forest**, **Ocean**, **Ember**, **Violet**, **Daylight**) with generic mock data.
 
 > **User guide / wiki:** step-by-step flashing, Bluetooth pairing, and a
-> walkthrough of every tab and control are in
-> [docs/wiki/Home.md](docs/wiki/Home.md) — written as a practical guide rather
+> walkthrough of every tab and control are in the
+> [MeshThing Wiki](https://github.com/JackT2K/MeshThing/wiki) (also mirrored in
+> [docs/wiki/Home.md](docs/wiki/Home.md)) — written as a practical guide rather
 > than a technical reference.
 
 ![Chats](docs/screenshots/chats.png)
