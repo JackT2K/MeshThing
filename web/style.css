@@ -2179,7 +2179,7 @@ body.lock-preview #app { opacity: 0.22; }
 .channel-sender-count { flex: none; margin-left: 8px; font-size: 10.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .channel-detail-empty { padding: 8px 0; font-size: 11px; color: var(--faint); line-height: 1.5; }
 
-/* ---------- easter egg: MeshPing mini game ---------- */
+/* ---------- MeshPing mini game ---------- */
 .game-overlay {
   position: absolute;
   top: 0;
@@ -2220,14 +2220,6 @@ body.lock-preview #app { opacity: 0.22; }
   font-weight: 850;
   letter-spacing: 2px;
   color: var(--accent);
-}
-.game-title span {
-  margin-left: 8px;
-  font-size: 9px;
-  font-weight: 700;
-  letter-spacing: 1.2px;
-  text-transform: uppercase;
-  color: var(--faint);
 }
 .game-best {
   font-size: 11px;
@@ -2287,6 +2279,12 @@ body.lock-preview #app { opacity: 0.22; }
   font-weight: 800;
   color: var(--text-bright);
   font-variant-numeric: tabular-nums;
+}
+.game-stat .game-lives {
+  color: var(--danger);
+  letter-spacing: 1px;
+  font-size: 16px;
+  line-height: 21px;
 }
 .game-msg {
   min-height: 54px;

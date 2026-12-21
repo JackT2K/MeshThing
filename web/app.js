@@ -59,7 +59,7 @@
     searchOverlay: $('searchOverlay'), searchInput: $('searchInput'),
     searchSummary: $('searchSummary'), searchResults: $('searchResults'), searchCloseBtn: $('searchCloseBtn'),
     gameOverlay: $('gameOverlay'), gameCanvas: $('gameCanvas'), gameBest: $('gameBest'),
-    gameScore: $('gameScore'), gameTime: $('gameTime'), gameCombo: $('gameCombo'), gameMsg: $('gameMsg'),
+    gameScore: $('gameScore'), gameLives: $('gameLives'), gameCombo: $('gameCombo'), gameMsg: $('gameMsg'),
     gameStartBtn: $('gameStartBtn'), gameExitBtn: $('gameExitBtn'), gameFireBtn: $('gameFireBtn'),
     gameLeftBtn: $('gameLeftBtn'), gameRightBtn: $('gameRightBtn'),
   };
@@ -145,7 +145,7 @@
     searchOpen: false,
     searchQuery: '',
     searchHighlightId: null,
-    easterEggTaps: [],
+    meshPingTaps: [],
     game: null,
     drafts: {},
     telemetry: { nodes: {} },
@@ -2943,10 +2943,10 @@
     else if (ui.tab === 'settings') settingsAction(act);
   }
 
-  /* ---------------- MeshPing easter egg mini game ---------------- */
+  /* ---------------- MeshPing mini game ---------------- */
 
   const GAME_SECTORS = 12;
-  const GAME_DURATION = 35;
+  const GAME_LIVES = 3;
   const GAME_CX = 190, GAME_CY = 190, GAME_R = 170;
 
   function readGameColors() {
@@ -2979,16 +2979,16 @@
     return -Math.PI / 2 + (Number(sector) || 0) * (Math.PI * 2 / GAME_SECTORS);
   }
 
-  function openEasterEggGame() {
+  function openMeshPing() {
     if (ui.game) return;
     if (els.gameOverlay && els.gameOverlay.classList.contains('hidden') === false) return;
-    ui.easterEggTaps = [];
+    ui.meshPingTaps = [];
     const g = {
-      state: 'ready', score: 0, best: loadGameBest(), combo: 0, timeLeft: GAME_DURATION,
+      state: 'ready', score: 0, best: loadGameBest(), combo: 0, lives: GAME_LIVES,
       sector: 0, packets: [], particles: [], pulses: [], spawnTimer: 0.25, elapsed: 0,
       caught: 0, dropped: 0, lastFire: 0, raf: 0, lastTs: 0, hudTimer: 0,
       colors: readGameColors(),
-      msg: 'Turn the dial to aim the beam. Press the knob or preset 1 to ACK packets before they fade into the center.',
+      msg: 'Turn the dial to aim the beam. Press the knob or preset 1 to ACK packets before they reach the core. You have 3 lives.',
     };
     ui.game = g;
     if (els.gameOverlay) els.gameOverlay.classList.remove('hidden');
@@ -3002,7 +3002,7 @@
     g.raf = requestAnimationFrame(gameLoop);
   }
 
-  function closeEasterEggGame() {
+  function closeMeshPing() {
     if (!ui.game) return;
     if (ui.game.raf) cancelAnimationFrame(ui.game.raf);
     ui.game = null;
@@ -3019,7 +3019,7 @@
     g.state = 'playing';
     g.score = 0;
     g.combo = 0;
-    g.timeLeft = GAME_DURATION;
+    g.lives = GAME_LIVES;
     g.packets = [];
     g.particles = [];
     g.pulses = [];
@@ -3028,7 +3028,7 @@
     g.caught = 0;
     g.dropped = 0;
     g.lastFire = 0;
-    g.msg = 'Packets incoming! Turn the dial to line one up with the highlighted beam, then press the knob or preset 1.';
+    g.msg = 'Packets incoming! Line one up with the beam, then press the knob or preset 1 to ACK it. You have 3 lives.';
     renderGameHud(true);
     drawGame(0);
   }
@@ -3081,7 +3081,7 @@
   function gameAction(act) {
     const g = ui.game;
     if (!g) return;
-    if (act === 'back') { closeEasterEggGame(); return; }
+    if (act === 'back') { closeMeshPing(); return; }
     if (act === 'select' || act === 'preset1') {
       if (g.state === 'playing') gameFire();
       else startGameRound();
@@ -3095,7 +3095,10 @@
     const g = ui.game;
     if (!g) return;
     if (els.gameScore) els.gameScore.textContent = String(g.score);
-    if (els.gameTime) els.gameTime.textContent = String(Math.max(0, Math.ceil(g.timeLeft)));
+    if (els.gameLives) {
+      const l = Math.max(0, Math.min(GAME_LIVES, Number(g.lives) || 0));
+      els.gameLives.textContent = '♥'.repeat(l) + '♡'.repeat(GAME_LIVES - l);
+    }
     if (els.gameCombo) els.gameCombo.textContent = `×${g.combo}`;
     if (els.gameBest) els.gameBest.textContent = `BEST ${g.best}`;
     if (els.gameMsg) {
@@ -3274,7 +3277,7 @@
       ctx.fill();
       ctx.fillStyle = col.accent;
       ctx.font = '800 15px "DejaVu Sans", sans-serif';
-      ctx.fillText(g.state === 'ready' ? 'READY' : 'TIME UP', GAME_CX, GAME_CY - 8);
+      ctx.fillText(g.state === 'ready' ? 'READY' : 'GAME OVER', GAME_CX, GAME_CY - 8);
       ctx.fillStyle = col.muted;
       ctx.font = '600 10px "DejaVu Sans", sans-serif';
       ctx.fillText(g.state === 'ready' ? 'knob / 1 to start' : 'knob / 1 to retry', GAME_CX, GAME_CY + 12);
@@ -3310,26 +3313,28 @@
         });
         g.spawnTimer = Math.max(0.62, 0.98 - g.elapsed * 0.008) + Math.random() * 0.28;
       }
-      // Move packets inward; packets reaching the core are dropped
+      // Move packets inward; packets reaching the core cost one life.
       const kept = [];
       for (let i = 0; i < g.packets.length; i++) {
         const p = g.packets[i];
         p.radius -= p.speed * dt;
         if (p.radius <= 26) {
           g.dropped++;
+          g.lives = Math.max(0, (Number(g.lives) || 0) - 1);
           g.combo = 0;
-          g.msg = 'Packet lost in the core — combo reset. Keep ACKing!';
+          if (g.lives > 0) {
+            g.msg = `Packet lost — ${g.lives} ${g.lives === 1 ? 'life' : 'lives'} left. Keep ACKing!`;
+          }
         } else {
           kept.push(p);
         }
       }
       g.packets = kept;
-      g.timeLeft -= dt;
-      if (g.timeLeft <= 0) {
-        g.timeLeft = 0;
+      if (g.lives <= 0) {
+        g.lives = 0;
         g.state = 'over';
         g.combo = 0;
-        g.msg = `Round complete! Score ${g.score} · caught ${g.caught} · lost ${g.dropped} · best ${g.best}.`;
+        g.msg = `Game over! Score ${g.score} · caught ${g.caught} · lost ${g.dropped} · best ${g.best}.`;
         renderGameHud(true);
       } else {
         g.hudTimer += dt;
@@ -3344,7 +3349,7 @@
     g.raf = requestAnimationFrame(gameLoop);
   }
 
-  function trackEasterEggTap(e) {
+  function trackMeshPingTap(e) {
     if (ui.game || (e && e.button !== undefined && e.button !== 0)) return;
     if (ui.asleep || ui.buttonSleep || ui.idle) return;
     if (ui.kb || ui.picker || ui.msgMenu || ui.channelModal || ui.nodesFilterOpen || ui.channelDetail ||
@@ -3352,12 +3357,12 @@
     const x = Number(e.clientX) || 0, y = Number(e.clientY) || 0;
     if (x > 118 || y > 52) return;
     const now = Date.now();
-    const taps = (ui.easterEggTaps || []).filter((t) => now - t <= 3500);
+    const taps = (ui.meshPingTaps || []).filter((t) => now - t <= 3500);
     taps.push(now);
-    ui.easterEggTaps = taps;
+    ui.meshPingTaps = taps;
     if (taps.length >= 5) {
-      ui.easterEggTaps = [];
-      openEasterEggGame();
+      ui.meshPingTaps = [];
+      openMeshPing();
     }
   }
 
@@ -5477,7 +5482,7 @@
     host.addEventListener('pointerleave', cancelChannelLongPress);
   });
 
-  window.addEventListener('pointerdown', trackEasterEggTap, { passive: true });
+  window.addEventListener('pointerdown', trackMeshPingTap, { passive: true });
   if (els.gameStartBtn) els.gameStartBtn.addEventListener('click', () => { if (ui.game) startGameRound(); });
   if (els.gameFireBtn) els.gameFireBtn.addEventListener('click', () => {
     if (!ui.game) return;
@@ -5486,7 +5491,7 @@
   });
   if (els.gameLeftBtn) els.gameLeftBtn.addEventListener('click', () => gameRotate(-1));
   if (els.gameRightBtn) els.gameRightBtn.addEventListener('click', () => gameRotate(1));
-  if (els.gameExitBtn) els.gameExitBtn.addEventListener('click', closeEasterEggGame);
+  if (els.gameExitBtn) els.gameExitBtn.addEventListener('click', closeMeshPing);
 
   for (const tab of els.tabs) tab.addEventListener('click', () => switchTab(tab.dataset.tab));
   els.linkBadge.addEventListener('click', () => switchTab('radio'));

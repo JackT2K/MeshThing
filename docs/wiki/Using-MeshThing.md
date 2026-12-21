@@ -13,11 +13,12 @@ MeshThing is designed for the Car Thing's touchscreen, rotary knob, and physical
 | Fifth top button (far right) | Turn the screen off; when asleep this way, press it again to wake. Touch, knob, and preset buttons are ignored so pocket bumps keep it dark. |
 | Touch or knob input | Wakes a dimmed screen or a timeout-sleeping screen and restarts the inactivity timers. Does not wake sleep started with the fifth button. |
 
-## Easter egg: MeshPing
+## MeshPing mini game
 
-Tap the upper-left **MESHTHING** corner **5 times within a few seconds** to launch a tiny radar mini game, **MeshPing**.
+Tap the upper-left **MESHTHING** corner **5 times within a few seconds** to launch a tiny radar game, **MeshPing**.
 
 - Turn the rotary dial to aim the highlighted beam; press the knob or preset button **1** to ACK packets before they reach the center.
+- You have **three lives** (shown as hearts). Each packet that reaches the core costs one life; when all lives are gone the round ends. There is no timer — keep playing as long as you can.
 - Press the knob or **1** to start or play again; the Back button or **Exit game** closes it.
 - Touch controls are also shown for turning and ACKing. The local best score is saved on the Car Thing.
 

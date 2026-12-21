@@ -424,10 +424,11 @@ composer, and the on-screen QWERTY/numeric keyboard.
 - **Quick replies** — an editable list of up to 12 canned messages (for example
   “On my way”, “Copy that”, “At camp”). The composer's **Quick** button and
   conversation actions menu send them immediately; edit the list in Settings.
-- **Easter egg — MeshPing** — tap the upper-left **MESHTHING** corner five
-  times within a few seconds to launch a tiny radar mini game. Turn the rotary
-  dial to aim the beam, press the knob or preset button **1** to ACK incoming
-  packets before they reach the core, and chase a local high score. Back exits.
+- **MeshPing mini game** — tap the upper-left **MESHTHING** corner five times
+  within a few seconds to launch a tiny radar game. Turn the rotary dial to aim
+  the beam, press the knob or preset button **1** to ACK incoming packets before
+  they reach the core, and survive on three lives to chase a local high score.
+  Back exits.
 - **Message reactions & replies** — press and hold a message (touch or mouse) to
   open a tapback/reply menu. Pick one of eight color emoji reactions (👍 ❤️ 😂 😮
   😢 🙏 🎉 🔥) or **Reply**; the rotary knob moves focus across the options and
