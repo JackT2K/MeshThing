@@ -10,7 +10,7 @@ No custom firmware is needed on the Meshtastic radio. The Car Thing speaks the
 official Meshtastic BLE Phone API (the same protocol as the phone apps) and
 runs a Chromium kiosk UI.
 
-Screenshots and animations use the built-in themes (**Forest**, **Ocean**, **Ember**, **Violet**, **Daylight**) with generic mock data.
+Screenshots and animations use the built-in themes (**Forest**, **Ocean**, **Ember**, **Violet**, **Daylight**) with anonymized, live-style sample data (ONLINE device, generic channels, nodes, messages, and locations).
 
 > **User guide / wiki:** step-by-step flashing, Bluetooth pairing, and a
 > walkthrough of every tab and control are in the
@@ -22,21 +22,35 @@ Screenshots and animations use the built-in themes (**Forest**, **Ocean**, **Emb
 
 | On-screen keyboard | Nodes | Radio | Settings |
 | --- | --- | --- | --- |
-| ![Keyboard](docs/screenshots/keyboard.png) | ![Nodes](docs/screenshots/nodes.png) | ![Radio](docs/screenshots/radio-mock.png) | ![Settings](docs/screenshots/settings.png) |
+| ![Keyboard](docs/screenshots/keyboard.png) | ![Nodes](docs/screenshots/nodes.png) | ![Radio](docs/screenshots/radio.png) | ![Settings](docs/screenshots/settings.png) |
 
-**Node map** (offline, works without Wi-Fi/internet; mock nodes shown):
+**Nodes filter sheet** (heard-within window, direct-only, and MQTT visibility):
+
+![Nodes filter menu](docs/screenshots/nodes-filter.png)
+
+**Node map** (offline, works without Wi-Fi/internet; anonymized sample nodes):
 
 ![Node map](docs/screenshots/map.png)
 
-**Knob-aware scrolling animations** (mock data): the physical Car Thing dial overhangs the upper-right of the screen, so controls near it shift left as they scroll past and slide back when clear.
+**Pairing a radio** (Scan, pick a Meshtastic node, PIN, Connect):
+
+![Radio pairing](docs/screenshots/radio-pairing.png)
+
+**Knob-aware scrolling animations:** the physical Car Thing dial overhangs the upper-right of the screen, so controls near it shift left as they scroll past and slide back when clear.
 
 | Nodes list | Settings |
 | --- | --- |
 | ![Nodes scrolling with dynamic knob-safe layout](docs/screenshots/nodes-scroll.gif) | ![Settings scrolling with dynamic knob-safe layout](docs/screenshots/settings-scroll.gif) |
 
-**Wheel-click typing** (mock data): rotate the rotary knob to walk the focus highlight across the on-screen keyboard, press the knob to type each letter, then move to Send.
+**Map zoom and pan:** drag to pan, turn the knob or use the buttons to zoom; streets hide while moving and return when still.
 
-![Wheel-click typing on the on-screen keyboard](docs/screenshots/keyboard-typing.gif)
+![Map pan and zoom](docs/screenshots/map-pan-zoom.gif)
+
+**On-screen keyboard animations** (live-style sample data):
+
+| Touch typing | Rotary-dial typing | Predictive typing |
+| --- | --- | --- |
+| ![Touch typing on the on-screen keyboard](docs/screenshots/keyboard-touch.gif) | ![Dial typing on the on-screen keyboard](docs/screenshots/keyboard-dial.gif) | ![Predictive typing on the on-screen keyboard](docs/screenshots/keyboard-predictive.gif) |
 
 > **Status.** The daemon, protocol client, BLE transport, HTTP/SSE API and
 > kiosk UI are implemented and covered by automated tests (including the race

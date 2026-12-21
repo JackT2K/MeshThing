@@ -17,7 +17,9 @@ MeshThing talks directly to a stock Meshtastic node over Bluetooth LE. Your phon
 5. Tap **Connect**.
 6. The status at the top changes to **ONLINE** once the radio finishes syncing.
 
-![Radio tab](../screenshots/radio-mock.png)
+![Radio pairing screen](../screenshots/radio-pairing.png)
+
+![Connected Radio tab](../screenshots/radio.png)
 
 The first connection can take 20–60 seconds for a large mesh because the Car Thing downloads the node list and channel setup. The Radio tab shows connection progress and the node's name, firmware, region, modem preset, hop limit, role, and channels.
 

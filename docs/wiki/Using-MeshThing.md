@@ -42,7 +42,9 @@ MeshThing is designed for the Car Thing's touchscreen, rotary knob, and physical
 - **Send** sends from the keyboard; **Close** returns to the message without sending.
 - The rotary knob can also walk through the keys: turn to move the highlight, press to type.
 
-![Wheel typing](../screenshots/keyboard-typing.gif)
+| Touch typing | Dial typing | Predictive typing |
+| --- | --- | --- |
+| ![Touch typing](../screenshots/keyboard-touch.gif) | ![Dial typing](../screenshots/keyboard-dial.gif) | ![Predictive typing](../screenshots/keyboard-predictive.gif) |
 
 ## Reactions and replies
 
@@ -57,6 +59,9 @@ MeshThing is designed for the Car Thing's touchscreen, rotary knob, and physical
 
 - The Nodes tab lists the mesh roster: local node first, then other nodes.
 - Use **Filter** to choose how recently heard a node must be, or to show only direct nodes / hide MQTT nodes.
+
+  ![Nodes filter menu](../screenshots/nodes-filter.png)
+
 - Use **Sort** to order by Recent, Name A–Z, Nearest hops, or Battery.
 - Tap a node to open details. From there you can message the node or request:
   - **Position**
@@ -78,9 +83,13 @@ Tap **Map** in the Nodes toolbar to open the offline map.
 - Streets hide while you drag or zoom to keep movement fast, then return when the map is still.
 - The map uses built-in map data; it works without Wi-Fi or mobile data.
 
+![Map pan and zoom](../screenshots/map-pan-zoom.gif)
+
 ## Radio
 
-![Radio](../screenshots/radio-mock.png)
+![Radio](../screenshots/radio.png)
+
+![Pairing a radio](../screenshots/radio-pairing.png)
 
 - Shows connection state, the **Scan** list, **Node address**, **PIN**, and **Connect / Disconnect** buttons.
 - The **Node** card shows the connected radio's name, firmware, role, region, modem preset, hop limit, channels, and node count.
