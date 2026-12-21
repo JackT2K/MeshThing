@@ -173,6 +173,7 @@
     mapLabelCount: 0,
     mapLabelStats: { countries: 0, states: 0, cities: 0 },
     mapFocusNode: null,
+    clickGuardUntil: 0,
     picker: null,
     idle: false,
     asleep: false,
@@ -225,6 +226,12 @@
     return groups;
   }
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  // Swallow the synthetic compatibility click that a touch browser may deliver
+  // just after a pointer handler opens/replaces UI under the finger. A fresh
+  // pointerdown clears the guard, so deliberate follow-up taps are immediate.
+  function guardTap(ms) {
+    ui.clickGuardUntil = Math.max(ui.clickGuardUntil || 0, Date.now() + (ms || 600));
+  }
   const encoder = new TextEncoder();
   const byteLen = (s) => encoder.encode(s || '').length;
   const hexNum = (n) => ((Number(n) >>> 0).toString(16)).padStart(8, '0');
@@ -618,6 +625,7 @@
   }
 
   function openNodesFilterModal() {
+    guardTap();
     if (ui.kb) closeKeyboard(true);
     if (ui.picker) closePicker();
     ui.nodesFilterOpen = true;
@@ -626,6 +634,7 @@
   }
 
   function closeNodesFilterModal() {
+    guardTap();
     if (!ui.nodesFilterOpen) return;
     ui.nodesFilterOpen = false;
     if (els.nodesFilterModal) {
@@ -790,6 +799,7 @@
 
   function switchTab(tab) {
     if (!tab || tab === ui.tab) return;
+    guardTap();
     if (ui.picker) closePicker();
     if (ui.channelModal) closeChannelModal();
     if (ui.nodesFilterOpen) closeNodesFilterModal();
@@ -2217,6 +2227,7 @@
   }
 
   function openMap() {
+    guardTap();
     if (ui.kb) closeKeyboard(true);
     if (ui.picker) closePicker();
     if (ui.channelModal) closeChannelModal();
@@ -2236,6 +2247,7 @@
   }
 
   function closeMap() {
+    guardTap();
     ui.mapOpen = false;
     ui.mapFocusNode = null;
     ui.waypointDrop = false;
@@ -2286,6 +2298,7 @@
   }
 
   function openWaypointView(wp) {
+    guardTap();
     if (!wp) return;
     if (ui.kb) closeKeyboard(true);
     ui.waypointModal = { mode: 'view', wp };
@@ -2293,12 +2306,14 @@
   }
 
   function openWaypointComposer(lat, lon) {
+    guardTap();
     if (ui.kb) closeKeyboard(true);
     ui.waypointModal = { mode: 'new', lat, lon, name: 'Waypoint', description: '', busy: false, error: '' };
     renderWaypointModal();
   }
 
   function closeWaypointModal() {
+    guardTap();
     if (!ui.waypointModal) return;
     if (ui.kb && ui.kb.target === 'field' && !ui.kb.el) closeKeyboard(false);
     ui.waypointModal = null;
@@ -2644,6 +2659,7 @@
   }
 
   function openNodeDetail(num) {
+    guardTap();
     if (!num) return;
     if (ui.tab !== 'nodes') {
       ui.nodeDetailReturnTab = ui.tab;
@@ -2662,6 +2678,7 @@
   }
 
   function closeNodeDetail() {
+    guardTap();
     if (!ui.nodeDetail) return;
     const backTab = ui.nodeDetailReturnTab;
     ui.nodeDetail = null;
@@ -2833,6 +2850,7 @@
   }
 
   function openDm(num) {
+    guardTap();
     if (!num) return;
     if (ui.kb) closeKeyboard(true);
     if (ui.picker) closePicker();
@@ -2927,6 +2945,7 @@
   }
 
   function openSearch() {
+    guardTap();
     if (ui.kb) closeKeyboard(true);
     ui.searchOpen = true;
     ui.searchQuery = '';
@@ -2937,6 +2956,7 @@
   }
 
   function closeSearch() {
+    guardTap();
     if (ui.kb && ui.kb.target === 'field' && ui.kb.el === els.searchInput) closeKeyboard(false);
     ui.searchOpen = false;
     if (els.searchOverlay) els.searchOverlay.classList.add('hidden');
@@ -3002,6 +3022,7 @@
   }
 
   function openComposer() {
+    guardTap();
     if (ui.tab !== 'chats') {
       stopSettingsPolling();
       ui.tab = 'chats';
@@ -3218,12 +3239,14 @@
   }
 
   function closeMsgMenu() {
+    guardTap();
     if (!ui.msgMenu) return;
     ui.msgMenu = null;
     renderMsgMenu();
   }
 
   function openMsgMenu(msgId) {
+    guardTap();
     if (!msgId) return;
     if (ui.kb) closeKeyboard(true);
     const m = (state.messages || []).find((x) => !x.reaction && x.id === msgId);
@@ -3471,6 +3494,7 @@
   }
 
   function openMeshPing() {
+    guardTap();
     if (ui.game) return;
     if (els.gameOverlay && els.gameOverlay.classList.contains('hidden') === false) return;
     ui.meshPingTaps = [];
@@ -3495,6 +3519,7 @@
   }
 
   function closeMeshPing() {
+    guardTap();
     if (!ui.game) return;
     if (ui.game.raf) cancelAnimationFrame(ui.game.raf);
     ui.game = null;
@@ -4101,6 +4126,7 @@
   }
 
   function openKeyboard(target) {
+    guardTap();
     if (!target) return;
     if (target === 'composer' && !canSend()) { toast('Radio is not ready yet'); return; }
     const el = kbInputEl(target);
@@ -4117,6 +4143,7 @@
   }
 
   function openFieldKeyboard(el, opts) {
+    guardTap();
     opts = opts || {};
     if (ui.kb) closeKeyboard(true);
     let draft = '';
@@ -4140,6 +4167,7 @@
   }
 
   function closeKeyboard(commit = true) {
+    guardTap();
     const kb = ui.kb;
     if (!kb) return;
     if (commit) {
@@ -4471,12 +4499,14 @@
   }
 
   function openPicker(title, options, value, onSelect) {
+    guardTap();
     if (ui.kb) closeKeyboard(true);
     ui.picker = { title, options: options || [], value, onSelect };
     renderPicker();
   }
 
   function closePicker() {
+    guardTap();
     if (!ui.picker) return;
     ui.picker = null;
     renderPicker();
@@ -4818,6 +4848,7 @@
   }
 
   function closeQuickRepliesModal() {
+    guardTap();
     if (!ui.quickRepliesOpen) return;
     if (ui.kb && ui.kb.target === 'field' && !ui.kb.el) closeKeyboard(false);
     ui.quickRepliesOpen = false;
@@ -4828,6 +4859,7 @@
   }
 
   function openQuickRepliesModal() {
+    guardTap();
     if (ui.kb) closeKeyboard(true);
     ui.quickRepliesOpen = true;
     renderQuickRepliesModal();
@@ -5193,6 +5225,7 @@
   }
 
   function openChannelModal(mode, ch) {
+    guardTap();
     if (ui.kb) closeKeyboard(true);
     if (mode === 'edit' && ch) {
       ui.channelModal = {
@@ -5216,6 +5249,7 @@
   }
 
   function closeChannelModal() {
+    guardTap();
     if (!ui.channelModal) return;
     if (ui.kb) closeKeyboard(false);
     ui.channelModal = null;
@@ -5427,11 +5461,13 @@
   }
 
   function openTopology() {
+    guardTap();
     ui.topologyOpen = true;
     renderTopology();
   }
 
   function closeTopology() {
+    guardTap();
     if (!ui.topologyOpen) return;
     ui.topologyOpen = false;
     if (els.topologyModal) {
@@ -5552,6 +5588,7 @@
   }
 
   function closeChannelDetail() {
+    guardTap();
     if (!ui.channelDetail) return;
     clearTimeout(ui.channelDetailTimer);
     ui.channelDetailTimer = null;
@@ -5563,6 +5600,7 @@
   }
 
   function openChannelDetail(index) {
+    guardTap();
     const idx = Number(index);
     if (!Number.isFinite(idx) || idx < 0) return;
     if (ui.kb) closeKeyboard(true);
@@ -5671,6 +5709,7 @@
   /* ---------------- channel share QR ---------------- */
 
   function closeShareModal() {
+    guardTap();
     ui.channelShare = null;
     if (els.channelShareModal) {
       els.channelShareModal.classList.add('hidden');
@@ -5952,6 +5991,16 @@
   }
 
   /* ---------------- event wiring ---------------- */
+
+  window.addEventListener('pointerdown', () => {
+    ui.clickGuardUntil = 0;
+  }, true);
+  window.addEventListener('click', (e) => {
+    if (ui.clickGuardUntil && Date.now() < ui.clickGuardUntil && e.isTrusted !== false) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }
+  }, true);
 
   let channelLongPress = null;
   let suppressChannelClickUntil = 0;
