@@ -36,7 +36,7 @@ MeshThing is designed for the Car Thing's touchscreen, rotary knob, and physical
   | Message search | Quick replies |
   | --- | --- |
   | ![Message search](../screenshots/search.png) | ![Quick replies](../screenshots/quick-replies.png) |
-- **Press and hold a channel name** in the thread list or in the thread header to open **Channel details**. This page shows channel settings (index/role, key summary, MQTT uplink/downlink, alert state) and local analytics: message and 24-hour counts, participants, unread, reactions, replies, average/best SNR, average hops, last message, top senders, and a 7-day activity chart. From here you can **Edit channel**, **Share channel** (single-channel QR/link), toggle mute, mark read/unread, or clear that channel's messages after a second confirmation. Tap a sender to open that node's details; Back returns to Chats.
+- **Press and hold a channel name** in the thread list or in the thread header to open **Channel details**. This page shows channel settings (index/role, key summary, alert state) and local analytics: message and 24-hour counts, participants, unread, reactions, replies, average/best SNR, average hops, last message, top senders, and a 7-day activity chart. From here you can **Edit channel**, **Share channel** (single-channel QR/link), toggle mute, mark read/unread, or clear that channel's messages after a second confirmation. Tap a sender to open that node's details; Back returns to Chats.
 
   | Channel details | Channel analytics |
   | --- | --- |
@@ -153,10 +153,11 @@ Tap **Map** in the Nodes toolbar to open the offline map.
 - **System & Maintenance:** live CPU, memory, load, temperature, storage space, history size, and buttons for forgetting the node, clearing history, restarting Bluetooth, reloading the UI, rebooting, or factory reset. Maintenance buttons ask for a second tap to confirm.
 - **Node actions:** two-tap-confirmed admin commands for the connected radio: **Reboot node**, **Shutdown node**, **Reset config**, **Reset node DB**, and **Factory reset node**. Factory reset clears the node's configuration and BLE pairing; use with care.
 
-  | Node actions & Network | Modules |
+  | Node actions & Security | Modules |
   | --- | --- |
-  | ![Node actions and Network settings](../screenshots/node-admin.png) | ![Module settings](../screenshots/node-modules.png) |
-- **Meshtastic node settings:** beyond identity/LoRa/Device/Position/Power/Display/Bluetooth, the Settings page edits **Network** (WiFi/Ethernet, NTP, DHCP/static IPv4, protocols, rsyslog), **Security** (managed mode, packet signature policy, console/API/admin channel; existing keys are preserved), and **Modules** (MQTT, Telemetry, Store & Forward, Range Test, Canned Messages, Neighbor Info, Detection Sensor, Pax Counter). Saving reboots the node and MeshThing reconnects automatically.
+  | ![Node actions and Security settings](../screenshots/node-admin.png) | ![Module settings](../screenshots/node-modules.png) |
+- **Meshtastic node settings:** beyond identity/LoRa/Device/Position/Power/Display/Bluetooth, the Settings page edits **Security** (managed mode, packet signature policy, console/API/admin channel; existing keys are preserved) and local **Modules** (Telemetry, Store & Forward, Range Test, Canned Messages, Neighbor Info, Detection Sensor, Pax Counter). Settings that need Wi-Fi or internet service — node Network, the MQTT module, MQTT ignore, and channel MQTT uplink/downlink — are hidden so everything in Settings works locally. Saving reboots the node and MeshThing reconnects automatically.
+- **Setting explanations:** every Settings section has a small **i** button next to its heading. Tap it to open a guide describing what each setting in that section does; press **Back**, **Close**, or tap outside to dismiss it.
 - **Channel sharing:** in the Channels card, tap **Share QR** to generate a Meshtastic-standard share link and QR code containing the enabled channels and current LoRa config. To share just one channel, open **Channel details → Share channel** (or from any channel name in Chats). Scan it with the Meshtastic app or copy the URL as text; share it only with people you trust to join the mesh.
 
 ## Themes

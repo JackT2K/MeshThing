@@ -62,11 +62,11 @@ Screenshots and animations use the built-in themes (**Forest**, **Ocean**, **Emb
 
 ![Waypoint details](docs/screenshots/waypoint.png)
 
-**Node actions and extended admin** (reboot/shutdown/reset actions, Network, Security, and module configuration):
+**Node actions and extended admin** (reboot/shutdown/reset actions, Security, and local module configuration):
 
-| Node actions & Network | Modules |
+| Node actions & Security | Modules |
 | --- | --- |
-| ![Node actions and Network settings](docs/screenshots/node-admin.png) | ![Module settings](docs/screenshots/node-modules.png) |
+| ![Node actions and Security settings](docs/screenshots/node-admin.png) | ![Module settings](docs/screenshots/node-modules.png) |
 
 **Pairing a radio** (Scan, pick a Meshtastic node, PIN, Connect):
 
@@ -559,14 +559,17 @@ composer, and the on-screen QWERTY/numeric keyboard.
     preferences, then reboots).
   - **Meshtastic node settings** — live admin over BLE (session passkey
     handshake via `ADMIN_APP`): edit node identity (long/short name), LoRa
-    radio (region, preset, hop limit, TX enable/power, ignore MQTT), Device
-    (role, rebroadcast mode, node-info interval, button/LED options),
-    Position, Power, node Display, Bluetooth (enabled, pairing mode, fixed
-    PIN), **Network** (WiFi/Ethernet, credentials, NTP, DHCP/static IPv4,
-    rsyslog, IPv6, network protocols), **Security** (managed mode, packet
-    signature policy, serial console, debug log API, admin channel), and
-    **Modules** (MQTT, Telemetry, Store & Forward, Range Test, Canned Messages,
-    Neighbor Info, Detection Sensor, Pax Counter). Forms use touch/number
+    radio (region, preset, hop limit, TX enable/power), Device (role,
+    rebroadcast mode, node-info interval, button/LED options), Position,
+    Power, node Display, Bluetooth (enabled, pairing mode, fixed PIN),
+    **Security** (managed mode, packet signature policy, serial console, debug
+    log API, admin channel), and local **Modules** (Telemetry, Store &
+    Forward, Range Test, Canned Messages, Neighbor Info, Detection Sensor, Pax
+    Counter). Settings that need Wi-Fi or internet service — the node Network
+    and MQTT module sections, MQTT ignore, and channel MQTT uplink/downlink —
+    are intentionally omitted so every control works locally. Every Settings
+    section also has a small **i** button that opens a plain-language
+    description of each setting in that section. Forms use touch/number
     steppers plus the on-screen keyboard; every save sends
     `set_config`/`set_owner`/`set_module_config` and the node usually restarts
     to apply it (MeshThing shows a notice, drops/reconnects and re-syncs the
@@ -575,8 +578,8 @@ composer, and the on-screen QWERTY/numeric keyboard.
     the node (the last also clears its BLE pairing).
   - **Channels** — manage the node's channel table over admin messages: edit
     channel name, choose a key (keep current, generate a new random 256-bit
-    key, default public key, no encryption, or enter custom base64), toggle
-    MQTT uplink/downlink, add secondary channels (up to 8 slots) and delete
+    key, default public key, no encryption, or enter custom base64), add
+    secondary channels (up to 8 slots) and delete
     secondary channels (primary cannot be deleted). Custom keys are shown so
     they can be shared with other nodes on that channel. **Share QR** builds a
     Meshtastic-standard `meshtastic.org/e/#…` share URL/ChannelSet (enabled
@@ -605,7 +608,7 @@ The daemon exposes a small localhost API used by the kiosk UI:
 | `POST /api/display/idle` | `{"idle":true|false}` — dim/restore the backlight |
 | `GET/POST /api/prefs` | local UI preferences JSON / partial `PrefsPatch` |
 | `GET/POST /api/node-settings` | Meshtastic node settings form schema (including channels); POST `{section, values}` sends admin config |
-| `POST /api/node-channels` | `{action:"add|save|delete", …}` — channel name/key/MQTT management over `set_channel` |
+| `POST /api/node-channels` | `{action:"add|save|delete", …}` — channel name/key management over `set_channel` |
 | `POST /api/node/tool` | `{"node_num":…,"action":"position|device|environment|air|traceroute"}` — request node data |
 | `POST /api/node/action` | `{"action":"reboot|shutdown|reset_config|reset_nodedb|factory_reset"}` — node admin action |
 | `POST /api/resend` | `{"id":…}` — retry a failed/no-ack outgoing message |
@@ -821,8 +824,8 @@ Covered:
   node-action/channel/resend/waypoint/channel-share endpoints.
 - `internal/mesh` also covers incoming Neighbor Info and Waypoint packets,
   waypoint broadcast, clear-thread/clear-DM and resend, channel-share
-  ChannelSet encoding, node reboot/shutdown/reset actions, and the Network,
-  Security, and ModuleConfig admin schema/update paths. `internal/app` covers
+  ChannelSet encoding, node reboot/shutdown/reset actions, and the Security
+  and local ModuleConfig admin schema/update paths. `internal/app` covers
   favorites/ignored/muted preferences, wake modes, quiet hours, quick replies,
   and legacy `wake_on_message` migration. Headless-Chromium checks cover
   favorites/ignore/mute, unread filter, message search and jump, thread menu,
@@ -873,8 +876,9 @@ Not covered by automated tests: real BlueZ D‑Bus calls and real evdev devices
   Channels sections. Node detail can request position, device/environment/air
   telemetry and traceroute, and displays the results (including environment
   and air-quality metrics and the latest route/SNR hops); telemetry is not
-  plotted on graphs or a map. Waypoints, firmware OTA, module/network/security
-  config editing and MQTT proxy are not implemented. Incoming encrypted
+  plotted on graphs or a map. Waypoints and firmware OTA are not implemented;
+  node Security and local module settings are editable, while Network/MQTT
+  settings and MQTT proxy are intentionally omitted. Incoming encrypted
   packets the node does not decrypt for us are ignored; PKI DMs addressed to
   us arrive decrypted via the phone API and work.
 - **Node config changes restart the node.** Applying admin settings over BLE

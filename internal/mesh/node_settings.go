@@ -327,8 +327,8 @@ func (c *Client) NodeSettings() NodeSettingsInfo {
 			ID: "owner", Title: "Node identity", Group: "Meshtastic node",
 			Help: "Names broadcast to the mesh. The short name is limited to 4 characters.",
 			Fields: []NodeSettingField{
-				textField("long_name", "Long name", c.selfUser.GetLongName(), ""),
-				textField("short_name", "Short name", c.selfUser.GetShortName(), ""),
+				textField("long_name", "Long name", c.selfUser.GetLongName(), "Full name broadcast to other nodes on the mesh."),
+				textField("short_name", "Short name", c.selfUser.GetShortName(), "Up to 4 characters shown next to messages and on compact node screens."),
 			},
 		})
 	}
@@ -338,12 +338,11 @@ func (c *Client) NodeSettings() NodeSettingsInfo {
 			Help: "Radio settings are shared by the whole mesh. Changing region, preset or hop limit can restart the node and briefly drop MeshThing's Bluetooth link.",
 			Fields: []NodeSettingField{
 				selectField("region", "Region", int32(l.Region), enumOptions(pb.Config_LoRaConfig_RegionCode_name, false), "Regulatory region; must match the rest of the mesh."),
-				toggleField("use_preset", "Use modem preset", l.UsePreset, ""),
-				selectField("modem_preset", "Modem preset", int32(l.ModemPreset), enumOptions(pb.Config_LoRaConfig_ModemPreset_name, false), ""),
-				numberField("hop_limit", "Hop limit", int(l.HopLimit), 1, 7, 1, "hops", ""),
+				toggleField("use_preset", "Use modem preset", l.UsePreset, "Use the selected modem preset instead of custom LoRa parameters."),
+				selectField("modem_preset", "Modem preset", int32(l.ModemPreset), enumOptions(pb.Config_LoRaConfig_ModemPreset_name, false), "Radio speed and range preset; all nodes on the mesh should use the same preset."),
+				numberField("hop_limit", "Hop limit", int(l.HopLimit), 1, 7, 1, "hops", "Maximum number of mesh hops a message may take (1–7). Higher values travel farther but use more airtime."),
 				toggleField("tx_enabled", "Transmit enabled", l.TxEnabled, "Disable to make the node receive-only."),
 				numberField("tx_power", "TX power", int(l.TxPower), 0, 30, 1, "dBm", "0 lets the firmware use the preset default."),
-				toggleField("ignore_mqtt", "Ignore MQTT", l.IgnoreMqtt, "Do not forward MQTT messages to LoRa."),
 			},
 		})
 	}
@@ -353,34 +352,36 @@ func (c *Client) NodeSettings() NodeSettingsInfo {
 			Help: "Role and rebroadcast behaviour of this node on the mesh.",
 			Fields: []NodeSettingField{
 				selectField("role", "Role", int32(d.Role), enumOptions(pb.Config_DeviceConfig_Role_name, false), "Most nodes should stay Client."),
-				selectField("rebroadcast_mode", "Rebroadcast mode", int32(d.RebroadcastMode), enumOptions(pb.Config_DeviceConfig_RebroadcastMode_name, false), ""),
+				selectField("rebroadcast_mode", "Rebroadcast mode", int32(d.RebroadcastMode), enumOptions(pb.Config_DeviceConfig_RebroadcastMode_name, false), "Controls how the node rebroadcasts packets from other nodes."),
 				numberField("node_info_broadcast_secs", "Node info broadcast", int(d.NodeInfoBroadcastSecs), 0, 43200, 60, "s", "How often to announce this node (0 disables)."),
-				toggleField("double_tap_as_button_press", "Double tap as button press", d.DoubleTapAsButtonPress, ""),
-				toggleField("disable_triple_click", "Disable triple click", d.DisableTripleClick, ""),
-				toggleField("led_heartbeat_disabled", "Disable LED heartbeat", d.LedHeartbeatDisabled, ""),
+				toggleField("double_tap_as_button_press", "Double tap as button press", d.DoubleTapAsButtonPress, "Treat a double tap on the node as a button press."),
+				toggleField("disable_triple_click", "Disable triple click", d.DisableTripleClick, "Disable the triple-click shortcut on the node."),
+				toggleField("led_heartbeat_disabled", "Disable LED heartbeat", d.LedHeartbeatDisabled, "Turn off the node’s LED heartbeat blink."),
 			},
 		})
 	}
 	if p := c.positionCfg; p != nil {
 		info.Sections = append(info.Sections, NodeSettingSection{
 			ID: "position", Title: "Position", Group: "Meshtastic node",
+			Help: "How this node determines and broadcasts its location to the mesh.",
 			Fields: []NodeSettingField{
 				numberField("position_broadcast_secs", "Position broadcast", int(p.PositionBroadcastSecs), 0, 43200, 60, "s", "0 disables periodic position broadcasts."),
-				toggleField("position_broadcast_smart_enabled", "Smart position broadcast", p.PositionBroadcastSmartEnabled, ""),
+				toggleField("position_broadcast_smart_enabled", "Smart position broadcast", p.PositionBroadcastSmartEnabled, "Only broadcast position when the node is moving or after a meaningful change."),
 				toggleField("fixed_position", "Fixed position", p.FixedPosition, "Keep using the stored fixed coordinates instead of live GPS."),
-				toggleField("gps_enabled", "GPS enabled", p.GpsEnabled, ""),
-				numberField("gps_update_interval", "GPS update interval", int(p.GpsUpdateInterval), 0, 43200, 1, "s", ""),
+				toggleField("gps_enabled", "GPS enabled", p.GpsEnabled, "Use the node’s GPS receiver to update its position."),
+				numberField("gps_update_interval", "GPS update interval", int(p.GpsUpdateInterval), 0, 43200, 1, "s", "How often the GPS receiver updates the node’s position, in seconds."),
 			},
 		})
 	}
 	if p := c.powerCfg; p != nil {
 		info.Sections = append(info.Sections, NodeSettingSection{
 			ID: "power", Title: "Power", Group: "Meshtastic node",
+			Help: "Battery and sleep behaviour for the node itself.",
 			Fields: []NodeSettingField{
-				toggleField("is_power_saving", "Power saving", p.IsPowerSaving, ""),
+				toggleField("is_power_saving", "Power saving", p.IsPowerSaving, "Reduce power use by putting the node to sleep between operations."),
 				numberField("on_battery_shutdown_after_secs", "Shutdown on battery after", int(p.OnBatteryShutdownAfterSecs), 0, 43200, 60, "s", "0 disables battery shutdown."),
-				numberField("wait_bluetooth_secs", "Wait for Bluetooth", int(p.WaitBluetoothSecs), 0, 43200, 1, "s", ""),
-				numberField("ls_secs", "Light sleep duration", int(p.LsSecs), 0, 43200, 1, "s", ""),
+				numberField("wait_bluetooth_secs", "Wait for Bluetooth", int(p.WaitBluetoothSecs), 0, 43200, 1, "s", "How long the node waits for a Bluetooth connection before sleeping."),
+				numberField("ls_secs", "Light sleep duration", int(p.LsSecs), 0, 43200, 1, "s", "Light-sleep duration used between radio activity."),
 			},
 		})
 	}
@@ -389,13 +390,13 @@ func (c *Client) NodeSettings() NodeSettingsInfo {
 			ID: "display", Title: "Node display", Group: "Meshtastic node",
 			Help: "Settings for the Meshtastic node's own screen, not for this Car Thing display.",
 			Fields: []NodeSettingField{
-				numberField("screen_on_secs", "Screen timeout", int(d.ScreenOnSecs), 0, 43200, 1, "s", ""),
+				numberField("screen_on_secs", "Screen timeout", int(d.ScreenOnSecs), 0, 43200, 1, "s", "How long the node’s own screen stays on after activity."),
 				numberField("auto_screen_carousel_secs", "Screen carousel interval", int(d.AutoScreenCarouselSecs), 0, 43200, 1, "s", "0 disables automatic screen switching."),
-				toggleField("flip_screen", "Flip screen", d.FlipScreen, ""),
-				selectField("units", "Units", int32(d.Units), enumOptions(pb.Config_DisplayConfig_DisplayUnits_name, false), ""),
-				toggleField("use_12h_clock", "12-hour clock", d.Use_12HClock, ""),
-				toggleField("use_long_node_name", "Use long node names", d.UseLongNodeName, ""),
-				toggleField("compass_north_top", "Compass north on top", d.CompassNorthTop, ""),
+				toggleField("flip_screen", "Flip screen", d.FlipScreen, "Rotate the node’s own screen 180 degrees."),
+				selectField("units", "Units", int32(d.Units), enumOptions(pb.Config_DisplayConfig_DisplayUnits_name, false), "Units shown on the node’s own screen."),
+				toggleField("use_12h_clock", "12-hour clock", d.Use_12HClock, "Show a 12-hour clock on the node’s own screen."),
+				toggleField("use_long_node_name", "Use long node names", d.UseLongNodeName, "Show full long names instead of short names on the node’s screen."),
+				toggleField("compass_north_top", "Compass north on top", d.CompassNorthTop, "Keep north at the top of the node’s compass display."),
 			},
 		})
 	}
@@ -404,8 +405,8 @@ func (c *Client) NodeSettings() NodeSettingsInfo {
 			ID: "bluetooth", Title: "Node Bluetooth", Group: "Meshtastic node",
 			Help: "Changing Bluetooth pairing settings can disconnect MeshThing or change the PIN required to reconnect. Keep Enabled on and the same PIN/Mode you used when pairing.",
 			Fields: []NodeSettingField{
-				toggleField("enabled", "Bluetooth enabled", b.Enabled, ""),
-				selectField("mode", "Pairing mode", int32(b.Mode), enumOptions(pb.Config_BluetoothConfig_PairingMode_name, false), ""),
+				toggleField("enabled", "Bluetooth enabled", b.Enabled, "Keep Bluetooth enabled so MeshThing and other clients can connect."),
+				selectField("mode", "Pairing mode", int32(b.Mode), enumOptions(pb.Config_BluetoothConfig_PairingMode_name, false), "How the node accepts Bluetooth pairing: fixed PIN, random PIN, or no PIN."),
 				numberField("fixed_pin", "Fixed PIN", int(b.FixedPin), 0, 999999, 1, "", "Used when pairing mode is Fixed PIN."),
 			},
 		})
@@ -685,11 +686,6 @@ func applyLoRaValues(v *pb.Config_LoRaConfig, values map[string]any) error {
 		return err
 	} else if ok {
 		v.TxPower = int32(n)
-	}
-	if b, ok, err := valBool(values, "ignore_mqtt"); err != nil {
-		return err
-	} else if ok {
-		v.IgnoreMqtt = b
 	}
 	return nil
 }

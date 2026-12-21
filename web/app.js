@@ -55,7 +55,7 @@
     lockBanner: $('lockBanner'), lockBannerText: $('lockBannerText'),
     quickRepliesModal: $('quickRepliesModal'), topologyModal: $('topologyModal'),
     waypointModal: $('waypointModal'), channelDetailModal: $('channelDetailModal'),
-    channelShareModal: $('channelShareModal'),
+    channelShareModal: $('channelShareModal'), infoModal: $('infoModal'),
     searchOverlay: $('searchOverlay'), searchInput: $('searchInput'),
     searchSummary: $('searchSummary'), searchResults: $('searchResults'), searchCloseBtn: $('searchCloseBtn'),
     gameOverlay: $('gameOverlay'), gameCanvas: $('gameCanvas'), gameBest: $('gameBest'),
@@ -164,6 +164,7 @@
     nodeActionTimer: null,
     nodeActionBusy: false,
     channelModal: null,
+    infoModal: null,
     nodesFilterOpen: false,
     mapOpen: false,
     mapFitting: false,
@@ -624,6 +625,135 @@
     return parts.length ? `Filter: ${parts.join(' · ')}` : 'Filter';
   }
 
+  const SECTION_INFO = {
+    'local-display': {
+      title: 'Display',
+      intro: 'Controls for the Car Thing screen and backlight. These work entirely on the device.',
+      rows: [
+        ['Auto brightness', 'Adjusts the backlight automatically using the ambient light sensor. Turn off to set brightness manually.'],
+        ['Brightness', 'Manual backlight level from 5% to 100%. Use the − and + buttons to step it or drag the slider.'],
+      ],
+    },
+    'local-prefs': {
+      title: 'Chat & Interface',
+      intro: 'Personal preferences for this Car Thing. Everything is stored locally and works without Wi-Fi or internet.',
+      rows: [
+        ['Screen timeout', 'Dims the backlight after a period of inactivity. Off keeps normal brightness until sleep.'],
+        ['Sleep', 'Turns the screen off after inactivity. Touch the screen or press a button to wake it.'],
+        ['Wake for messages', 'Choose which incoming messages may light the screen: all messages, DMs and favorites only, or never.'],
+        ['Keep locked on message wake', 'Lights the screen for a message but keeps controls locked until you unlock with the fifth button.'],
+        ['Quiet hours', 'Suppresses wake-ups and toast popups during a daily time window.'],
+        ['Quiet start', 'Local time when quiet hours begin each day.'],
+        ['Quiet end', 'Local time when quiet hours end each day.'],
+        ['Quick replies', 'Short canned messages stored on this Car Thing. They appear in the composer Quick button and the conversation actions menu.'],
+        ['Theme', 'Selects the interface colour scheme.'],
+        ['Clock format', 'Chooses 12-hour or 24-hour time for the header clock and message timestamps.'],
+        ['UTC offset', 'Sets the timezone offset used for clocks and message times without needing network time.'],
+        ['Knob direction', 'Normal or reversed rotary wheel and arrow-key navigation.'],
+        ['Text size', 'Makes chat and node text normal or larger for easier reading.'],
+        ['Message history limit', 'Maximum number of messages kept on this device. Older messages are trimmed when the limit is reached.'],
+        ['Auto-connect on boot', 'Automatically reconnect to the saved Meshtastic node when MeshThing starts.'],
+        ['Show message details', 'Shows time, SNR, hop count and delivery status under chat messages.'],
+        ['Compact chat', 'Uses smaller bubbles with tighter spacing to fit more messages on screen.'],
+      ],
+    },
+    'local-system': {
+      title: 'System & Maintenance',
+      intro: 'Status information, local maintenance actions and device controls. No internet connection is required.',
+      rows: [
+        ['Version', 'MeshThing build currently running on the Car Thing.'],
+        ['Mode', 'Whether MeshThing is talking to a real Bluetooth LE radio or using its built-in mock simulator.'],
+        ['Uptime', 'How long the MeshThing service has been running since its last start.'],
+        ['Adapter link', 'Current Bluetooth connection state and any adapter error.'],
+        ['Clock', 'Whether the clock has been synced from the connected Meshtastic node.'],
+        ['Saved node', 'The node address MeshThing remembers for automatic reconnection.'],
+        ['History', 'Number and size of stored messages on this Car Thing.'],
+        ['CPU', 'Current processor usage of the Car Thing.'],
+        ['Memory', 'Used and total memory, and the percentage currently in use.'],
+        ['Load avg', 'Recent system load average; lower values mean less activity.'],
+        ['Temperature', 'Car Thing CPU temperature when available.'],
+        ['Storage', 'Used and free space on each device storage partition.'],
+        ['Forget node', 'Removes the saved node address so you can pair with another node. Messages and preferences stay.'],
+        ['Clear history', 'Deletes stored message history after a second confirmation tap.'],
+        ['Restart Bluetooth', 'Restarts the Car Thing Bluetooth adapter and reconnects to the node.'],
+        ['Reload UI', 'Refreshes the MeshThing interface without restarting the service.'],
+        ['Reboot', 'Reboots the Car Thing after confirmation; the screen and connection restart.'],
+        ['Factory reset', 'Erases MeshThing settings and data on the Car Thing after confirmation. This does not reset the Meshtastic radio.'],
+      ],
+    },
+    nodeActions: {
+      title: 'Node actions',
+      intro: 'One-shot admin commands sent to the connected Meshtastic node over Bluetooth. Tap an action once to arm it, then tap the confirmation button to send it.',
+      rows: [
+        ['Reboot node', 'Restarts the Meshtastic node. The radio link drops briefly and MeshThing reconnects.'],
+        ['Shutdown node', 'Powers the Meshtastic node off; you must power it on again manually.'],
+        ['Reset config', 'Resets the node configuration to defaults and restarts the node.'],
+        ['Reset node DB', 'Clears the node database of known nodes and routes, then restarts.'],
+        ['Factory reset node', 'Restores the node to factory defaults, clears its configuration and Bluetooth pairing, and restarts it.'],
+      ],
+    },
+    channels: {
+      title: 'Channels',
+      intro: 'Channel slots stored on the Meshtastic node. Saving a channel writes it over Bluetooth and may briefly restart the node.',
+      rows: [
+        ['Channel name', 'Display name for the channel, up to 11 bytes (for example Ops or Friends).'],
+        ['Channel key', 'Encryption key for the channel. Keep the current key, generate a new random key, use the public default key, disable encryption, or enter a custom key.'],
+        ['Add channel', 'Creates a new channel in an empty slot, up to the node maximum of 8 channels.'],
+        ['Edit channel', 'Changes the name or encryption key of an existing channel.'],
+        ['Delete channel', 'Removes a secondary channel after a second confirmation tap. The primary channel cannot be deleted.'],
+        ['Share QR', 'Shows a locally generated QR code and share link for one channel so another device can join it.'],
+      ],
+    },
+  };
+
+  function getSectionInfo(id) {
+    if (SECTION_INFO[id]) return SECTION_INFO[id];
+    const ns = ui.nodeSettings;
+    const sec = ns && (ns.sections || []).find((x) => x.id === id);
+    if (!sec) return null;
+    const rows = (sec.fields || []).map((f) => [f.label || f.key, f.help || `Changes the ${String(f.label || f.key).toLowerCase()} setting for the node.`]);
+    return { title: sec.title || id, intro: sec.help || '', rows };
+  }
+
+  function renderInfoModal() {
+    if (!els.infoModal) return;
+    const info = ui.infoModal;
+    if (!info) {
+      els.infoModal.classList.add('hidden');
+      els.infoModal.innerHTML = '';
+      return;
+    }
+    const rows = (info.rows || []).map((r) =>
+      `<div class="info-row"><div class="info-row-title">${esc(r[0])}</div><div class="info-row-desc">${esc(r[1])}</div></div>`).join('');
+    els.infoModal.innerHTML = `<div class="modal-card info-card">
+      <div class="modal-head">
+        <h3>About ${esc(info.title)}</h3>
+        <button class="btn" id="infoCloseBtn" type="button">Close</button>
+      </div>
+      ${info.intro ? `<div class="setting-sub info-intro">${esc(info.intro)}</div>` : ''}
+      <div class="info-rows">${rows || '<div class="setting-sub">No additional details.</div>'}</div>
+    </div>`;
+    els.infoModal.classList.remove('hidden');
+    if (els.infoModal.scrollTop) els.infoModal.scrollTop = 0;
+  }
+
+  function openSectionInfo(id) {
+    guardTap();
+    const info = getSectionInfo(id);
+    if (!info) return;
+    if (ui.kb) closeKeyboard(true);
+    if (ui.picker) closePicker();
+    ui.infoModal = info;
+    renderInfoModal();
+  }
+
+  function closeInfoModal() {
+    guardTap();
+    if (!ui.infoModal) return;
+    ui.infoModal = null;
+    renderInfoModal();
+  }
+
   function openNodesFilterModal() {
     guardTap();
     if (ui.kb) closeKeyboard(true);
@@ -800,6 +930,7 @@
   function switchTab(tab) {
     if (!tab || tab === ui.tab) return;
     guardTap();
+    if (ui.infoModal) closeInfoModal();
     if (ui.picker) closePicker();
     if (ui.channelModal) closeChannelModal();
     if (ui.nodesFilterOpen) closeNodesFilterModal();
@@ -3303,6 +3434,13 @@
     if (act === 'sleep') { toggleScreenSleep(); return; }
     // Button-sleep is touch-locked: ignore knob, presets and back until unlocked.
     if (ui.buttonSleep) return;
+    if (ui.infoModal) {
+      if (act === 'back' || act === 'left') closeInfoModal();
+      else if (act === 'up' || act === 'down') {
+        if (els.infoModal) els.infoModal.scrollTop += act === 'down' ? 70 : -70;
+      }
+      return;
+    }
     if (act === 'back') {
       if (ui.searchOpen) { closeSearch(); return; }
       if (ui.quickRepliesOpen) { closeQuickRepliesModal(); return; }
@@ -4934,7 +5072,7 @@
       ? `Tap “${esc((NODE_ACTIONS.find((a) => a.action === ui.nodeActionConfirm) || {}).confirm || 'Confirm')}” again to send this admin action.`
       : 'Admin actions are sent to the connected node with confirmation. Reboot, reset config and factory reset can briefly drop Bluetooth; factory reset also clears the node\'s BLE pairing.';
     return `<div class="card node-actions-card" id="nodeActionsCard">
-      <h3>Node actions</h3>
+      <h3>Node actions <button class="info-btn" type="button" data-info-section="nodeActions" aria-label="About Node actions">i</button></h3>
       <div class="setting-sub section-help">One-shot admin commands for the connected Meshtastic node.</div>
       <div class="btn-row modal-actions">${btns}</div>
       <div class="hint${busy ? ' error' : ''}">${busy ? 'Sending admin action…' : hint}</div>
@@ -5157,7 +5295,7 @@
     const help = sec.help ? `<div class="setting-sub section-help">${esc(sec.help)}</div>` : '';
     const reboot = sec.reboot ? '<div class="banner warn-banner">Saving these settings can restart the node and briefly drop the Bluetooth link.</div>' : '';
     return `<div class="card node-settings-card" data-section="${esc(sec.id)}">` +
-      `<h3>${esc(sec.title)}</h3>${help}${reboot}` +
+      `<h3>${esc(sec.title)} <button class="info-btn" type="button" data-info-section="${esc(sec.id)}" aria-label="About ${esc(sec.title)} settings">i</button></h3>${help}${reboot}` +
       `<div class="node-fields">${fields}</div>` +
       `<div class="btn-row node-save-row"><button class="btn primary node-save-btn" type="button" data-section="${esc(sec.id)}">Save</button>` +
       `<span class="node-save-status" data-status="${esc(sec.id)}"></span></div></div>`;
@@ -5177,13 +5315,13 @@
       <div class="channel-row" data-channel-index="${ch.index}">
         <div class="channel-info">
           <div><span class="channel-hash">#</span> <b>${esc(ch.name)}</b> <span class="channel-role">${esc(ch.role)}</span></div>
-          <div class="setting-sub">channel ${ch.index} · key: ${esc(channelKeyDesc(ch.psk_kind, ch.psk_bytes))}${ch.uplink_enabled ? ' · uplink' : ''}${ch.downlink_enabled ? ' · downlink' : ''}</div>
+          <div class="setting-sub">channel ${ch.index} · key: ${esc(channelKeyDesc(ch.psk_kind, ch.psk_bytes))}</div>
         </div>
         <button class="btn channel-edit-btn" type="button" data-channel-edit="${ch.index}">Edit</button>
       </div>`).join('');
     return `<div class="card channel-card">
-      <h3>Channels</h3>
-      <div class="setting-sub section-help">Rename channels, set keys, toggle MQTT uplink/downlink, add secondary channels or delete them. Only share custom keys with nodes that should join the channel.</div>
+      <h3>Channels <button class="info-btn" type="button" data-info-section="channels" aria-label="About Channels">i</button></h3>
+      <div class="setting-sub section-help">Rename channels, set keys, add secondary channels or delete them. Only share custom keys with nodes that should join the channel.</div>
       ${rows || '<div class="setting-sub">No channels reported.</div>'}
       <div class="btn-row"><button class="btn primary" id="channelAddBtn" type="button"${chs.length >= maxCh ? ' disabled' : ''}>Add channel</button><button class="btn" id="channelShareBtn" type="button">Share QR</button></div>
     </div>`;
@@ -5309,14 +5447,6 @@
           <button class="btn key-mode-btn${m.pskMode === 'default' ? ' primary' : ''}" type="button" data-channel-key="default"${dis}>Default key</button>
           <button class="btn key-mode-btn${m.pskMode === 'none' ? ' primary' : ''}" type="button" data-channel-key="none"${dis}>No encryption</button>
           <button class="btn key-mode-btn${keyIsCustom ? ' primary' : ''}" type="button" data-channel-key="custom"${dis}>Enter key…</button>
-        </div>
-        <div class="setting-row">
-          <div><div class="setting-title">MQTT uplink</div><div class="setting-sub">Forward this channel to MQTT if a gateway is present</div></div>
-          <button class="switch channel-switch${m.uplink ? ' on' : ''}" type="button" role="switch" aria-checked="${m.uplink ? 'true' : 'false'}" data-channel-toggle="uplink"${dis}><span class="knob"></span></button>
-        </div>
-        <div class="setting-row">
-          <div><div class="setting-title">MQTT downlink</div><div class="setting-sub">Receive MQTT messages for this channel</div></div>
-          <button class="switch channel-switch${m.downlink ? ' on' : ''}" type="button" role="switch" aria-checked="${m.downlink ? 'true' : 'false'}" data-channel-toggle="downlink"${dis}><span class="knob"></span></button>
         </div>
         <div class="btn-row modal-actions">
           <button class="btn primary" id="channelSaveBtn" type="button"${dis}>${busy ? 'Saving…' : 'Save channel'}</button>
@@ -5646,8 +5776,6 @@
       ['Channel', `# ${ch.name || `Channel ${d.index + 1}`}`],
       ['Index', `${d.index}${Number(d.index) === 0 || ch.role === 'primary' ? ' · primary' : ' · secondary'}`],
       ['Key', keyText],
-      ['MQTT uplink', ch.uplink_enabled === undefined ? '—' : (ch.uplink_enabled ? 'Enabled' : 'Off')],
-      ['MQTT downlink', ch.downlink_enabled === undefined ? '—' : (ch.downlink_enabled ? 'Enabled' : 'Off')],
       ['Alerts', muted ? 'Muted' : 'On'],
     ];
     const stats = [
@@ -6001,6 +6129,12 @@
       e.stopImmediatePropagation();
     }
   }, true);
+  document.addEventListener('click', (e) => {
+    const infoBtn = e.target.closest && e.target.closest('[data-info-section]');
+    if (infoBtn) { openSectionInfo(infoBtn.dataset.infoSection); return; }
+    if (e.target.closest && e.target.closest('#infoCloseBtn')) { closeInfoModal(); return; }
+    if (els.infoModal && e.target === els.infoModal) closeInfoModal();
+  });
 
   let channelLongPress = null;
   let suppressChannelClickUntil = 0;
@@ -6615,17 +6749,6 @@
           return;
         }
         m.error = '';
-        renderChannelModal();
-        return;
-      }
-      const tog = e.target.closest('[data-channel-toggle]');
-      if (tog) {
-        if (m.busy) return;
-        const inp = els.channelModal.querySelector('#channelNameInput');
-        if (inp) m.name = inp.value;
-        const which = tog.dataset.channelToggle;
-        if (which === 'uplink') m.uplink = !m.uplink;
-        else if (which === 'downlink') m.downlink = !m.downlink;
         renderChannelModal();
         return;
       }

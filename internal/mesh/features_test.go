@@ -269,7 +269,8 @@ func TestExtraNodeSettingsSectionsAndUpdates(t *testing.T) {
 	h := newHarness(t)
 	h.start()
 	h.completeConfig()
-	// Feed network, security and module configs like the phone API config dump.
+	// Feed security and local module configs like the phone API config dump.
+	// Network and MQTT configs are intentionally not exposed as settings.
 	h.tr.recv <- &pb.FromRadio{PayloadVariant: &pb.FromRadio_Config{Config: &pb.Config{PayloadVariant: &pb.Config_Network{Network: &pb.Config_NetworkConfig{
 		WifiSsid: "camp", WifiPsk: "secret", NtpServer: "pool.ntp.org", AddressMode: pb.Config_NetworkConfig_DHCP,
 	}}}}}
@@ -288,7 +289,7 @@ func TestExtraNodeSettingsSectionsAndUpdates(t *testing.T) {
 	} {
 		h.tr.recv <- &pb.FromRadio{PayloadVariant: &pb.FromRadio_ModuleConfig{ModuleConfig: mc}}
 	}
-	want := []string{"network", "security", "mqtt", "telemetry", "store_forward", "range_test", "canned_message", "neighbor_info", "detection_sensor", "paxcounter"}
+	want := []string{"security", "telemetry", "store_forward", "range_test", "canned_message", "neighbor_info", "detection_sensor", "paxcounter"}
 	waitFor(t, 2*time.Second, func() bool {
 		ns := h.c.NodeSettings()
 		have := map[string]bool{}
@@ -306,20 +307,24 @@ func TestExtraNodeSettingsSectionsAndUpdates(t *testing.T) {
 	if !ns.Available {
 		t.Fatal("node settings should be available")
 	}
-	// Public key must remain untouched while editing security.
-	if _, err := h.c.UpdateNodeSettings(context.Background(), "network", map[string]any{"ipv4_ip": "not-an-ip"}); err == nil {
-		t.Fatal("invalid IPv4 should be rejected")
+	// Sections that depend on WiFi/internet must not be listed or editable.
+	for _, removed := range []string{"network", "mqtt"} {
+		for _, sec := range ns.Sections {
+			if sec.ID == removed {
+				t.Fatalf("section %q should not be exposed", removed)
+			}
+		}
+		if _, err := h.c.UpdateNodeSettings(context.Background(), removed, map[string]any{}); err == nil {
+			t.Fatalf("UpdateNodeSettings(%q) should be rejected", removed)
+		}
 	}
 
-	// Update network section.
+	// Update security first: this requests the config/passkey, preserving the public key.
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		_, err := h.c.UpdateNodeSettings(ctx, "network", map[string]any{
-			"wifi_ssid": "ridge", "wifi_psk": "pw", "address_mode": float64(1),
-			"ipv4_ip": "192.168.4.2", "ipv4_gateway": "192.168.4.1", "ipv4_subnet": "255.255.255.0",
-		})
+		_, err := h.c.UpdateNodeSettings(ctx, "security", map[string]any{"serial_enabled": false, "debug_log_api_enabled": true})
 		done <- err
 	}()
 	pkt, am := adminGetRequest(t, h.next())
@@ -328,14 +333,13 @@ func TestExtraNodeSettingsSectionsAndUpdates(t *testing.T) {
 	}
 	respondAdminConfig(t, h, pkt, "extra-key", 1_780_300_000)
 	setPkt, setMsg := adminGetRequest(t, h.next())
-	net := setMsg.GetSetConfig().GetNetwork()
-	if string(setMsg.GetSessionPasskey()) != "extra-key" || net == nil || net.GetWifiSsid() != "ridge" || net.GetWifiPsk() != "pw" ||
-		net.GetAddressMode() != pb.Config_NetworkConfig_STATIC || net.GetIpv4Config().GetIp() != 0xC0A80402 {
-		t.Fatalf("network set_config = %+v", setMsg)
+	sec := setMsg.GetSetConfig().GetSecurity()
+	if string(setMsg.GetSessionPasskey()) != "extra-key" || sec == nil || sec.GetSerialEnabled() || !sec.GetDebugLogApiEnabled() || len(sec.GetPublicKey()) != 3 {
+		t.Fatalf("security set_config = %+v", setMsg)
 	}
 	respondRoutingAck(t, h, setPkt, pb.Routing_NONE)
 	if err := <-done; err != nil {
-		t.Fatalf("UpdateNodeSettings network: %v", err)
+		t.Fatalf("UpdateNodeSettings security: %v", err)
 	}
 
 	// Update telemetry module config (reuses cached passkey).
@@ -352,22 +356,6 @@ func TestExtraNodeSettingsSectionsAndUpdates(t *testing.T) {
 	respondRoutingAck(t, h, modPkt, pb.Routing_NONE)
 	if err := <-done2; err != nil {
 		t.Fatalf("UpdateNodeSettings telemetry: %v", err)
-	}
-
-	// Update security while preserving existing public key.
-	done3 := make(chan error, 1)
-	go func() {
-		_, err := h.c.UpdateNodeSettings(ctx, "security", map[string]any{"serial_enabled": false, "debug_log_api_enabled": true})
-		done3 <- err
-	}()
-	secPkt, secMsg := adminGetRequest(t, h.next())
-	sec := secMsg.GetSetConfig().GetSecurity()
-	if sec == nil || sec.GetSerialEnabled() || !sec.GetDebugLogApiEnabled() || len(sec.GetPublicKey()) != 3 {
-		t.Fatalf("security set_config = %+v", secMsg)
-	}
-	respondRoutingAck(t, h, secPkt, pb.Routing_NONE)
-	if err := <-done3; err != nil {
-		t.Fatalf("UpdateNodeSettings security: %v", err)
 	}
 }
 

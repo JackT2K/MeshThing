@@ -33,68 +33,16 @@ func parseIPv4Field(key, s string) (uint32, error) {
 
 func (c *Client) nodeExtraSectionsLocked() []NodeSettingSection {
 	var out []NodeSettingSection
-	if n := c.networkCfg; n != nil {
-		ip := n.GetIpv4Config()
-		var ipF, gwF, snF, dnsF uint32
-		if ip != nil {
-			ipF, gwF, snF, dnsF = ip.GetIp(), ip.GetGateway(), ip.GetSubnet(), ip.GetDns()
-		}
-		out = append(out, NodeSettingSection{
-			ID: "network", Title: "Network", Group: "Meshtastic node", Reboot: true,
-			Help: "WiFi, Ethernet and network services. Enabling WiFi or Ethernet can disable the node's Bluetooth connection; changes usually reboot the node.",
-			Fields: []NodeSettingField{
-				toggleField("wifi_enabled", "WiFi enabled", n.GetWifiEnabled(), "Enabling WiFi will disable the Bluetooth connection to MeshThing."),
-				textField("wifi_ssid", "WiFi SSID", n.GetWifiSsid(), ""),
-				textField("wifi_psk", "WiFi password", n.GetWifiPsk(), ""),
-				toggleField("eth_enabled", "Ethernet enabled", n.GetEthEnabled(), ""),
-				textField("ntp_server", "NTP server", n.GetNtpServer(), "Defaults to meshtastic.pool.ntp.org when empty."),
-				selectField("address_mode", "Address mode", int32(n.GetAddressMode()), enumOptions(pb.Config_NetworkConfig_AddressMode_name, false), ""),
-				textField("ipv4_ip", "Static IP", ipv4String(ipF), "Used when address mode is Static."),
-				textField("ipv4_gateway", "Gateway", ipv4String(gwF), ""),
-				textField("ipv4_subnet", "Subnet", ipv4String(snF), ""),
-				textField("ipv4_dns", "DNS", ipv4String(dnsF), ""),
-				selectField("enabled_protocols", "Network protocols", int32(n.GetEnabledProtocols()), enumOptions(pb.Config_NetworkConfig_ProtocolFlags_name, false), ""),
-				toggleField("ipv6_enabled", "IPv6 enabled", n.GetIpv6Enabled(), ""),
-				textField("rsyslog_server", "Rsyslog server", n.GetRsyslogServer(), ""),
-			},
-		})
-	}
 	if sec := c.securityCfg; sec != nil {
 		out = append(out, NodeSettingSection{
 			ID: "security", Title: "Security", Group: "Meshtastic node", Reboot: true,
 			Help: "Security and signing policy. Managed mode requires at least one admin key; this form keeps existing keys unchanged.",
 			Fields: []NodeSettingField{
 				toggleField("is_managed", "Managed device", sec.GetIsManaged(), "Settings are changed by a mesh administrator using an admin key. Needs at least one admin key."),
-				selectField("packet_signature_policy", "Packet signature policy", int32(sec.GetPacketSignaturePolicy()), enumOptions(pb.Config_SecurityConfig_PacketSignaturePolicy_name, false), ""),
+				selectField("packet_signature_policy", "Packet signature policy", int32(sec.GetPacketSignaturePolicy()), enumOptions(pb.Config_SecurityConfig_PacketSignaturePolicy_name, false), "How strictly the node signs and verifies mesh packets."),
 				toggleField("serial_enabled", "Serial console", sec.GetSerialEnabled(), "Serial Console over the Stream API."),
-				toggleField("debug_log_api_enabled", "Debug log API", sec.GetDebugLogApiEnabled(), ""),
+				toggleField("debug_log_api_enabled", "Debug log API", sec.GetDebugLogApiEnabled(), "Allow debug log access over the local API/protocol."),
 				toggleField("admin_channel_enabled", "Admin channel", sec.GetAdminChannelEnabled(), "Allow admin messages on the admin channel."),
-			},
-		})
-	}
-	if m := c.mqttCfg; m != nil {
-		mrs := m.GetMapReportSettings()
-		var pubInt, posPrec uint32
-		var shareLoc bool
-		if mrs != nil {
-			pubInt, posPrec, shareLoc = mrs.GetPublishIntervalSecs(), mrs.GetPositionPrecision(), mrs.GetShouldReportLocation()
-		}
-		out = append(out, NodeSettingSection{
-			ID: "mqtt", Title: "MQTT module", Group: "Modules", Reboot: true,
-			Help: "MQTT gateway settings for the node. Leave disabled to keep the node fully local.",
-			Fields: []NodeSettingField{
-				toggleField("enabled", "MQTT enabled", m.GetEnabled(), ""),
-				textField("address", "Server address", m.GetAddress(), ""),
-				textField("username", "Username", m.GetUsername(), ""),
-				textField("password", "Password", m.GetPassword(), ""),
-				toggleField("encryption_enabled", "Encryption enabled", m.GetEncryptionEnabled(), "Send encrypted packets to MQTT."),
-				toggleField("tls_enabled", "TLS enabled", m.GetTlsEnabled(), ""),
-				textField("root", "Root topic", m.GetRoot(), "Defaults to msh."),
-				toggleField("proxy_to_client_enabled", "Client proxy", m.GetProxyToClientEnabled(), ""),
-				toggleField("map_reporting_enabled", "Map reporting", m.GetMapReportingEnabled(), "Periodically report this node to the MQTT map."),
-				numberField("map_publish_interval_secs", "Map publish interval", int(pubInt), 0, 86400, 60, "s", "Minimum 3600 when enabled."),
-				numberField("map_position_precision", "Map position precision", int(posPrec), 0, 32, 1, "bits", "32 is full precision."),
-				toggleField("map_share_location", "Share on map", shareLoc, "Consent to publish node details and approximate location to the MQTT map."),
 			},
 		})
 	}
@@ -103,18 +51,18 @@ func (c *Client) nodeExtraSectionsLocked() []NodeSettingSection {
 			ID: "telemetry", Title: "Telemetry module", Group: "Modules",
 			Help: "Device, environment, air-quality and power telemetry intervals for the node.",
 			Fields: []NodeSettingField{
-				numberField("device_update_interval", "Device update interval", int(m.GetDeviceUpdateInterval()), 0, 86400, 60, "s", ""),
-				toggleField("device_telemetry_enabled", "Device telemetry enabled", m.GetDeviceTelemetryEnabled(), ""),
-				numberField("environment_update_interval", "Environment update interval", int(m.GetEnvironmentUpdateInterval()), 0, 86400, 60, "s", ""),
-				toggleField("environment_measurement_enabled", "Environment measurement enabled", m.GetEnvironmentMeasurementEnabled(), ""),
-				toggleField("environment_screen_enabled", "Environment screen enabled", m.GetEnvironmentScreenEnabled(), ""),
-				toggleField("environment_display_fahrenheit", "Environment in Fahrenheit", m.GetEnvironmentDisplayFahrenheit(), ""),
-				toggleField("air_quality_enabled", "Air quality enabled", m.GetAirQualityEnabled(), ""),
-				numberField("air_quality_interval", "Air quality interval", int(m.GetAirQualityInterval()), 0, 86400, 60, "s", ""),
-				toggleField("air_quality_screen_enabled", "Air quality screen enabled", m.GetAirQualityScreenEnabled(), ""),
-				toggleField("power_measurement_enabled", "Power measurement enabled", m.GetPowerMeasurementEnabled(), ""),
-				numberField("power_update_interval", "Power update interval", int(m.GetPowerUpdateInterval()), 0, 86400, 60, "s", ""),
-				toggleField("power_screen_enabled", "Power screen enabled", m.GetPowerScreenEnabled(), ""),
+				numberField("device_update_interval", "Device update interval", int(m.GetDeviceUpdateInterval()), 0, 86400, 60, "s", "How often device telemetry is sent or broadcast."),
+				toggleField("device_telemetry_enabled", "Device telemetry enabled", m.GetDeviceTelemetryEnabled(), "Broadcast basic device telemetry such as battery level and uptime."),
+				numberField("environment_update_interval", "Environment update interval", int(m.GetEnvironmentUpdateInterval()), 0, 86400, 60, "s", "How often environment sensor readings are reported."),
+				toggleField("environment_measurement_enabled", "Environment measurement enabled", m.GetEnvironmentMeasurementEnabled(), "Read and report data from supported environment sensors."),
+				toggleField("environment_screen_enabled", "Environment screen enabled", m.GetEnvironmentScreenEnabled(), "Show environment readings on the node’s own screen."),
+				toggleField("environment_display_fahrenheit", "Environment in Fahrenheit", m.GetEnvironmentDisplayFahrenheit(), "Show temperatures on the node’s own screen in Fahrenheit."),
+				toggleField("air_quality_enabled", "Air quality enabled", m.GetAirQualityEnabled(), "Read and broadcast air-quality sensor data."),
+				numberField("air_quality_interval", "Air quality interval", int(m.GetAirQualityInterval()), 0, 86400, 60, "s", "How often air-quality readings are sent."),
+				toggleField("air_quality_screen_enabled", "Air quality screen enabled", m.GetAirQualityScreenEnabled(), "Show air-quality readings on the node’s own screen."),
+				toggleField("power_measurement_enabled", "Power measurement enabled", m.GetPowerMeasurementEnabled(), "Read and broadcast power measurements from supported sensors."),
+				numberField("power_update_interval", "Power update interval", int(m.GetPowerUpdateInterval()), 0, 86400, 60, "s", "How often power telemetry is sent."),
+				toggleField("power_screen_enabled", "Power screen enabled", m.GetPowerScreenEnabled(), "Show power readings on the node’s own screen."),
 			},
 		})
 	}
@@ -123,12 +71,12 @@ func (c *Client) nodeExtraSectionsLocked() []NodeSettingSection {
 			ID: "store_forward", Title: "Store & Forward", Group: "Modules",
 			Help: "Store & Forward keeps recent messages for nodes that reconnect later.",
 			Fields: []NodeSettingField{
-				toggleField("enabled", "Enabled", m.GetEnabled(), ""),
-				toggleField("is_server", "Server mode", m.GetIsServer(), ""),
-				toggleField("heartbeat", "Heartbeat", m.GetHeartbeat(), ""),
-				numberField("records", "Records", int(m.GetRecords()), 0, 10000, 10, "", ""),
-				numberField("history_return_max", "History return max", int(m.GetHistoryReturnMax()), 0, 10000, 10, "", ""),
-				numberField("history_return_window", "History return window", int(m.GetHistoryReturnWindow()), 0, 86400, 60, "s", ""),
+				toggleField("enabled", "Enabled", m.GetEnabled(), "Enable Store & Forward on this node."),
+				toggleField("is_server", "Server mode", m.GetIsServer(), "Act as the Store & Forward server that replays missed messages."),
+				toggleField("heartbeat", "Heartbeat", m.GetHeartbeat(), "Broadcast periodic heartbeat packets so clients know the server is available."),
+				numberField("records", "Records", int(m.GetRecords()), 0, 10000, 10, "", "Maximum number of recent messages kept for replay."),
+				numberField("history_return_max", "History return max", int(m.GetHistoryReturnMax()), 0, 10000, 10, "", "Maximum number of messages returned in one replay request."),
+				numberField("history_return_window", "History return window", int(m.GetHistoryReturnWindow()), 0, 86400, 60, "s", "Maximum age of messages eligible for replay, in seconds."),
 			},
 		})
 	}
@@ -137,10 +85,10 @@ func (c *Client) nodeExtraSectionsLocked() []NodeSettingSection {
 			ID: "range_test", Title: "Range Test", Group: "Modules",
 			Help: "Range Test broadcasts test messages with position and SNR. Some newer firmware builds omit this module.",
 			Fields: []NodeSettingField{
-				toggleField("enabled", "Enabled", m.GetEnabled(), ""),
+				toggleField("enabled", "Enabled", m.GetEnabled(), "Enable the Range Test module."),
 				numberField("sender", "Sender node", int(m.GetSender()), 0, 1000000000, 1, "", "0 uses the node's own number."),
-				toggleField("save", "Save results", m.GetSave(), ""),
-				toggleField("clear_on_reboot", "Clear on reboot", m.GetClearOnReboot(), ""),
+				toggleField("save", "Save results", m.GetSave(), "Save received range-test results to the node’s storage."),
+				toggleField("clear_on_reboot", "Clear on reboot", m.GetClearOnReboot(), "Delete saved range-test results when the node restarts."),
 			},
 		})
 	}
@@ -149,11 +97,11 @@ func (c *Client) nodeExtraSectionsLocked() []NodeSettingSection {
 			ID: "canned_message", Title: "Canned Messages", Group: "Modules",
 			Help: "Node-side canned-message module and input broker settings. MeshThing's own quick replies are configured in Chat & Interface.",
 			Fields: []NodeSettingField{
-				toggleField("enabled", "Enabled", m.GetEnabled(), ""),
-				toggleField("rotary1_enabled", "Rotary input", m.GetRotary1Enabled(), ""),
-				toggleField("updown1_enabled", "Up/down input", m.GetUpdown1Enabled(), ""),
-				toggleField("send_bell", "Send bell", m.GetSendBell(), ""),
-				textField("allow_input_source", "Allowed input source", m.GetAllowInputSource(), ""),
+				toggleField("enabled", "Enabled", m.GetEnabled(), "Enable the node’s canned-message module."),
+				toggleField("rotary1_enabled", "Rotary input", m.GetRotary1Enabled(), "Allow a rotary encoder input to select canned messages."),
+				toggleField("updown1_enabled", "Up/down input", m.GetUpdown1Enabled(), "Allow up/down buttons to select canned messages."),
+				toggleField("send_bell", "Send bell", m.GetSendBell(), "Send a bell/notification character with the canned message."),
+				textField("allow_input_source", "Allowed input source", m.GetAllowInputSource(), "Input device name allowed to trigger canned messages."),
 			},
 		})
 	}
@@ -162,9 +110,9 @@ func (c *Client) nodeExtraSectionsLocked() []NodeSettingSection {
 			ID: "neighbor_info", Title: "Neighbor Info", Group: "Modules",
 			Help: "Broadcast directly-heard neighbors to help build the mesh topology view.",
 			Fields: []NodeSettingField{
-				toggleField("enabled", "Enabled", m.GetEnabled(), ""),
+				toggleField("enabled", "Enabled", m.GetEnabled(), "Enable Neighbor Info broadcasts."),
 				numberField("update_interval", "Update interval", int(m.GetUpdateInterval()), 0, 86400, 3600, "s", "Minimum 14400 seconds (4 hours) when enabled."),
-				toggleField("transmit_over_lora", "Transmit over LoRa", m.GetTransmitOverLora(), ""),
+				toggleField("transmit_over_lora", "Transmit over LoRa", m.GetTransmitOverLora(), "Send neighbor info over LoRa so other nodes can build topology."),
 			},
 		})
 	}
@@ -173,14 +121,14 @@ func (c *Client) nodeExtraSectionsLocked() []NodeSettingSection {
 			ID: "detection_sensor", Title: "Detection Sensor", Group: "Modules",
 			Help: "GPIO detection sensor module for motion/contact alerts.",
 			Fields: []NodeSettingField{
-				toggleField("enabled", "Enabled", m.GetEnabled(), ""),
+				toggleField("enabled", "Enabled", m.GetEnabled(), "Enable the GPIO detection sensor module."),
 				textField("name", "Name", m.GetName(), "Max 20 characters."),
 				numberField("monitor_pin", "Monitor pin", int(m.GetMonitorPin()), 0, 64, 1, "", "0 disables the pin."),
-				selectField("detection_trigger_type", "Trigger type", int32(m.GetDetectionTriggerType()), enumOptions(pb.ModuleConfig_DetectionSensorConfig_TriggerType_name, false), ""),
-				toggleField("use_pullup", "Use internal pull-up", m.GetUsePullup(), ""),
-				numberField("minimum_broadcast_secs", "Minimum broadcast interval", int(m.GetMinimumBroadcastSecs()), 0, 86400, 1, "s", ""),
-				numberField("state_broadcast_secs", "State broadcast interval", int(m.GetStateBroadcastSecs()), 0, 86400, 1, "s", ""),
-				toggleField("send_bell", "Send bell", m.GetSendBell(), ""),
+				selectField("detection_trigger_type", "Trigger type", int32(m.GetDetectionTriggerType()), enumOptions(pb.ModuleConfig_DetectionSensorConfig_TriggerType_name, false), "Whether the sensor triggers on a rising edge, falling edge, or either edge."),
+				toggleField("use_pullup", "Use internal pull-up", m.GetUsePullup(), "Enable the internal pull-up resistor on the monitor pin."),
+				numberField("minimum_broadcast_secs", "Minimum broadcast interval", int(m.GetMinimumBroadcastSecs()), 0, 86400, 1, "s", "Minimum time between detection broadcasts, in seconds."),
+				numberField("state_broadcast_secs", "State broadcast interval", int(m.GetStateBroadcastSecs()), 0, 86400, 1, "s", "How often the sensor’s current state is broadcast, in seconds."),
+				toggleField("send_bell", "Send bell", m.GetSendBell(), "Send a bell/notification character when motion is detected."),
 			},
 		})
 	}
@@ -189,10 +137,10 @@ func (c *Client) nodeExtraSectionsLocked() []NodeSettingSection {
 			ID: "paxcounter", Title: "Pax Counter", Group: "Modules",
 			Help: "Counts nearby WiFi and Bluetooth devices. WiFi and Bluetooth must be disabled on the node for PAX counter to work.",
 			Fields: []NodeSettingField{
-				toggleField("enabled", "Enabled", m.GetEnabled(), ""),
-				numberField("paxcounter_update_interval", "Update interval", int(m.GetPaxcounterUpdateInterval()), 0, 86400, 60, "s", ""),
-				numberField("wifi_threshold", "WiFi RSSI threshold", int(m.GetWifiThreshold()), -120, 0, 1, "dBm", ""),
-				numberField("ble_threshold", "BLE RSSI threshold", int(m.GetBleThreshold()), -120, 0, 1, "dBm", ""),
+				toggleField("enabled", "Enabled", m.GetEnabled(), "Enable the Pax Counter module."),
+				numberField("paxcounter_update_interval", "Update interval", int(m.GetPaxcounterUpdateInterval()), 0, 86400, 60, "s", "How often the nearby device count is updated and broadcast."),
+				numberField("wifi_threshold", "WiFi RSSI threshold", int(m.GetWifiThreshold()), -120, 0, 1, "dBm", "WiFi RSSI threshold; lower values count weaker signals."),
+				numberField("ble_threshold", "BLE RSSI threshold", int(m.GetBleThreshold()), -120, 0, 1, "dBm", "Bluetooth LE RSSI threshold; lower values count weaker signals."),
 			},
 		})
 	}
@@ -589,7 +537,7 @@ func applyPaxValues(v *pb.ModuleConfig_PaxcounterConfig, values map[string]any) 
 	return nil
 }
 
-// UpdateNodeExtraSettings handles Network, Security and ModuleConfig sections.
+// UpdateNodeExtraSettings handles Security and local ModuleConfig sections.
 // handled is false when the section does not belong to this group.
 func (c *Client) UpdateNodeExtraSettings(ctx context.Context, section string, values map[string]any) (info NodeSettingsInfo, handled bool, err error) {
 	if values == nil {
@@ -597,8 +545,8 @@ func (c *Client) UpdateNodeExtraSettings(ctx context.Context, section string, va
 	}
 	isModule := false
 	switch section {
-	case "network", "security":
-	case "mqtt", "telemetry", "store_forward", "range_test", "canned_message", "neighbor_info", "detection_sensor", "paxcounter":
+	case "security":
+	case "telemetry", "store_forward", "range_test", "canned_message", "neighbor_info", "detection_sensor", "paxcounter":
 		isModule = true
 	default:
 		return NodeSettingsInfo{}, false, nil
@@ -608,18 +556,6 @@ func (c *Client) UpdateNodeExtraSettings(ctx context.Context, section string, va
 	var module *pb.ModuleConfig
 	var cacheUpdate func()
 	switch section {
-	case "network":
-		if c.networkCfg == nil {
-			c.mu.Unlock()
-			return c.NodeSettings(), true, errors.New("node has not reported its network settings yet")
-		}
-		v := proto.Clone(c.networkCfg).(*pb.Config_NetworkConfig)
-		if err := applyNetworkValues(v, values); err != nil {
-			c.mu.Unlock()
-			return c.NodeSettings(), true, err
-		}
-		cfg = &pb.Config{PayloadVariant: &pb.Config_Network{Network: v}}
-		cacheUpdate = func() { c.networkCfg = proto.Clone(v).(*pb.Config_NetworkConfig) }
 	case "security":
 		if c.securityCfg == nil {
 			c.mu.Unlock()
@@ -632,18 +568,6 @@ func (c *Client) UpdateNodeExtraSettings(ctx context.Context, section string, va
 		}
 		cfg = &pb.Config{PayloadVariant: &pb.Config_Security{Security: v}}
 		cacheUpdate = func() { c.securityCfg = proto.Clone(v).(*pb.Config_SecurityConfig) }
-	case "mqtt":
-		if c.mqttCfg == nil {
-			c.mu.Unlock()
-			return c.NodeSettings(), true, errors.New("node has not reported its MQTT module config yet")
-		}
-		v := proto.Clone(c.mqttCfg).(*pb.ModuleConfig_MQTTConfig)
-		if err := applyMQTTValues(v, values); err != nil {
-			c.mu.Unlock()
-			return c.NodeSettings(), true, err
-		}
-		module = &pb.ModuleConfig{PayloadVariant: &pb.ModuleConfig_Mqtt{Mqtt: v}}
-		cacheUpdate = func() { c.mqttCfg = proto.Clone(v).(*pb.ModuleConfig_MQTTConfig) }
 	case "telemetry":
 		if c.telemetryCfg == nil {
 			c.mu.Unlock()

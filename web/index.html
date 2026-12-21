@@ -122,7 +122,7 @@
       <section class="view hidden" id="view-settings">
         <div class="settings" id="settingsScroll">
           <div class="card" id="settingsDisplayCard">
-            <h3>Display</h3>
+            <h3>Display <button class="info-btn" type="button" data-info-section="local-display" aria-label="About Display settings">i</button></h3>
             <div id="settingsDisplay">
               <div class="banner hidden" id="displayUnsupported">Display controls are not available on this device.</div>
               <div id="displayControls">
@@ -146,7 +146,7 @@
             </div>
           </div>
           <div class="card" id="settingsPrefsCard">
-            <h3>Chat &amp; Interface</h3>
+            <h3>Chat &amp; Interface <button class="info-btn" type="button" data-info-section="local-prefs" aria-label="About Chat and Interface settings">i</button></h3>
             <div class="setting-row">
               <div><div class="setting-title">Screen timeout</div><div class="setting-sub">Dim the backlight after inactivity</div></div>
               <button class="select-input picker-btn" id="prefScreenTimeout" type="button" aria-label="Screen timeout">Off</button>
@@ -217,7 +217,7 @@
             </div>
           </div>
           <div class="card" id="settingsSystemCard">
-            <h3>System &amp; Maintenance</h3>
+            <h3>System &amp; Maintenance <button class="info-btn" type="button" data-info-section="local-system" aria-label="About System and Maintenance settings">i</button></h3>
             <div id="settingsSystemInfo"></div>
             <div class="btn-row maintenance-row">
               <button class="btn" id="forgetNodeBtn" type="button">Forget node</button>
@@ -292,6 +292,7 @@
     <div class="modal hidden" id="waypointModal"></div>
     <div class="modal hidden channel-detail-modal" id="channelDetailModal"></div>
     <div class="modal hidden" id="channelShareModal"></div>
+    <div class="modal hidden" id="infoModal"></div>
 
     <div class="search-overlay hidden" id="searchOverlay">
       <div class="search-panel">
