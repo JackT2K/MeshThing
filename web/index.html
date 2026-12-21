@@ -307,6 +307,34 @@
       </div>
     </div>
 
+    <div class="game-overlay hidden" id="gameOverlay">
+      <div class="game-card">
+        <div class="game-head">
+          <div class="game-title">MESHPING <span>easter egg</span></div>
+          <div class="game-best" id="gameBest">BEST 0</div>
+        </div>
+        <div class="game-body">
+          <canvas id="gameCanvas" width="760" height="760" aria-label="MeshPing packet radar mini game"></canvas>
+          <div class="game-side">
+            <div class="game-stats">
+              <div class="game-stat"><span class="k">SCORE</span><span class="v" id="gameScore">0</span></div>
+              <div class="game-stat"><span class="k">TIME</span><span class="v" id="gameTime">35</span></div>
+              <div class="game-stat"><span class="k">COMBO</span><span class="v" id="gameCombo">×0</span></div>
+            </div>
+            <div class="game-msg" id="gameMsg">Turn the dial to aim. Press the knob or button 1 to ACK packets.</div>
+            <div class="game-touch-controls">
+              <button class="btn" id="gameLeftBtn" type="button">‹ Turn</button>
+              <button class="btn primary" id="gameFireBtn" type="button">ACK</button>
+              <button class="btn" id="gameRightBtn" type="button">Turn ›</button>
+            </div>
+            <button class="btn primary game-start-btn" id="gameStartBtn" type="button">Start round</button>
+            <button class="btn game-exit-btn" id="gameExitBtn" type="button">Exit game</button>
+            <div class="game-hint">Dial: aim · knob or preset 1: ACK · Back: exit</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <div class="toast hidden" id="toast"></div>
   </div>
   <div class="lock-banner" id="lockBanner">

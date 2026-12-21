@@ -58,6 +58,10 @@
     channelShareModal: $('channelShareModal'),
     searchOverlay: $('searchOverlay'), searchInput: $('searchInput'),
     searchSummary: $('searchSummary'), searchResults: $('searchResults'), searchCloseBtn: $('searchCloseBtn'),
+    gameOverlay: $('gameOverlay'), gameCanvas: $('gameCanvas'), gameBest: $('gameBest'),
+    gameScore: $('gameScore'), gameTime: $('gameTime'), gameCombo: $('gameCombo'), gameMsg: $('gameMsg'),
+    gameStartBtn: $('gameStartBtn'), gameExitBtn: $('gameExitBtn'), gameFireBtn: $('gameFireBtn'),
+    gameLeftBtn: $('gameLeftBtn'), gameRightBtn: $('gameRightBtn'),
   };
 
   const DEFAULT_PREFS = {
@@ -141,6 +145,8 @@
     searchOpen: false,
     searchQuery: '',
     searchHighlightId: null,
+    easterEggTaps: [],
+    game: null,
     drafts: {},
     telemetry: { nodes: {} },
     telemetrySaveTimer: null,
@@ -2884,6 +2890,7 @@
       else if (act === 'left') act = 'right';
       else if (act === 'right') act = 'left';
     }
+    if (ui.game) { gameAction(act); return; }
     if (ui.msgMenu) {
       const total = MSG_REACTIONS.length + 1 + (ui.msgMenu.canResend ? 1 : 0);
       if (act === 'back') { closeMsgMenu(); return; }
@@ -2934,6 +2941,424 @@
     else if (ui.tab === 'nodes') nodesAction(act);
     else if (ui.tab === 'radio') radioAction(act);
     else if (ui.tab === 'settings') settingsAction(act);
+  }
+
+  /* ---------------- MeshPing easter egg mini game ---------------- */
+
+  const GAME_SECTORS = 12;
+  const GAME_DURATION = 35;
+  const GAME_CX = 190, GAME_CY = 190, GAME_R = 170;
+
+  function readGameColors() {
+    const cs = getComputedStyle(document.body);
+    const pick = (name, fallback) => {
+      const v = cs.getPropertyValue(name);
+      return v && v.trim() ? v.trim() : fallback;
+    };
+    return {
+      accent: pick('--accent', '#1ed760'),
+      accentInk: pick('--accent-ink', '#04150c'),
+      bg: pick('--bg-deep', '#07110d'),
+      panel: pick('--panel-2', '#10201a'),
+      text: pick('--text-bright', '#f2fff7'),
+      muted: pick('--muted', '#7fa08f'),
+      line: pick('--line-strong', '#2a4a3a'),
+      danger: pick('--danger', '#ff6b6b'),
+    };
+  }
+
+  function loadGameBest() {
+    try { return parseInt(localStorage.getItem('meshthing.meshping.best') || '0', 10) || 0; } catch (e) { return 0; }
+  }
+
+  function saveGameBest(v) {
+    try { localStorage.setItem('meshthing.meshping.best', String(Number(v) || 0)); } catch (e) { /* ignore */ }
+  }
+
+  function gameSectorAngle(sector) {
+    return -Math.PI / 2 + (Number(sector) || 0) * (Math.PI * 2 / GAME_SECTORS);
+  }
+
+  function openEasterEggGame() {
+    if (ui.game) return;
+    if (els.gameOverlay && els.gameOverlay.classList.contains('hidden') === false) return;
+    ui.easterEggTaps = [];
+    const g = {
+      state: 'ready', score: 0, best: loadGameBest(), combo: 0, timeLeft: GAME_DURATION,
+      sector: 0, packets: [], particles: [], pulses: [], spawnTimer: 0.25, elapsed: 0,
+      caught: 0, dropped: 0, lastFire: 0, raf: 0, lastTs: 0, hudTimer: 0,
+      colors: readGameColors(),
+      msg: 'Turn the dial to aim the beam. Press the knob or preset 1 to ACK packets before they fade into the center.',
+    };
+    ui.game = g;
+    if (els.gameOverlay) els.gameOverlay.classList.remove('hidden');
+    if (els.gameCanvas) {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      els.gameCanvas.width = Math.round(380 * dpr);
+      els.gameCanvas.height = Math.round(380 * dpr);
+    }
+    renderGameHud(true);
+    drawGame(0);
+    g.raf = requestAnimationFrame(gameLoop);
+  }
+
+  function closeEasterEggGame() {
+    if (!ui.game) return;
+    if (ui.game.raf) cancelAnimationFrame(ui.game.raf);
+    ui.game = null;
+    if (els.gameOverlay) els.gameOverlay.classList.add('hidden');
+    if (els.gameCanvas) {
+      const ctx = els.gameCanvas.getContext('2d');
+      if (ctx) ctx.clearRect(0, 0, els.gameCanvas.width, els.gameCanvas.height);
+    }
+  }
+
+  function startGameRound() {
+    const g = ui.game;
+    if (!g) return;
+    g.state = 'playing';
+    g.score = 0;
+    g.combo = 0;
+    g.timeLeft = GAME_DURATION;
+    g.packets = [];
+    g.particles = [];
+    g.pulses = [];
+    g.spawnTimer = 0.25;
+    g.elapsed = 0;
+    g.caught = 0;
+    g.dropped = 0;
+    g.lastFire = 0;
+    g.msg = 'Packets incoming! Turn the dial to line one up with the highlighted beam, then press the knob or preset 1.';
+    renderGameHud(true);
+    drawGame(0);
+  }
+
+  function gameRotate(delta) {
+    const g = ui.game;
+    if (!g) return;
+    g.sector = (g.sector + Number(delta) + GAME_SECTORS) % GAME_SECTORS;
+    drawGame(g.elapsed);
+  }
+
+  function gameFire() {
+    const g = ui.game;
+    if (!g) return;
+    if (g.state !== 'playing') { startGameRound(); return; }
+    const now = Date.now();
+    if (now - (g.lastFire || 0) < 150) return;
+    g.lastFire = now;
+    g.pulses.push({ sector: g.sector, life: 1 });
+    let gained = 0, hits = 0;
+    const kept = [];
+    for (let i = 0; i < g.packets.length; i++) {
+      const p = g.packets[i];
+      if (p.sector === g.sector) {
+        hits++;
+        g.combo++;
+        const pts = 10 + Math.min(10, g.combo - 1) * 2;
+        gained += pts;
+        g.caught++;
+        g.particles.push({ angle: p.angle, radius: p.radius, text: `+${pts}`, life: 1 });
+      } else {
+        kept.push(p);
+      }
+    }
+    g.packets = kept;
+    if (hits > 0) {
+      g.score += gained;
+      if (g.score > g.best) {
+        g.best = g.score;
+        saveGameBest(g.best);
+      }
+      g.msg = `ACK! +${gained} · combo ×${g.combo}`;
+    } else {
+      g.msg = 'Pulse missed — turn the dial to line up a packet, then ACK again.';
+    }
+    renderGameHud(true);
+    drawGame(g.elapsed);
+  }
+
+  function gameAction(act) {
+    const g = ui.game;
+    if (!g) return;
+    if (act === 'back') { closeEasterEggGame(); return; }
+    if (act === 'select' || act === 'preset1') {
+      if (g.state === 'playing') gameFire();
+      else startGameRound();
+      return;
+    }
+    if (act === 'up' || act === 'left') { gameRotate(-1); return; }
+    if (act === 'down' || act === 'right') { gameRotate(1); return; }
+  }
+
+  function renderGameHud() {
+    const g = ui.game;
+    if (!g) return;
+    if (els.gameScore) els.gameScore.textContent = String(g.score);
+    if (els.gameTime) els.gameTime.textContent = String(Math.max(0, Math.ceil(g.timeLeft)));
+    if (els.gameCombo) els.gameCombo.textContent = `×${g.combo}`;
+    if (els.gameBest) els.gameBest.textContent = `BEST ${g.best}`;
+    if (els.gameMsg) {
+      const text = g.msg + (g.state === 'over' ? ' Press the knob or preset 1 to play again.' : '');
+      els.gameMsg.textContent = text;
+    }
+    if (els.gameStartBtn) els.gameStartBtn.textContent = g.state === 'playing' ? 'Restart round' : (g.state === 'over' ? 'Play again' : 'Start round');
+  }
+
+  function drawGame(elapsed) {
+    const g = ui.game;
+    const canvas = els.gameCanvas;
+    if (!g || !canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const W = 380, H = 380;
+    const scale = canvas.width / W;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    const col = g.colors;
+    const step = Math.PI * 2 / GAME_SECTORS;
+
+    // Background
+    ctx.fillStyle = col.bg;
+    ctx.fillRect(0, 0, W, H);
+    // Subtle outer radar glow
+    const grad = ctx.createRadialGradient(GAME_CX, GAME_CY, 20, GAME_CX, GAME_CY, GAME_R + 8);
+    grad.addColorStop(0, 'rgba(30,215,96,0.08)');
+    grad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(GAME_CX, GAME_CY, GAME_R + 6, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Rings
+    ctx.lineWidth = 1;
+    for (let r = 1; r <= 3; r++) {
+      ctx.strokeStyle = r === 3 ? col.line : 'rgba(127,160,143,0.28)';
+      ctx.beginPath();
+      ctx.arc(GAME_CX, GAME_CY, GAME_R * r / 3, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    // Spokes
+    for (let i = 0; i < GAME_SECTORS; i++) {
+      const a = gameSectorAngle(i);
+      ctx.strokeStyle = 'rgba(127,160,143,0.16)';
+      ctx.beginPath();
+      ctx.moveTo(GAME_CX, GAME_CY);
+      ctx.lineTo(GAME_CX + Math.cos(a) * GAME_R, GAME_CY + Math.sin(a) * GAME_R);
+      ctx.stroke();
+    }
+
+    // Aimed beam wedge
+    const beam = gameSectorAngle(g.sector);
+    ctx.save();
+    ctx.globalAlpha = 0.20 + 0.06 * Math.sin((elapsed || 0) * 4);
+    ctx.fillStyle = col.accent;
+    ctx.beginPath();
+    ctx.moveTo(GAME_CX, GAME_CY);
+    ctx.arc(GAME_CX, GAME_CY, GAME_R, beam - step / 2, beam + step / 2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+    ctx.strokeStyle = col.accent;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(GAME_CX, GAME_CY);
+    ctx.lineTo(GAME_CX + Math.cos(beam - step / 2) * GAME_R, GAME_CY + Math.sin(beam - step / 2) * GAME_R);
+    ctx.moveTo(GAME_CX, GAME_CY);
+    ctx.lineTo(GAME_CX + Math.cos(beam + step / 2) * GAME_R, GAME_CY + Math.sin(beam + step / 2) * GAME_R);
+    ctx.stroke();
+
+    // Center dish / station
+    ctx.save();
+    ctx.translate(GAME_CX, GAME_CY);
+    ctx.rotate(beam);
+    ctx.fillStyle = col.accent;
+    ctx.beginPath();
+    ctx.moveTo(20, 0);
+    ctx.lineTo(-2, -10);
+    ctx.lineTo(-2, 10);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = col.accent;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, 0, 24, -0.62, 0.62);
+    ctx.stroke();
+    ctx.restore();
+    ctx.fillStyle = col.bg;
+    ctx.beginPath();
+    ctx.arc(GAME_CX, GAME_CY, 10, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = col.accent;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(GAME_CX, GAME_CY, 10, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = col.accent;
+    ctx.beginPath();
+    ctx.arc(GAME_CX, GAME_CY, 3.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Pulse sweeps from ACK
+    for (let i = 0; i < g.pulses.length; i++) {
+      const p = g.pulses[i];
+      const a = gameSectorAngle(p.sector);
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, p.life) * 0.65;
+      ctx.strokeStyle = col.accent;
+      ctx.lineWidth = 2;
+      const rr = 26 + (1 - p.life) * (GAME_R - 26);
+      ctx.beginPath();
+      ctx.arc(GAME_CX, GAME_CY, rr, a - step / 2, a + step / 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Incoming packets
+    for (let i = 0; i < g.packets.length; i++) {
+      const p = g.packets[i];
+      const x = GAME_CX + Math.cos(p.angle) * p.radius;
+      const y = GAME_CY + Math.sin(p.angle) * p.radius;
+      const near = p.radius < GAME_R * 0.34;
+      const pc = near ? col.danger : '#ffd166';
+      ctx.save();
+      ctx.globalAlpha = 0.24;
+      ctx.fillStyle = pc;
+      ctx.beginPath();
+      ctx.arc(x, y, 14, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.translate(x, y);
+      ctx.rotate(p.angle + Math.PI / 2);
+      ctx.fillStyle = pc;
+      ctx.strokeStyle = 'rgba(4,10,8,0.9)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.rect(-6, -5, 12, 10);
+      ctx.fill();
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(4,10,8,0.75)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(-5, -4);
+      ctx.lineTo(0, 1);
+      ctx.lineTo(5, -4);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Floating score particles
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (let i = 0; i < g.particles.length; i++) {
+      const p = g.particles[i];
+      const x = GAME_CX + Math.cos(p.angle) * p.radius;
+      const y = GAME_CY + Math.sin(p.angle) * p.radius - (1 - p.life) * 18;
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, p.life);
+      ctx.fillStyle = '#ffe9a8';
+      ctx.font = '800 13px "DejaVu Sans", sans-serif';
+      ctx.fillText(p.text, x, y);
+      ctx.restore();
+    }
+
+    // Ready/over cue in the radar center
+    if (g.state !== 'playing') {
+      ctx.save();
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = 'rgba(4,10,8,0.68)';
+      ctx.beginPath();
+      ctx.arc(GAME_CX, GAME_CY, 78, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = col.accent;
+      ctx.font = '800 15px "DejaVu Sans", sans-serif';
+      ctx.fillText(g.state === 'ready' ? 'READY' : 'TIME UP', GAME_CX, GAME_CY - 8);
+      ctx.fillStyle = col.muted;
+      ctx.font = '600 10px "DejaVu Sans", sans-serif';
+      ctx.fillText(g.state === 'ready' ? 'knob / 1 to start' : 'knob / 1 to retry', GAME_CX, GAME_CY + 12);
+      ctx.restore();
+    }
+  }
+
+  function gameLoop(ts) {
+    const g = ui.game;
+    if (!g) return;
+    if (!g.lastTs) g.lastTs = ts;
+    let dt = (ts - g.lastTs) / 1000;
+    g.lastTs = ts;
+    if (dt < 0) dt = 0;
+    if (dt > 0.12) dt = 0.12;
+    if (ui.asleep) {
+      g.raf = requestAnimationFrame(gameLoop);
+      return;
+    }
+    if (g.state === 'playing') {
+      g.elapsed += dt;
+      // Spawn packets
+      g.spawnTimer -= dt;
+      if (g.spawnTimer <= 0 && g.packets.length < 6) {
+        const sector = Math.floor(Math.random() * GAME_SECTORS);
+        const jitter = (Math.random() - 0.5) * 0.24;
+        const speed = 27 + Math.random() * 14 + Math.min(10, g.elapsed * 0.3);
+        g.packets.push({
+          sector,
+          angle: gameSectorAngle(sector) + jitter,
+          radius: GAME_R - 4,
+          speed,
+        });
+        g.spawnTimer = Math.max(0.62, 0.98 - g.elapsed * 0.008) + Math.random() * 0.28;
+      }
+      // Move packets inward; packets reaching the core are dropped
+      const kept = [];
+      for (let i = 0; i < g.packets.length; i++) {
+        const p = g.packets[i];
+        p.radius -= p.speed * dt;
+        if (p.radius <= 26) {
+          g.dropped++;
+          g.combo = 0;
+          g.msg = 'Packet lost in the core — combo reset. Keep ACKing!';
+        } else {
+          kept.push(p);
+        }
+      }
+      g.packets = kept;
+      g.timeLeft -= dt;
+      if (g.timeLeft <= 0) {
+        g.timeLeft = 0;
+        g.state = 'over';
+        g.combo = 0;
+        g.msg = `Round complete! Score ${g.score} · caught ${g.caught} · lost ${g.dropped} · best ${g.best}.`;
+        renderGameHud(true);
+      } else {
+        g.hudTimer += dt;
+        if (g.hudTimer >= 0.12) { g.hudTimer = 0; renderGameHud(false); }
+      }
+    }
+    for (let i = 0; i < g.pulses.length; i++) g.pulses[i].life -= dt * 2.8;
+    g.pulses = g.pulses.filter((p) => p.life > 0);
+    for (let i = 0; i < g.particles.length; i++) g.particles[i].life -= dt * 1.15;
+    g.particles = g.particles.filter((p) => p.life > 0);
+    drawGame(g.elapsed);
+    g.raf = requestAnimationFrame(gameLoop);
+  }
+
+  function trackEasterEggTap(e) {
+    if (ui.game || (e && e.button !== undefined && e.button !== 0)) return;
+    if (ui.asleep || ui.buttonSleep || ui.idle) return;
+    if (ui.kb || ui.picker || ui.msgMenu || ui.channelModal || ui.nodesFilterOpen || ui.channelDetail ||
+        ui.channelShare || ui.topologyOpen || ui.waypointModal || ui.quickRepliesOpen || ui.searchOpen) return;
+    const x = Number(e.clientX) || 0, y = Number(e.clientY) || 0;
+    if (x > 118 || y > 52) return;
+    const now = Date.now();
+    const taps = (ui.easterEggTaps || []).filter((t) => now - t <= 3500);
+    taps.push(now);
+    ui.easterEggTaps = taps;
+    if (taps.length >= 5) {
+      ui.easterEggTaps = [];
+      openEasterEggGame();
+    }
   }
 
   /* ---------------- on-screen keyboard ---------------- */
@@ -5051,6 +5476,17 @@
     host.addEventListener('pointercancel', cancelChannelLongPress);
     host.addEventListener('pointerleave', cancelChannelLongPress);
   });
+
+  window.addEventListener('pointerdown', trackEasterEggTap, { passive: true });
+  if (els.gameStartBtn) els.gameStartBtn.addEventListener('click', () => { if (ui.game) startGameRound(); });
+  if (els.gameFireBtn) els.gameFireBtn.addEventListener('click', () => {
+    if (!ui.game) return;
+    if (ui.game.state === 'playing') gameFire();
+    else startGameRound();
+  });
+  if (els.gameLeftBtn) els.gameLeftBtn.addEventListener('click', () => gameRotate(-1));
+  if (els.gameRightBtn) els.gameRightBtn.addEventListener('click', () => gameRotate(1));
+  if (els.gameExitBtn) els.gameExitBtn.addEventListener('click', closeEasterEggGame);
 
   for (const tab of els.tabs) tab.addEventListener('click', () => switchTab(tab.dataset.tab));
   els.linkBadge.addEventListener('click', () => switchTab('radio'));
