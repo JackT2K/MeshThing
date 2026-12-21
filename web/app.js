@@ -22,7 +22,7 @@
     scanMsg: $('scanMsg'), scanResults: $('scanResults'),
     tabStatus: $('tabStatus'), tabs: Array.from(document.querySelectorAll('.tab')),
     keyboard: $('keyboard'), kbDraft: $('kbDraft'), kbCount: $('kbCount'), kbAction: $('kbAction'),
-    kbClose: $('kbClose'), kbRows: $('kbRows'), toast: $('toast'),
+    kbClose: $('kbClose'), kbSuggest: $('kbSuggest'), kbRows: $('kbRows'), toast: $('toast'),
     displayUnsupported: $('displayUnsupported'), displayControls: $('displayControls'),
     autoBrightnessBtn: $('autoBrightnessBtn'), ambientInfo: $('ambientInfo'),
     brightnessSlider: $('brightnessSlider'), brightnessDown: $('brightnessDown'), brightnessUp: $('brightnessUp'),
@@ -1491,14 +1491,13 @@
       }
     }
 
-    // Labels (on top of dots)
-    const labelAll = located.length <= 60;
-    if (markers.length && (labelAll || located.some((n) => n.is_self))) {
+    // Labels (on top of dots) — always label visible markers so names don't
+    // disappear when the filtered node count crosses an arbitrary limit.
+    if (markers.length) {
       ctx.font = '600 10px "DejaVu Sans", sans-serif';
       ctx.textBaseline = 'middle';
       for (let i = 0; i < markers.length; i++) {
         const mk = markers[i];
-        if (!labelAll && !mk.self) continue;
         const tw = ctx.measureText(mk.label).width;
         const gap = mk.self ? 9 : 7;
         let tx = mk.x + gap;
@@ -2219,6 +2218,126 @@
     ['🔋', '⚡', '🌙', '⭐', '🌞', '📡', 'emoji-abc', 'back'],
   ];
 
+  let predictCache = null;
+  let predictSig = '';
+
+  function wordTokens(text) {
+    return String(text || '').toLowerCase().match(/[a-z][a-z']*/g) || [];
+  }
+
+  function buildPredictionData() {
+    const msgs = (state && state.messages) || [];
+    const last = msgs.length ? msgs[msgs.length - 1] : null;
+    const sig = msgs.length + ':' + (last && last.id ? last.id : '');
+    if (predictCache && predictSig === sig) return predictCache;
+    const learned = Object.create(null);
+    const bigrams = Object.create(null);
+    for (let i = 0; i < msgs.length; i++) {
+      const m = msgs[i];
+      if (!m || m.reaction) continue;
+      const toks = wordTokens(m.text);
+      for (let j = 0; j < toks.length; j++) {
+        const w = toks[j];
+        if (w.length < 2) continue;
+        learned[w] = (learned[w] || 0) + 1;
+        if (j > 0) {
+          const prev = toks[j - 1];
+          if (!bigrams[prev]) bigrams[prev] = Object.create(null);
+          bigrams[prev][w] = (bigrams[prev][w] || 0) + 1;
+        }
+      }
+    }
+    predictCache = { learned: learned, bigrams: bigrams };
+    predictSig = sig;
+    return predictCache;
+  }
+
+  function computeSuggestions(kb) {
+    if (!kb || !kb.target) return [];
+    if (kb.target !== 'composer' && !(kb.target === 'field' && !kb.numeric)) return [];
+    if (kb.layer !== 'abc') return [];
+    const src = window.MESH_PREDICT || { words: [], bigrams: {} };
+    const data = buildPredictionData();
+    const draft = kb.draft || '';
+    const m = draft.match(/[A-Za-z']*$/);
+    const prefix = m ? m[0] : '';
+    const before = draft.slice(0, draft.length - prefix.length);
+    const toks = wordTokens(before);
+    const prev = toks.length ? toks[toks.length - 1] : '';
+    const out = [];
+    const seen = Object.create(null);
+    const add = (word) => { if (!word || seen[word]) return; seen[word] = true; out.push(word); };
+    const applyCase = (word, pfx) => {
+      if (pfx) {
+        if (pfx === pfx.toUpperCase() && pfx.length > 1) return word.toUpperCase();
+        if (pfx.charAt(0) === pfx.charAt(0).toUpperCase()) return word.charAt(0).toUpperCase() + word.slice(1);
+        return word;
+      }
+      return word;
+    };
+    if (prefix) {
+      const p = prefix.toLowerCase();
+      const scores = Object.create(null);
+      const staticWords = src.words || [];
+      for (let i = 0; i < staticWords.length; i++) {
+        const w = staticWords[i];
+        if (w.indexOf(p) === 0 && w.length >= p.length) scores[w] = Math.max(scores[w] || 0, staticWords.length - i);
+      }
+      for (const w in data.learned) {
+        if (w.indexOf(p) === 0 && w.length >= p.length) scores[w] = (scores[w] || 0) + data.learned[w] * 500;
+      }
+      if (p.length >= 2 && scores[p]) scores[p] += 3000;
+      const arr = Object.keys(scores).sort((a, b) => scores[b] - scores[a] || a.length - b.length || (a < b ? -1 : 1));
+      for (let i = 0; i < arr.length && out.length < 3; i++) add(applyCase(arr[i], prefix));
+    } else {
+      const scores = Object.create(null);
+      const addCounts = (map, mult) => {
+        if (!map) return;
+        if (Array.isArray(map)) {
+          for (let i = 0; i < map.length; i++) {
+            const w = map[i];
+            scores[w] = (scores[w] || 0) + mult * (map.length - i);
+          }
+          return;
+        }
+        for (const w in map) scores[w] = (scores[w] || 0) + map[w] * mult;
+      };
+      if (prev) {
+        addCounts(src.bigrams && src.bigrams[prev], 1000);
+        addCounts(data.bigrams[prev], 5000);
+      }
+      const arr = Object.keys(scores).sort((a, b) => scores[b] - scores[a]);
+      const sentenceStart = !before.trim() || /[.!?]\s*$/.test(before);
+      for (let i = 0; i < arr.length && out.length < 3; i++) {
+        let w = arr[i];
+        if (sentenceStart && w) w = w.charAt(0).toUpperCase() + w.slice(1);
+        add(w);
+      }
+      const fallback = sentenceStart ? ['The', 'And', 'To'] : ['the', 'and', 'to'];
+      for (let i = 0; i < fallback.length && out.length < 3; i++) add(fallback[i]);
+    }
+    return out;
+  }
+
+  function acceptSuggestion(idx) {
+    const kb = ui.kb;
+    if (!kb) return;
+    const list = kb.suggestions || [];
+    const word = list[idx];
+    if (!word) return;
+    const draft = kb.draft || '';
+    const m = draft.match(/[A-Za-z']*$/);
+    const prefix = m ? m[0] : '';
+    const before = draft.slice(0, draft.length - prefix.length);
+    let next = before + word + ' ';
+    if (kb.target === 'field' && kb.maxLen) next = Array.from(next).slice(0, kb.maxLen).join('');
+    else if (next.length > 400) next = next.slice(0, 400);
+    kb.draft = next;
+    if (kb.shift === 1) kb.shift = 0;
+    syncKbDraft();
+    renderKeyboard();
+  }
+
   function currentKbRows() {
     const kb = ui.kb;
     if (!kb) return [];
@@ -2275,6 +2394,14 @@
       els.kbCount.textContent = kb.target === 'composer' ? `${bytes}/${max}` : '';
     }
     els.kbCount.classList.toggle('over', over);
+
+    const suggestions = computeSuggestions(kb);
+    kb.suggestions = suggestions;
+    if (els.kbSuggest) {
+      els.kbSuggest.classList.toggle('hidden', !suggestions.length);
+      els.kbSuggest.innerHTML = suggestions.map((w, i) =>
+        `<button type="button" class="kb-suggest-btn" data-suggest-idx="${i}">${esc(w)}</button>`).join('');
+    }
 
     const rows = currentKbRows();
     if (!kb.focus) kb.focus = { row: 0, col: 0 };
@@ -3736,6 +3863,12 @@
     if (!el) return;
     pressKey(el.dataset.key);
   });
+  if (els.kbSuggest) {
+    els.kbSuggest.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-suggest-idx]');
+      if (btn) acceptSuggestion(Number(btn.dataset.suggestIdx));
+    });
+  }
   els.kbAction.addEventListener('click', kbDone);
   els.kbClose.addEventListener('click', () => closeKeyboard(true));
 

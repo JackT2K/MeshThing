@@ -12,6 +12,11 @@ runs a Chromium kiosk UI.
 
 Screenshots and animations use the built-in themes (**Forest**, **Ocean**, **Ember**, **Violet**, **Daylight**) with generic mock data.
 
+> **User guide / wiki:** step-by-step flashing, Bluetooth pairing, and a
+> walkthrough of every tab and control are in
+> [docs/wiki/Home.md](docs/wiki/Home.md) — written as a practical guide rather
+> than a technical reference.
+
 ![Chats](docs/screenshots/chats.png)
 
 | On-screen keyboard | Nodes | Radio | Settings |
@@ -357,7 +362,10 @@ composer, and the on-screen QWERTY/numeric keyboard.
 - **Sending** — channel broadcast or direct message (`want_ack` on DMs, sent on
   the primary channel as Meshtastic expects), 233-byte UTF-8 limit, byte
   counter, on-screen keyboard (letters, digits/symbols, color emoji panel,
-  backspace, comma/period/space) navigable by knob and by touch. Shift once
+  backspace, comma/period/space) navigable by knob and by touch. A predictive
+  suggestion bar completes the current word and predicts likely next words
+  from built-in offline data plus your own message history; tapping a
+  suggestion inserts it. Shift once
   uppercases the next letter; pressing Shift twice enables **Caps Lock**
   (`CAPS` highlighted), and a third press clears it. The smiley key opens a
   32-emoji color grid (with ABC and backspace) that works by touch or rotary
@@ -389,7 +397,8 @@ composer, and the on-screen QWERTY/numeric keyboard.
   zoomed in. Zoom is deep (up to 5000×, block/neighborhood scale) with
   adaptive lat/lon grid lines and progressively smaller markers at extreme
   zoom. Located nodes are drawn as coloured markers (local node
-  highlighted) with short-name labels, auto-fitted to the filtered nodes.
+  highlighted) with short-name labels for every visible marker, auto-fitted to
+  the filtered nodes.
   Drag to pan, use −/+/Fit, turn the rotary knob or mouse wheel to zoom
   (rotating/scrolling down zooms in, up zooms out); tapping a marker (or
   pressing the knob near one) opens the full node

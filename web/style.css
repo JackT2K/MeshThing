@@ -1213,7 +1213,7 @@ input[type="range"]:disabled::-webkit-slider-thumb { background: var(--faint); c
 }
 
 /* ---------- on-screen keyboard ---------- */
-.keyboard.has-reply { height: 244px; }
+.keyboard.has-reply { height: 276px; }
 .kb-reply {
   flex: none;
   display: flex;
@@ -1233,7 +1233,7 @@ input[type="range"]:disabled::-webkit-slider-thumb { background: var(--faint); c
   left: 0;
   right: 0;
   bottom: 0;
-  height: 214px;
+  height: 246px;
   z-index: 50;
   display: flex;
   flex-direction: column;
@@ -1291,6 +1291,10 @@ input[type="range"]:disabled::-webkit-slider-thumb { background: var(--faint); c
   font-weight: 650;
   cursor: pointer;
 }
+.kb-suggest { flex: none; display: flex; height: 28px; margin-top: 4px; }
+.kb-suggest-btn { flex: 1; min-width: 0; height: 28px; margin-left: 5px; padding: 0 8px; border: none; border-radius: 7px; background: var(--surface-soft); color: var(--text-soft); font-size: 12px; font-weight: 600; font-family: inherit; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+.kb-suggest-btn:first-child { margin-left: 0; }
+.kb-suggest-btn:active { background: var(--btn-active); }
 .kb-rows { flex: 1; min-height: 0; display: flex; flex-direction: column; margin-top: 4px; }
 .kb-row { flex: 1; display: flex; min-height: 0; }
 .kb-row + .kb-row { margin-top: 4px; }
