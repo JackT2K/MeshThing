@@ -56,7 +56,7 @@
     lockBanner: $('lockBanner'), lockBannerText: $('lockBannerText'),
     quickRepliesModal: $('quickRepliesModal'), topologyModal: $('topologyModal'),
     waypointModal: $('waypointModal'), channelDetailModal: $('channelDetailModal'),
-    channelShareModal: $('channelShareModal'), infoModal: $('infoModal'),
+    channelShareModal: $('channelShareModal'), infoModal: $('infoModal'), storageModal: $('storageModal'),
     searchOverlay: $('searchOverlay'), searchInput: $('searchInput'),
     searchSummary: $('searchSummary'), searchResults: $('searchResults'), searchCloseBtn: $('searchCloseBtn'),
     gameOverlay: $('gameOverlay'), gameCanvas: $('gameCanvas'), gameBest: $('gameBest'),
@@ -166,6 +166,7 @@
     nodeActionBusy: false,
     channelModal: null,
     infoModal: null,
+    storageModalOpen: false,
     nodesFilterOpen: false,
     mapOpen: false,
     mapFitting: false,
@@ -674,7 +675,7 @@
         ['Memory', 'Used and total memory, and the percentage currently in use.'],
         ['Load avg', 'Recent system load average; lower values mean less activity.'],
         ['Temperature', 'Car Thing CPU temperature when available.'],
-        ['Storage', 'Used and free space on each device storage partition.'],
+        ['Storage', 'Overall device storage used and capacity. Tap View for a filesystem breakdown and a graph of storage use over time.'],
         ['Forget node', 'Removes the saved node address so you can pair with another node. Messages and preferences stay.'],
         ['Clear history', 'Deletes stored message history after a second confirmation tap.'],
         ['Restart Bluetooth', 'Restarts the Car Thing Bluetooth adapter and reconnects to the node.'],
@@ -933,6 +934,7 @@
     if (!tab || tab === ui.tab) return;
     guardTap();
     if (ui.infoModal) closeInfoModal();
+    if (ui.storageModalOpen) closeStorageModal();
     if (ui.picker) closePicker();
     if (ui.channelModal) closeChannelModal();
     if (ui.nodesFilterOpen) closeNodesFilterModal();
@@ -3556,6 +3558,13 @@
     if (act === 'sleep') { toggleScreenSleep(); return; }
     // Button-sleep is touch-locked: ignore knob, presets and back until unlocked.
     if (ui.buttonSleep) return;
+    if (ui.storageModalOpen) {
+      if (act === 'back' || act === 'left') closeStorageModal();
+      else if (act === 'up' || act === 'down') {
+        if (els.storageModal) els.storageModal.scrollTop += act === 'down' ? 70 : -70;
+      }
+      return;
+    }
     if (ui.infoModal) {
       if (act === 'back' || act === 'left') closeInfoModal();
       else if (act === 'up' || act === 'down') {
@@ -5262,6 +5271,216 @@
     sendNodeAction(action);
   }
 
+  /* ---------------- storage overview & history ---------------- */
+
+  function storageSummaryFromInfo(info) {
+    if (!info) return null;
+    const sum = info.storage_summary;
+    if (sum && Number(sum.total_bytes) > 0) {
+      return {
+        used_bytes: Number(sum.used_bytes) || 0,
+        free_bytes: Number(sum.free_bytes) || 0,
+        total_bytes: Number(sum.total_bytes) || 0,
+        used_percent: Number(sum.used_percent) || 0,
+      };
+    }
+    const parts = Array.isArray(info.storage) ? info.storage : [];
+    if (!parts.length) return null;
+    let used = 0, free = 0, total = 0;
+    for (let i = 0; i < parts.length; i++) {
+      const p = parts[i];
+      used += Number(p.used_bytes) || 0;
+      free += Number(p.free_bytes) || 0;
+      total += Number(p.total_bytes) || 0;
+    }
+    if (!total) return null;
+    return { used_bytes: used, free_bytes: free, total_bytes: total, used_percent: used * 100 / total };
+  }
+
+  function fmtStorageUsed(bytes) {
+    const b = Math.max(0, Number(bytes) || 0);
+    if (b >= 1073741824) return `${(b / 1073741824).toFixed(1)} GB`;
+    if (b >= 1048576) return `${b >= 10485760 ? (b / 1048576).toFixed(0) : (b / 1048576).toFixed(1)} MB`;
+    return `${Math.round(b / 1024)} KB`;
+  }
+
+  function fmtStorageCapacity(totalBytes) {
+    const giB = Math.max(0, Number(totalBytes) || 0) / 1073741824;
+    return `${Math.max(1, Math.round(giB))} GB`;
+  }
+
+  function storageSummaryLine(sum) {
+    return `${fmtStorageUsed(sum.used_bytes)} / ${fmtStorageCapacity(sum.total_bytes)}`;
+  }
+
+  function storageAxisTime(ts, spanSec) {
+    const d = new Date(Number(ts) * 1000);
+    if (!isFinite(d.getTime())) return '';
+    const two = (n) => String(n).padStart(2, '0');
+    if (spanSec <= 2 * 86400) return `${two(d.getHours())}:${two(d.getMinutes())}`;
+    if (spanSec <= 40 * 86400) return `${d.getMonth() + 1}/${d.getDate()} ${two(d.getHours())}:${two(d.getMinutes())}`;
+    return `${d.getMonth() + 1}/${d.getDate()}`;
+  }
+
+  function compactStorageSamples(samples, maxPoints) {
+    if (samples.length <= maxPoints) return samples.slice();
+    const out = [];
+    const last = samples.length - 1;
+    for (let i = 0; i < maxPoints; i++) {
+      out.push(samples[Math.round(i * last / (maxPoints - 1))]);
+    }
+    return out;
+  }
+
+  function storageSamplesForInfo(info) {
+    const raw = Array.isArray(info && info.storage_history) ? info.storage_history : [];
+    const now = Math.floor(Date.now() / 1000);
+    const cutoff = now - 30 * 86400;
+    const out = [];
+    for (let i = 0; i < raw.length; i++) {
+      const s = raw[i];
+      const t = Number(s && s.time) || 0;
+      const used = Number(s && s.used_bytes);
+      if (t <= 0 || t < cutoff || !isFinite(used) || used < 0) continue;
+      out.push({ time: t, used_bytes: used, total_bytes: Number(s && s.total_bytes) || 0 });
+    }
+    out.sort((a, b) => a.time - b.time);
+    const sum = storageSummaryFromInfo(info);
+    if (sum) {
+      const live = { time: now, used_bytes: sum.used_bytes, total_bytes: sum.total_bytes };
+      if (!out.length) out.push(live);
+      else if (now - out[out.length - 1].time > 60) out.push(live);
+      else out[out.length - 1] = live;
+    }
+    return out;
+  }
+
+  function storageChartHTML(samples) {
+    if (!samples || !samples.length) return '<div class="setting-sub">No storage history yet.</div>';
+    const pts = compactStorageSamples(samples, 160);
+    const W = 620, H = 158, L = 58, R = 12, T = 12, B = 26;
+    let minV = pts[0].used_bytes, maxV = pts[0].used_bytes;
+    for (let i = 1; i < pts.length; i++) {
+      if (pts[i].used_bytes < minV) minV = pts[i].used_bytes;
+      if (pts[i].used_bytes > maxV) maxV = pts[i].used_bytes;
+    }
+    const pad = Math.max((maxV - minV) * 0.35, 32 * 1048576);
+    const lo = Math.max(0, Math.floor((minV - pad) / 1048576) * 1048576);
+    let hi = Math.ceil((maxV + pad) / 1048576) * 1048576;
+    if (hi <= lo) hi = lo + 1048576;
+    const single = pts.length === 1;
+    const t0 = pts[0].time;
+    const t1 = pts[pts.length - 1].time;
+    const span = Math.max(1, t1 - t0);
+    const plotW = W - L - R;
+    const xAt = (t) => single ? (L + plotW / 2) : (L + (t - t0) / span * plotW);
+    const yAt = (v) => T + (1 - (v - lo) / (hi - lo)) * (H - T - B);
+    let grid = '';
+    const marks = [lo, (lo + hi) / 2, hi];
+    for (let i = 0; i < marks.length; i++) {
+      const yy = yAt(marks[i]).toFixed(1);
+      grid += `<line x1="${L}" y1="${yy}" x2="${W - R}" y2="${yy}" stroke="var(--line)" stroke-width="1"/>` +
+        `<text x="${L - 6}" y="${(Number(yy) + 3).toFixed(1)}" text-anchor="end" class="storage-axis-text">${esc(fmtStorageUsed(marks[i]))}</text>`;
+    }
+    let xLabels = '';
+    if (single) {
+      xLabels = `<text x="${xAt(t0).toFixed(1)}" y="${H - 7}" text-anchor="middle" class="storage-axis-text">${esc(storageAxisTime(t0, 3600))}</text>`;
+    } else {
+      xLabels = `<text x="${L}" y="${H - 7}" class="storage-axis-text">${esc(storageAxisTime(t0, span))}</text>` +
+        `<text x="${W - R}" y="${H - 7}" text-anchor="end" class="storage-axis-text">${esc(storageAxisTime(t1, span))}</text>`;
+    }
+    let line = '';
+    let dots = '';
+    if (!single) {
+      line = pts.map((p, i) => `${i ? 'L' : 'M'}${xAt(p.time).toFixed(1)} ${yAt(p.used_bytes).toFixed(1)}`).join(' ');
+      const last = pts[pts.length - 1];
+      dots = `<circle cx="${xAt(last.time).toFixed(1)}" cy="${yAt(last.used_bytes).toFixed(1)}" r="3" fill="var(--accent)"/>`;
+    } else {
+      dots = `<circle cx="${xAt(t0).toFixed(1)}" cy="${yAt(pts[0].used_bytes).toFixed(1)}" r="3.2" fill="var(--accent)"/>`;
+    }
+    const area = single ? '' : `<path d="M${xAt(t0).toFixed(1)} ${(H - B).toFixed(1)} ${pts.map((p) => `L${xAt(p.time).toFixed(1)} ${yAt(p.used_bytes).toFixed(1)}`).join(' ')} L${xAt(t1).toFixed(1)} ${(H - B).toFixed(1)} Z" fill="var(--accent)" opacity="0.13"/>`;
+    return `<div class="storage-chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Storage used over time">` +
+      `${area}${grid}${xLabels}<path d="${line}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>${dots}</svg></div>`;
+  }
+
+  function renderStorageModal() {
+    if (!els.storageModal) return;
+    if (!ui.storageModalOpen) {
+      els.storageModal.classList.add('hidden');
+      els.storageModal.innerHTML = '';
+      return;
+    }
+    const info = ui.settingsInfo || {};
+    const sum = storageSummaryFromInfo(info) || { used_bytes: 0, free_bytes: 0, total_bytes: 0, used_percent: 0 };
+    const samples = storageSamplesForInfo(info);
+    const pct = clamp(Number(sum.used_percent) || (sum.total_bytes ? sum.used_bytes * 100 / sum.total_bytes : 0), 0, 100);
+    const parts = Array.isArray(info.storage) ? info.storage : [];
+    const partRows = parts.map((p) => {
+      const pp = clamp(Number(p.used_percent) || 0, 0, 100);
+      return `<div class="storage-part"><div class="storage-part-head"><span>${esc(p.label || p.key || 'Storage')}</span>` +
+        `<span>${esc(fmtBytes(p.used_bytes))} / ${esc(fmtBytes(p.total_bytes))}</span></div>` +
+        `<div class="storage-mini-bar"><div style="width:${pp.toFixed(1)}%"></div></div>` +
+        `<div class="storage-part-sub">${esc(fmtBytes(p.free_bytes))} free${p.path ? ` · ${esc(p.path)}` : ''}</div></div>`;
+    }).join('');
+    let low = 0, high = 0;
+    if (samples.length) {
+      low = samples[0].used_bytes;
+      high = low;
+      for (let i = 1; i < samples.length; i++) {
+        if (samples[i].used_bytes < low) low = samples[i].used_bytes;
+        if (samples[i].used_bytes > high) high = samples[i].used_bytes;
+      }
+    }
+    const latest = samples.length ? samples[samples.length - 1] : null;
+    const first = samples.length ? samples[0] : null;
+    const change = latest && first ? latest.used_bytes - first.used_bytes : 0;
+    const changeText = samples.length > 1 ? `${change > 0 ? '+' : (change < 0 ? '−' : '')}${fmtStorageUsed(Math.abs(change))}` : '—';
+    const updatedText = latest ? `${fmtStorageUsed(latest.used_bytes)} · ${esc(fmtStorageTime(latest.time))}` : '—';
+    const meta = samples.length > 1
+      ? `<span>Change ${esc(changeText)}</span><span>Low ${esc(fmtStorageUsed(low))}</span><span>High ${esc(fmtStorageUsed(high))}</span><span>Latest ${updatedText}</span>`
+      : `<span>Latest ${updatedText}</span>`;
+    els.storageModal.innerHTML = `<div class="modal-card storage-modal-card">
+      <div class="modal-head">
+        <h3>Storage use</h3>
+        <button class="btn" id="storageCloseBtn" type="button">Close</button>
+      </div>
+      <div class="storage-hero"><div class="storage-big">${esc(storageSummaryLine(sum))}</div>` +
+        `<div class="storage-sub">${pct.toFixed(0)}% used · ${esc(fmtBytes(sum.free_bytes))} free</div></div>` +
+      `<div class="storage-bar"><div style="width:${pct.toFixed(1)}%"></div></div>` +
+      `<div class="storage-section-title"><span>Used over time</span><span class="storage-muted">Last 30 days · sampled every 30 min</span></div>` +
+      storageChartHTML(samples) +
+      `<div class="storage-chart-meta">${meta}</div>` +
+      (samples.length <= 1 ? '<div class="hint">History is just starting — leave MeshThing running and check back later to see the trend.</div>' : '') +
+      `<div class="storage-section-title"><span>Filesystems</span></div>` +
+      (partRows || '<div class="setting-sub">No filesystem details reported.</div>') +
+    '</div>';
+    els.storageModal.classList.remove('hidden');
+  }
+
+  function fmtStorageTime(ts) {
+    const d = new Date(Number(ts) * 1000);
+    if (!isFinite(d.getTime())) return '—';
+    const two = (n) => String(n).padStart(2, '0');
+    return `${d.getMonth() + 1}/${d.getDate()} ${two(d.getHours())}:${two(d.getMinutes())}`;
+  }
+
+  function openStorageModal() {
+    guardTap();
+    if (ui.kb) closeKeyboard(true);
+    if (ui.picker) closePicker();
+    ui.storageModalOpen = true;
+    renderStorageModal();
+    if (els.storageModal) els.storageModal.scrollTop = 0;
+    refreshSettings().then(() => { if (ui.storageModalOpen) renderStorageModal(); }).catch(() => {});
+  }
+
+  function closeStorageModal() {
+    guardTap();
+    if (!ui.storageModalOpen) return;
+    ui.storageModalOpen = false;
+    renderStorageModal();
+  }
+
   function renderSettings() {
     const info = ui.settingsInfo;
     const supported = !!(info && info.supported);
@@ -5311,20 +5530,17 @@
       if (info.temperature_c !== undefined && info.temperature_c !== null) {
         rows.push(['Temperature', `${Number(info.temperature_c).toFixed(1)} °C`]);
       }
-      const storage = Array.isArray(info.storage) ? info.storage : [];
-      if (storage.length) {
-        storage.forEach((part) => {
-          rows.push([
-            part.label || part.key || 'Storage',
-            `${fmtBytes(part.used_bytes)} used · ${fmtBytes(part.free_bytes)} free of ${fmtBytes(part.total_bytes)}`,
-          ]);
-        });
-      } else {
-        rows.push(['MeshThing data', info.storage_free_mb ? `${info.storage_free_mb} MB free` : '—']);
-      }
+      const storageSum = storageSummaryFromInfo(info);
+      rows.push(['Storage', storageSum || null]);
       rows.push(['Backlight', info.supported ? ((info.backlight || 'sysfs') + (info.max_brightness ? ` · max ${info.max_brightness}` : '')) : 'not available']);
-      els.settingsSystemInfo.innerHTML = rows.map(([k, v]) =>
-        `<div class="kv"><span class="k">${esc(k)}</span><span class="v">${esc(v)}</span></div>`).join('');
+      els.settingsSystemInfo.innerHTML = rows.map(([k, v]) => {
+        if (k === 'Storage') {
+          const text = v ? storageSummaryLine(v) : '—';
+          return `<div class="kv storage-summary-row"><span class="k">Storage</span><span class="v storage-summary-value"><span>${esc(text)}</span>` +
+            `<button class="btn storage-view-btn" id="storageViewBtn" type="button"${v ? '' : ' disabled'}>View</button></span></div>`;
+        }
+        return `<div class="kv"><span class="k">${esc(k)}</span><span class="v">${esc(v)}</span></div>`;
+      }).join('');
     }
     renderSettingsButtons();
   }
@@ -6771,6 +6987,16 @@
     updateDisplay({ brightness: v });
   });
 
+  if (els.settingsSystemInfo) {
+    els.settingsSystemInfo.addEventListener('click', (e) => {
+      if (e.target.closest && e.target.closest('#storageViewBtn')) openStorageModal();
+    });
+  }
+  if (els.storageModal) {
+    els.storageModal.addEventListener('click', (e) => {
+      if (e.target === els.storageModal || (e.target.closest && e.target.closest('#storageCloseBtn'))) closeStorageModal();
+    });
+  }
   els.forgetNodeBtn.addEventListener('click', () => maintenanceTap('forget_node'));
   els.clearHistoryBtn.addEventListener('click', () => maintenanceTap('clear_history'));
   if (els.restartBtBtn) els.restartBtBtn.addEventListener('click', () => maintenanceTap('restart_bluetooth'));

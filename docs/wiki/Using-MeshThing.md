@@ -151,7 +151,7 @@ Tap **Map** in the Nodes toolbar to open the offline map.
 - **Message history limit:** how many messages are kept on the device (250–50,000).
 - **Auto-connect on boot:** reconnect to the saved radio automatically.
 - **Show message details / Compact chat:** toggle message metadata and tighter bubbles.
-- **System & Maintenance:** live CPU, memory, load, temperature, storage space, history size, and buttons for forgetting the node, clearing history, restarting Bluetooth, reloading the UI, rebooting, or factory reset. Maintenance buttons ask for a second tap to confirm.
+- **System & Maintenance:** live CPU, memory, load, temperature, a compact overall **Storage** line (used / capacity), history size, and buttons for forgetting the node, clearing history, restarting Bluetooth, reloading the UI, rebooting, or factory reset. Tap **View** beside Storage to open a popup showing storage use over time (last 30 days, sampled every 30 minutes) along with current free space and a per-filesystem breakdown. Maintenance buttons ask for a second tap to confirm.
 - **Node actions:** two-tap-confirmed admin commands for the connected radio: **Reboot node**, **Shutdown node**, **Reset config**, **Reset node DB**, and **Factory reset node**. Factory reset clears the node's configuration and BLE pairing; use with care.
 
   | Node actions & Security | Modules |

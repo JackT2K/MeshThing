@@ -557,9 +557,13 @@ composer, and the on-screen QWERTY/numeric keyboard.
   - **System & Maintenance** — version, mode, uptime, adapter link, clock
     sync (from live node packet `rx_time`; stale queued packets never move the
     clock backwards), saved node, history count + history file size, live
-    **CPU**, **RAM**, load average, thermal temperature, per-filesystem
-    **storage used/free** (MeshThing data, the writable data partition, and
-    system root), and backlight info;
+    **CPU**, **RAM**, load average, thermal temperature, a compact overall
+    **Storage** line (used / capacity, with a **View** button), and backlight
+    info. **View** opens a storage popup with a 30-day **storage use over
+    time** graph (a lightweight sample every 30 minutes, kept in
+    `storage-history.json` on the settings volume) plus a per-filesystem
+    breakdown (MeshThing data, data partition, system root) and free-space
+    stats;
     two-tap-confirmed **Forget node** (clears saved address/PIN, disconnects,
     removes the BlueZ bond), **Clear history** (also resets local unread
     state), **Restart Bluetooth** (power-cycles `hci0` with LE on / Secure
@@ -679,7 +683,9 @@ Persistent state lives on the device's settings/data partitions:
 `/var/lib/meshthing/state.json` (saved node address/PIN),
 `/var/lib/meshthing/messages.json` (rolling message log),
 `/var/lib/meshthing/settings.json` (brightness / auto brightness) and
-`/var/lib/meshthing/prefs.json` (UI preferences). On the Car Thing
+`/var/lib/meshthing/prefs.json` (UI preferences) and
+`/var/lib/meshthing/storage-history.json` (30 days of used-storage samples,
+sampled every 30 minutes). On the Car Thing
 `/var/lib/meshthing` is on the 240 MB `/dev/settings` partition while
 `/dev/data` (2 GB, mounted at `/var` and `/home`) holds logs/cache and has
 about 1.8 GB free; the Settings page reports live used/free space for both
@@ -818,8 +824,8 @@ Covered:
   convergence, idle dim/restore, reset defaults, unsupported-display behavior.
 - `internal/sysinfo` — `/proc/stat` CPU delta calculation, memory and load
   parsing, thermal sensor reading and missing-proc tolerance.
-- `internal/app` also covers live storage partition reporting for the
-  MeshThing data directory.
+- `internal/app` also covers live storage summary/partition reporting and
+  persisted 30-day storage history sampling.
 - Map detail assets (`web/map/`, `web/world.js`) are generated from Natural
   Earth data by `scripts/make_map_data.py`: 10m land simplified to ~0.01°,
   10m admin-1 borders and 10m main roads simplified to ~0.005°, with 4-decimal
@@ -851,8 +857,8 @@ Covered:
   to 120×, pan, knob/wheel zoom, regional land/state/road detail loading,
   coverage blob overlay toggle/legend, marker tap → node detail, filters, list
   toggle, deep 5000× zoom, reversed
-  wheel/knob zoom direction), system stats and storage
-  rows, unread badges + banners and history reload without false unread, node
+  wheel/knob zoom direction), system stats, storage summary / history popup,
+  unread badges + banners and history reload without false unread, node
   detail + tool buttons, channel editor and key generation, node settings
   forms, text/number on-screen keyboard editing, and maintenance buttons.
 - UI — exercised in headless Chromium (Playwright) at 800×480 against the mock

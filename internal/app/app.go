@@ -95,6 +95,10 @@ type App struct {
 	prefs        Prefs
 	version      string
 	startedAt    time.Time
+
+	storageMu          sync.Mutex
+	storageHistory     []StorageSample
+	storageHistoryPath string
 }
 
 // New creates an App. Call Run to start supervising connections.
@@ -132,6 +136,8 @@ func New(cfg Config, b *bus.Bus, log *slog.Logger) *App {
 		a.version = "dev"
 	}
 	a.startedAt = time.Now()
+	a.storageHistoryPath = storageHistoryPath(cfg)
+	a.storageHistory = loadStorageHistory(a.storageHistoryPath)
 	if cfg.Mock {
 		a.target = "mock"
 	} else {
@@ -340,6 +346,7 @@ func (a *App) sessionParams() (mock bool, target, pin string, paused bool) {
 // Run supervises the connection until ctx is cancelled.
 func (a *App) Run(ctx context.Context) error {
 	go a.publishLoop(ctx)
+	go a.storageHistoryLoop(ctx)
 	if a.display != nil {
 		go a.display.Start(ctx)
 	}
@@ -624,25 +631,27 @@ func (a *App) SendText(req mesh.SendRequest) (uint32, error) {
 // SettingsInfo is the JSON payload returned by /api/settings.
 type SettingsInfo struct {
 	display.Info
-	Version       string             `json:"version"`
-	Mode          string             `json:"mode"`
-	UptimeSeconds int64              `json:"uptime_seconds"`
-	SavedAddress  string             `json:"saved_address,omitempty"`
-	Mock          bool               `json:"mock"`
-	Prefs         Prefs              `json:"prefs"`
-	Link          string             `json:"link"`
-	LinkError     string             `json:"link_error,omitempty"`
-	ClockSynced   bool               `json:"clock_synced"`
-	HistoryCount  int                `json:"history_count"`
-	HistoryBytes  int64              `json:"history_bytes,omitempty"`
-	StorageFreeMB int64              `json:"storage_free_mb,omitempty"`
-	Storage       []StoragePartition `json:"storage,omitempty"`
-	CPUPercent    float64            `json:"cpu_percent"`
-	MemoryPercent float64            `json:"memory_percent"`
-	MemoryUsedMB  int64              `json:"memory_used_mb"`
-	MemoryTotalMB int64              `json:"memory_total_mb"`
-	Load1         float64            `json:"load1"`
-	TemperatureC  *float64           `json:"temperature_c,omitempty"`
+	Version        string             `json:"version"`
+	Mode           string             `json:"mode"`
+	UptimeSeconds  int64              `json:"uptime_seconds"`
+	SavedAddress   string             `json:"saved_address,omitempty"`
+	Mock           bool               `json:"mock"`
+	Prefs          Prefs              `json:"prefs"`
+	Link           string             `json:"link"`
+	LinkError      string             `json:"link_error,omitempty"`
+	ClockSynced    bool               `json:"clock_synced"`
+	HistoryCount   int                `json:"history_count"`
+	HistoryBytes   int64              `json:"history_bytes,omitempty"`
+	StorageFreeMB  int64              `json:"storage_free_mb,omitempty"`
+	Storage        []StoragePartition `json:"storage,omitempty"`
+	StorageSummary *StorageSummary    `json:"storage_summary,omitempty"`
+	StorageHistory []StorageSample    `json:"storage_history,omitempty"`
+	CPUPercent     float64            `json:"cpu_percent"`
+	MemoryPercent  float64            `json:"memory_percent"`
+	MemoryUsedMB   int64              `json:"memory_used_mb"`
+	MemoryTotalMB  int64              `json:"memory_total_mb"`
+	Load1          float64            `json:"load1"`
+	TemperatureC   *float64           `json:"temperature_c,omitempty"`
 }
 
 // Settings returns display + system info for the Settings page.
@@ -677,6 +686,12 @@ func (a *App) Settings() SettingsInfo {
 	if len(storage) > 0 {
 		storageFree = int64(storage[0].FreeBytes / (1024 * 1024))
 	}
+	summary := summarizeStorage(storage)
+	var summaryPtr *StorageSummary
+	if summary.TotalBytes > 0 {
+		summaryPtr = &summary
+	}
+	history := a.storageHistorySnapshot()
 	var historyBytes int64
 	if p := strings.TrimSpace(a.cfg.HistoryFile); p != "" {
 		if fi, err := os.Stat(p); err == nil {
@@ -684,26 +699,28 @@ func (a *App) Settings() SettingsInfo {
 		}
 	}
 	return SettingsInfo{
-		Info:          info,
-		Version:       a.version,
-		Mode:          a.mode(),
-		UptimeSeconds: int64(time.Since(a.startedAt).Seconds()),
-		SavedAddress:  target,
-		Mock:          a.cfg.Mock,
-		Prefs:         prefs,
-		Link:          link,
-		LinkError:     linkErr,
-		ClockSynced:   a.clockSynced.Load(),
-		HistoryCount:  histCount,
-		HistoryBytes:  historyBytes,
-		StorageFreeMB: storageFree,
-		Storage:       storage,
-		CPUPercent:    stats.CPUPercent,
-		MemoryPercent: stats.MemoryPercent,
-		MemoryUsedMB:  stats.MemoryUsedMB,
-		MemoryTotalMB: stats.MemoryTotalMB,
-		Load1:         stats.Load1,
-		TemperatureC:  stats.TemperatureC,
+		Info:           info,
+		Version:        a.version,
+		Mode:           a.mode(),
+		UptimeSeconds:  int64(time.Since(a.startedAt).Seconds()),
+		SavedAddress:   target,
+		Mock:           a.cfg.Mock,
+		Prefs:          prefs,
+		Link:           link,
+		LinkError:      linkErr,
+		ClockSynced:    a.clockSynced.Load(),
+		HistoryCount:   histCount,
+		HistoryBytes:   historyBytes,
+		StorageFreeMB:  storageFree,
+		Storage:        storage,
+		StorageSummary: summaryPtr,
+		StorageHistory: history,
+		CPUPercent:     stats.CPUPercent,
+		MemoryPercent:  stats.MemoryPercent,
+		MemoryUsedMB:   stats.MemoryUsedMB,
+		MemoryTotalMB:  stats.MemoryTotalMB,
+		Load1:          stats.Load1,
+		TemperatureC:   stats.TemperatureC,
 	}
 }
 
