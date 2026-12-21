@@ -169,6 +169,7 @@
     mapFitting: false,
     mapCam: null,
     mapHits: [],
+    mapClusterHits: [],
     mapLabelCount: 0,
     mapLabelStats: { countries: 0, states: 0, cities: 0 },
     mapFocusNode: null,
@@ -228,6 +229,7 @@
   const byteLen = (s) => encoder.encode(s || '').length;
   const hexNum = (n) => ((Number(n) >>> 0).toString(16)).padStart(8, '0');
   const hue = (num) => ((Number(num) >>> 0) * 2654435761 >>> 0) % 360;
+  const gapForMarker = (isSelf) => (isSelf ? 9 : 7);
 
   function normalizeMac(v) {
     const hex = String(v || '').toUpperCase().replace(/[^0-9A-F]/g, '').slice(0, 12);
@@ -1180,6 +1182,7 @@
   let mapPrefetchTimer = 0;
   let mapPrefetchKey = '';
   const mapRegionData = {};
+  const mapNodeLabelWidths = Object.create(null);
 
   const MAP_MAX_ZOOM = 5000;
   const MAP_DETAIL_ZOOM = 3.0;
@@ -1235,6 +1238,8 @@
       rail: get('--map-rail', 'rgba(200,190,165,0.34)'),
       urban: get('--map-urban', 'rgba(255,220,150,0.12)'),
       urbanLine: get('--map-urban-line', 'rgba(255,220,150,0.30)'),
+      cluster: get('--accent', '#1ed760'),
+      clusterInk: get('--accent-ink', '#04150c'),
     };
   }
 
@@ -1348,6 +1353,32 @@
     ui.mapCam = { cx, cy, zoom: clamp(scaleFit / base, 1, MAP_MAX_ZOOM) };
     clampMapCam(cw, ch);
     renderMap();
+  }
+
+  function pickMapCluster(px, py, maxDist) {
+    const hits = ui.mapClusterHits || [];
+    let best = null, bestD = Infinity;
+    for (let i = 0; i < hits.length; i++) {
+      const h = hits[i];
+      const d = Math.hypot(px - h.x, py - h.y);
+      if (d <= h.r + (maxDist || 2) && d - h.r < bestD) { bestD = d - h.r; best = h; }
+    }
+    return best;
+  }
+
+  function openClusterPicker(cluster) {
+    if (!cluster || !cluster.nodes || !cluster.nodes.length) return;
+    const nodes = cluster.nodes.map((num) => nodeByNum(num)).filter(Boolean);
+    if (!nodes.length) return;
+    nodes.sort(compareNodes);
+    const options = nodes.map((n) => ({
+      value: n.num,
+      label: `${nodeLabel(n.num)} · ${shortLabel(n.num)}`,
+    }));
+    openPicker(`${nodes.length} nodes here`, options, null, (val) => {
+      const n = nodeByNum(Number(val));
+      if (n) openNodeDetail(n.num);
+    });
   }
 
   function pickMapNode(px, py, maxDist) {
@@ -1923,15 +1954,19 @@
       drawMapLabels(ctx, cw, ch, cam, scale, vb, pal);
     }
 
-    // Markers
+    // Markers: nodes whose dots or labels would overlap at this zoom are
+    // grouped into a numbered bubble; bubbles split automatically as the map
+    // zooms in and their member boxes stop overlapping.
     let located = nodesForDisplay().filter(nodeHasPosition);
     if (ui.mapFocusNode) {
       const fn = nodeByNum(ui.mapFocusNode);
       if (fn && nodeHasPosition(fn) && !located.some((x) => x.num === fn.num)) located = located.concat([fn]);
     }
     const totalLocated = (state.nodes || []).filter(nodeHasPosition).length;
-    ui.mapHits = [];
-    const markers = [];
+    const zoomFactor = cam.zoom > 500 ? 0.55 : cam.zoom > 150 ? 0.7 : cam.zoom > 50 ? 0.85 : 1;
+    const copies = [];
+    ctx.font = '600 10px "DejaVu Sans", sans-serif';
+    ctx.textBaseline = 'middle';
     for (let i = 0; i < located.length; i++) {
       const n = located[i];
       const p = mapProject(Number(n.latitude), Number(n.longitude));
@@ -1940,52 +1975,137 @@
         const sy = ch / 2 + (p.wy - cam.cy) * scale;
         if (sx < -18 || sx > cw + 18 || sy < -18 || sy > ch + 18) continue;
         const isSelf = !!n.is_self;
-        const zoomFactor = cam.zoom > 500 ? 0.55 : cam.zoom > 150 ? 0.7 : cam.zoom > 50 ? 0.85 : 1;
         const r = Math.max(2.2, (isSelf ? 6.5 : (n.hops_away === 0 ? 5 : 4)) * zoomFactor);
         const halo = r + (zoomFactor < 1 ? 1.5 : 2.5);
-        const h = hue(n.num);
+        const label = n.short_name || shortLabel(n.num);
+        if (mapNodeLabelWidths[label] === undefined) mapNodeLabelWidths[label] = ctx.measureText(label).width;
+        const tw = mapNodeLabelWidths[label];
+        const gap = gapForMarker(isSelf);
+        let tx = sx + gap;
+        if (tx + tw > cw - 4) tx = sx - gap - tw;
+        if (tx < 4) tx = 4;
+        const ty = clamp(sy, 10, ch - 8);
+        const x0 = Math.min(sx - halo - 2, tx - 2);
+        const x1 = Math.max(sx + halo + 2, tx + tw + 2);
+        const y0 = Math.min(sy - halo - 2, ty - 6);
+        const y1 = Math.max(sy + halo + 2, ty + 6);
+        copies.push({
+          n, sx, sy, isSelf, r, halo, label, tw, tx, ty,
+          box: [x0, y0, x1, y1],
+        });
+      }
+    }
+
+    const parent = new Array(copies.length);
+    for (let i = 0; i < parent.length; i++) parent[i] = i;
+    const find = (x) => {
+      while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x]; }
+      return x;
+    };
+    const union = (a, b) => {
+      const ra = find(a), rb = find(b);
+      if (ra !== rb) parent[rb] = ra;
+    };
+    for (let i = 0; i < copies.length; i++) {
+      const a = copies[i].box;
+      for (let j = i + 1; j < copies.length; j++) {
+        if (copies[i].n.num === copies[j].n.num) continue;
+        const b = copies[j].box;
+        if (a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1]) union(i, j);
+      }
+    }
+    const groups = new Map();
+    for (let i = 0; i < copies.length; i++) {
+      const root = find(i);
+      let g = groups.get(root);
+      if (!g) { g = []; groups.set(root, g); }
+      g.push(copies[i]);
+    }
+
+    ui.mapHits = [];
+    ui.mapClusterHits = [];
+    const markers = [];
+    ctx.font = '600 10px "DejaVu Sans", sans-serif';
+    ctx.textBaseline = 'middle';
+    groups.forEach((group) => {
+      const byNum = new Map();
+      for (let i = 0; i < group.length; i++) {
+        if (!byNum.has(group[i].n.num)) byNum.set(group[i].n.num, group[i]);
+      }
+      const members = Array.from(byNum.values());
+      if (members.length > 1) {
+        let cx = 0, cy = 0, hasFocus = false;
+        for (let i = 0; i < members.length; i++) {
+          cx += members[i].sx; cy += members[i].sy;
+          if (members[i].n.num === ui.mapFocusNode) hasFocus = true;
+        }
+        cx /= members.length; cy /= members.length;
+        const radius = 10 + Math.min(10, Math.sqrt(members.length) * 2.2);
         ctx.beginPath();
-        ctx.arc(sx, sy, halo, 0, Math.PI * 2);
-        ctx.fillStyle = 'rgba(6,14,11,0.82)';
+        ctx.arc(cx, cy, radius + 2.5, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(6,14,11,0.86)';
         ctx.fill();
         ctx.beginPath();
-        ctx.arc(sx, sy, r, 0, Math.PI * 2);
-        ctx.fillStyle = isSelf ? '#1ed760' : `hsl(${h},64%,62%)`;
+        ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+        ctx.fillStyle = pal.cluster;
         ctx.fill();
-        ctx.lineWidth = isSelf ? 2 : 1;
-        ctx.strokeStyle = isSelf ? '#04150c' : 'rgba(4,12,9,0.9)';
+        ctx.lineWidth = 1.6;
+        ctx.strokeStyle = pal.clusterInk;
         ctx.stroke();
-        if (n.num === ui.mapFocusNode) {
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.font = '800 10px "DejaVu Sans", sans-serif';
+        ctx.fillStyle = pal.clusterInk;
+        ctx.fillText(String(members.length), cx, cy + 0.5);
+        if (hasFocus) {
           ctx.beginPath();
-          ctx.arc(sx, sy, r + 5.5, 0, Math.PI * 2);
+          ctx.arc(cx, cy, radius + 5, 0, Math.PI * 2);
           ctx.lineWidth = 1.8;
           ctx.strokeStyle = '#ffd166';
           ctx.stroke();
         }
-        ui.mapHits.push({ x: sx, y: sy, num: n.num });
-        markers.push({ x: sx, y: sy, num: n.num, self: isSelf, label: n.short_name || shortLabel(n.num) });
+        ui.mapClusterHits.push({
+          x: cx, y: cy, r: radius,
+          nodes: members.map((m) => m.n.num),
+        });
+      } else {
+        const c = members[0];
+        ctx.beginPath();
+        ctx.arc(c.sx, c.sy, c.halo, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(6,14,11,0.82)';
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(c.sx, c.sy, c.r, 0, Math.PI * 2);
+        ctx.fillStyle = c.isSelf ? '#1ed760' : `hsl(${hue(c.n.num)},64%,62%)`;
+        ctx.fill();
+        ctx.lineWidth = c.isSelf ? 2 : 1;
+        ctx.strokeStyle = c.isSelf ? '#04150c' : 'rgba(4,12,9,0.9)';
+        ctx.stroke();
+        if (c.n.num === ui.mapFocusNode) {
+          ctx.beginPath();
+          ctx.arc(c.sx, c.sy, c.r + 5.5, 0, Math.PI * 2);
+          ctx.lineWidth = 1.8;
+          ctx.strokeStyle = '#ffd166';
+          ctx.stroke();
+        }
+        ui.mapHits.push({ x: c.sx, y: c.sy, num: c.n.num });
+        markers.push(c);
       }
-    }
+    });
 
-    // Labels (on top of dots) — always label visible markers so names don't
-    // disappear when the filtered node count crosses an arbitrary limit.
+    // Labels (on top of dots) — left-aligned beside each single marker, with
+    // the bounds precomputed above so labels never overlap marker dots.
     if (!mapDetailSuppressed && markers.length) {
       ctx.font = '600 10px "DejaVu Sans", sans-serif';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
       for (let i = 0; i < markers.length; i++) {
         const mk = markers[i];
-        const tw = ctx.measureText(mk.label).width;
-        const gap = mk.self ? 9 : 7;
-        let tx = mk.x + gap;
-        if (tx + tw > cw - 4) tx = mk.x - gap - tw;
-        if (tx < 4) tx = 4;
-        const ty = clamp(mk.y, 10, ch - 8);
         ctx.lineWidth = 3;
         ctx.strokeStyle = 'rgba(4,10,8,0.88)';
-        ctx.strokeText(mk.label, tx, ty);
-        ctx.fillStyle = mk.self ? '#d9ffe8' : '#e2eeea';
-        ctx.fillText(mk.label, tx, ty);
+        ctx.strokeText(mk.label, mk.tx, mk.ty);
+        ctx.fillStyle = mk.isSelf ? '#d9ffe8' : '#e2eeea';
+        ctx.fillText(mk.label, mk.tx, mk.ty);
       }
     }
 
@@ -2064,6 +2184,8 @@
     else if (act === 'left') ui.mapCam.cx -= step;
     else if (act === 'right') ui.mapCam.cx += step;
     else if (act === 'select') {
+      const cluster = pickMapCluster(cw / 2, ch / 2, 80);
+      if (cluster) { openClusterPicker(cluster); return; }
       const num = pickMapNode(cw / 2, ch / 2, 80);
       if (num) { openNodeDetail(num); return; }
     } else {
@@ -5942,6 +6064,8 @@
         }
         const wp = pickMapWaypoint(px, py, 20);
         if (wp) { openWaypointView(wp); return; }
+        const cluster = pickMapCluster(px, py, 2);
+        if (cluster) { openClusterPicker(cluster); return; }
         const num = pickMapNode(px, py, 20);
         if (num) openNodeDetail(num);
       }
