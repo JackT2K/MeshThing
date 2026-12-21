@@ -2160,6 +2160,19 @@ body.knob-layout .node-detail { padding-right: 148px; }
 .topology-link-snr { flex: none; margin-left: 8px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .topology-link-time { flex: none; width: 58px; margin-left: 8px; text-align: right; color: var(--faint); white-space: nowrap; }
 .waypoint-coords { margin: 6px 0 8px; padding: 7px 9px; border-radius: 8px; background: var(--input-bg); border: 1px solid var(--line-mid); font-size: 11.5px; color: var(--text-soft); font-variant-numeric: tabular-nums; }
+.waypoint-channel-btn {
+  width: 200px;
+  max-width: 55%;
+  overflow: hidden;
+}
+.waypoint-channel-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
 .waypoint-desc { margin: 4px 0 8px; font-size: 12px; color: var(--muted-soft); line-height: 1.4; overflow-wrap: anywhere; }
 
 /* ---------- channel share ---------- */

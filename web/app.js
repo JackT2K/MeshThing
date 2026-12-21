@@ -2555,10 +2555,28 @@
     renderWaypointModal();
   }
 
+  function waypointChannels() {
+    const list = Array.isArray(state && state.channels) ? state.channels.slice() : [];
+    list.sort((a, b) => Number(a.index) - Number(b.index));
+    if (!list.length) list.push({ index: 0, name: 'Primary', role: 'primary', primary: true });
+    return list;
+  }
+
+  function waypointChannelLabel(ch) {
+    if (!ch) return 'Primary (#0)';
+    const name = ch.name || `Channel ${Number(ch.index) + 1}`;
+    return `${name} (#${Number(ch.index)})${ch.primary ? ' · primary' : ''}`;
+  }
+
   function openWaypointComposer(lat, lon) {
     guardTap();
     if (ui.kb) closeKeyboard(true);
-    ui.waypointModal = { mode: 'new', lat, lon, name: 'Waypoint', description: '', busy: false, error: '' };
+    const chs = waypointChannels();
+    let channel = 0;
+    for (let i = 0; i < chs.length; i++) {
+      if (chs[i].primary || Number(chs[i].index) === 0) { channel = Number(chs[i].index); break; }
+    }
+    ui.waypointModal = { mode: 'new', lat, lon, name: 'Waypoint', description: '', channel, busy: false, error: '' };
     renderWaypointModal();
   }
 
@@ -2598,6 +2616,13 @@
         <div class="hint">Shared by ${esc(wp.from ? nodeLabel(wp.from) : 'mesh node')} · ${esc(wp.time ? fmtTime(wp.time) : '')}${wp.time ? ` · ${esc(relTime(wp.time))}` : ''} · ${esc(expire)}</div>`;
     } else {
       const busy = !!m.busy;
+      const chs = waypointChannels();
+      let curCh = null;
+      for (let i = 0; i < chs.length; i++) {
+        if (Number(chs[i].index) === Number(m.channel || 0)) { curCh = chs[i]; break; }
+      }
+      if (!curCh) curCh = chs[0];
+      const chLabel = waypointChannelLabel(curCh);
       inner = `<div class="modal-head">
           <h3>Drop waypoint</h3>
           <button class="btn" id="waypointCancelBtn" type="button"${busy ? ' disabled' : ''}>Cancel</button>
@@ -2612,10 +2637,14 @@
           <div class="node-field-label"><div class="setting-title">Description</div><div class="setting-sub">Optional, up to 100 characters</div></div>
           <input class="text-input node-input waypoint-input" id="waypointDescInput" type="text" readonly value="${esc(m.description || '')}">
         </div>
+        <div class="setting-row">
+          <div class="node-field-label"><div class="setting-title">Channel</div><div class="setting-sub">Broadcast this waypoint on a specific channel</div></div>
+          <button class="select-input picker-btn waypoint-channel-btn" id="waypointChannelBtn" type="button"${busy ? ' disabled' : ''}><span class="waypoint-channel-label">${esc(chLabel)}</span></button>
+        </div>
         <div class="btn-row modal-actions">
           <button class="btn primary" id="waypointSendBtn" type="button"${busy ? ' disabled' : ''}>${busy ? 'Sending…' : 'Send waypoint'}</button>
         </div>
-        <div class="hint${m.error ? ' error' : ''}" id="waypointError">${esc(m.error || 'The waypoint is broadcast on the primary channel; nearby mesh nodes can see it on their maps.')}</div>`;
+        <div class="hint${m.error ? ' error' : ''}" id="waypointError">${esc(m.error || `Broadcast on ${chLabel}. Nearby mesh nodes on that channel can see it on their maps.`)}</div>`;
     }
     els.waypointModal.classList.remove('hidden');
     els.waypointModal.innerHTML = `<div class="modal-card">${inner}</div>`;
@@ -2633,6 +2662,7 @@
         description: String(m.description || '').trim(),
         latitude: Number(m.lat),
         longitude: Number(m.lon),
+        channel: Number(m.channel) || 0,
       });
       ui.waypointModal = null;
       renderWaypointModal();
@@ -3573,6 +3603,7 @@
       return;
     }
     if (act === 'back') {
+      if (ui.picker) { closePicker(); return; }
       if (ui.searchOpen) { closeSearch(); return; }
       if (ui.quickRepliesOpen) { closeQuickRepliesModal(); return; }
       if (ui.topologyOpen) { closeTopology(); return; }
@@ -7090,6 +7121,16 @@
       const m = ui.waypointModal;
       if (!m || m.mode !== 'new' || m.busy) return;
       if (e.target.closest('#waypointSendBtn')) { sendWaypointModal(); return; }
+      if (e.target.closest('#waypointChannelBtn')) {
+        openPicker('Waypoint channel', waypointChannels().map((ch) => ({ value: Number(ch.index), label: waypointChannelLabel(ch) })), Number(m.channel || 0), (val) => {
+          const cur = ui.waypointModal;
+          if (!cur || cur.mode !== 'new') return;
+          cur.channel = Number(val) || 0;
+          cur.error = '';
+          renderWaypointModal();
+        });
+        return;
+      }
       if (e.target.closest('#waypointNameInput')) {
         openFieldKeyboard(null, {
           value: m.name || '',

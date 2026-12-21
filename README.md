@@ -507,7 +507,8 @@ composer, and the on-screen QWERTY/numeric keyboard.
   detail/tools panel. Shared **waypoints** are drawn as diamond markers with
   labels; tapping one shows its name, description, expiry, and distance/bearing
   from the local node. The **Drop** button enters placement mode—tap the map to
-  pick coordinates, then name/describe and broadcast the waypoint. Filters
+  pick coordinates, then name/describe, choose the target **Channel** (custom
+  picker, default Primary) and broadcast the waypoint on that channel. Filters
   apply to the map and hidden-by-filter counts are shown in the footer. While
   dragging or zooming, heavy vector layers and text labels are suspended in
   favor of the cached world texture, grid, and markers; they return as soon

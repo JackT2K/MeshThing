@@ -78,10 +78,20 @@ func TestNeighborInfoAndWaypointPackets(t *testing.T) {
 		}
 		return false
 	})
+	// A waypoint can target a configured secondary channel.
+	id2, err := h.c.SendWaypoint(SendWaypointRequest{Name: "Ops Pin", Latitude: 39.2, Longitude: -105.3, Channel: 1})
+	if err != nil || id2 == 0 {
+		t.Fatalf("SendWaypoint(channel 1): id=%d err=%v", id2, err)
+	}
+	pkt2 := h.next().GetPacket()
+	if pkt2 == nil || pkt2.GetChannel() != 1 || pkt2.GetTo() != BroadcastAddr || pkt2.GetDecoded().GetPortnum() != pb.PortNum_WAYPOINT_APP {
+		t.Fatalf("channel 1 waypoint packet = %+v", pkt2)
+	}
 	for _, bad := range []SendWaypointRequest{
 		{Name: "bad", Latitude: 91, Longitude: 0},
 		{Name: "bad", Latitude: 0, Longitude: 181},
 		{Name: strings.Repeat("x", 31), Latitude: 1, Longitude: 1},
+		{Name: "bad channel", Latitude: 1, Longitude: 1, Channel: 9},
 	} {
 		if _, err := h.c.SendWaypoint(bad); err == nil {
 			t.Errorf("SendWaypoint(%+v) should fail", bad)
