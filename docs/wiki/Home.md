@@ -19,3 +19,7 @@ These pages are a practical **how-to guide**: what MeshThing can do and how to u
 ![Nodes](../screenshots/nodes.png)
 
 ![Node map](../screenshots/map.png)
+
+![Channel details and analytics](../screenshots/channel-detail.png)
+
+![Mesh links topology](../screenshots/topology.png)

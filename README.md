@@ -20,6 +20,22 @@ Screenshots and animations use the built-in themes (**Forest**, **Ocean**, **Emb
 
 ![Chats](docs/screenshots/chats.png)
 
+**Message search and quick replies** (search by sender, channel, or text; send saved quick replies from Chats):
+
+| Message search | Quick replies |
+| --- | --- |
+| ![Message search](docs/screenshots/search.png) | ![Quick replies](docs/screenshots/quick-replies.png) |
+
+**Channel details and analytics** (long-press a channel name in Chats to edit, share, mute, clear, and inspect local analytics):
+
+| Channel details | Channel analytics |
+| --- | --- |
+| ![Channel details](docs/screenshots/channel-detail.png) | ![Channel analytics](docs/screenshots/channel-analytics.png) |
+
+**Single-channel sharing** (generate a Meshtastic-standard QR/link containing only that channel from Channel details):
+
+![Single-channel share QR](docs/screenshots/channel-share.png)
+
 | On-screen keyboard | Nodes | Radio | Settings |
 | --- | --- | --- | --- |
 | ![Keyboard](docs/screenshots/keyboard.png) | ![Nodes](docs/screenshots/nodes.png) | ![Radio](docs/screenshots/radio.png) | ![Settings](docs/screenshots/settings.png) |
@@ -32,11 +48,25 @@ Screenshots and animations use the built-in themes (**Forest**, **Ocean**, **Emb
 
 ![Node map](docs/screenshots/map.png)
 
-**Node details and traceroute** (tap a node for hardware, battery, position, telemetry, and live tool replies):
+**Node details, trends, neighbors, and traceroute** (tap a node for hardware, battery, position, telemetry, sparklines, neighbor links, and live tool replies):
 
 | Node details | Traceroute response |
 | --- | --- |
 | ![Node details](docs/screenshots/node-detail.png) | ![Traceroute response](docs/screenshots/traceroute.png) |
+
+**Mesh links topology** (Neighbor Info reports shown as a topology diagram and SNR link list from Nodes → Links):
+
+![Mesh links topology](docs/screenshots/topology.png)
+
+**Waypoints on the offline map** (received waypoints appear as diamonds; tap one for description, distance/bearing, and expiry, or use Drop to place one):
+
+![Waypoint details](docs/screenshots/waypoint.png)
+
+**Node actions and extended admin** (reboot/shutdown/reset actions, Network, Security, and module configuration):
+
+| Node actions & Network | Modules |
+| --- | --- |
+| ![Node actions and Network settings](docs/screenshots/node-admin.png) | ![Module settings](docs/screenshots/node-modules.png) |
 
 **Pairing a radio** (Scan, pick a Meshtastic node, PIN, Connect):
 

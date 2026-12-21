@@ -31,7 +31,18 @@ MeshThing is designed for the Car Thing's touchscreen, rotary knob, and physical
 - The left column lists channels and direct conversations; unread conversations show a badge. Ignored DMs and muted channels are dimmed and marked **ignored** / **muted**.
 - The Chats header has **Unread** (show only unread conversations) and **Search**. Search filters messages by sender, channel, or text; tap a result to jump to that message in its thread.
 - Each conversation's **⋯** menu can mark the thread read/unread, mute a channel, ignore a DM node, send a quick reply, or clear the conversation (with confirmation). Clearing removes that conversation's messages on this device; other threads stay.
+- Use **Search** in the Chats header to find messages by sender, channel, or text; tap a result to jump to it. Use **Quick** next to the composer to send a saved quick reply.
+
+  | Message search | Quick replies |
+  | --- | --- |
+  | ![Message search](../screenshots/search.png) | ![Quick replies](../screenshots/quick-replies.png) |
 - **Press and hold a channel name** in the thread list or in the thread header to open **Channel details**. This page shows channel settings (index/role, key summary, MQTT uplink/downlink, alert state) and local analytics: message and 24-hour counts, participants, unread, reactions, replies, average/best SNR, average hops, last message, top senders, and a 7-day activity chart. From here you can **Edit channel**, **Share channel** (single-channel QR/link), toggle mute, mark read/unread, or clear that channel's messages after a second confirmation. Tap a sender to open that node's details; Back returns to Chats.
+
+  | Channel details | Channel analytics |
+  | --- | --- |
+  | ![Channel details](../screenshots/channel-detail.png) | ![Channel analytics](../screenshots/channel-analytics.png) |
+
+  ![Single-channel share QR](../screenshots/channel-share.png)
 - Tap a thread to read it. Messages show sender, time, signal/hop info, and delivery status for your own messages.
 - **Tap a sender's name** in a message (or in a quoted reply) to open that node's details. Press **Back** to return to the chat.
 - Tap **Message…** to open the on-screen keyboard and type. Tap **SEND** to send. Each thread keeps its own draft, restored when you switch threads or reload the UI.
@@ -78,7 +89,7 @@ MeshThing is designed for the Car Thing's touchscreen, rotary knob, and physical
   - **Air quality**
   - **Traceroute**
 
-  ![Node details](../screenshots/node-detail.png)
+  ![Node details with telemetry trends and neighbor links](../screenshots/node-detail.png)
 
 - **Telemetry trends** shows small sparklines and min/max ranges built from a rolling local history of battery, voltage, SNR, temperature, humidity, pressure, air quality, and IAQ on that node.
 - **Neighbors** lists nodes reported by the Neighbor Info module with their SNR; tap a neighbor to open its details. Distance and bearing from the Car Thing's local node position are shown when both positions are known.
@@ -88,6 +99,8 @@ MeshThing is designed for the Car Thing's touchscreen, rotary knob, and physical
 
 - **Back** returns to the node list.
 - **Links** in the Nodes toolbar opens a **Mesh links** sheet with a topology diagram and a list of reporter → neighbor links sorted by SNR. If no reports have arrived, enable the Neighbor Info module on a node in Settings → Modules.
+
+  ![Mesh links topology](../screenshots/topology.png)
 - Ignoring a node suppresses its unread counts, toast popups, and wake alerts; its messages still remain in history and the node stays visible with an **IGNORED** marker so you can unignore it later.
 
 ## Node map
@@ -99,6 +112,8 @@ Tap **Map** in the Nodes toolbar to open the offline map.
 - Colored markers show nodes that have reported a position; labels identify them.
 - Shared **waypoints** appear as diamond markers with their names. Tap a waypoint to see its name, description, coordinates, distance/bearing from the local node, and expiry.
 - Tap **Drop**, then tap the map to place a new waypoint. Enter a name and optional description, then tap **Send waypoint** to broadcast it to the mesh. The Drop button stays highlighted while placement mode is active; close the map or tap Drop again to cancel.
+
+  ![Waypoint details over the map](../screenshots/waypoint.png)
 - **Drag** to pan. Turn the **rotary knob** or mouse wheel to zoom in/out. Use **−**, **+**, **Fit**, **Drop**, and **List** buttons as needed.
 - Tap a marker (or press the knob near one) to open that node's details.
 - Streets hide while you drag or zoom to keep movement fast, then return when the map is still.
@@ -136,6 +151,10 @@ Tap **Map** in the Nodes toolbar to open the offline map.
 - **Show message details / Compact chat:** toggle message metadata and tighter bubbles.
 - **System & Maintenance:** live CPU, memory, load, temperature, storage space, history size, and buttons for forgetting the node, clearing history, restarting Bluetooth, reloading the UI, rebooting, or factory reset. Maintenance buttons ask for a second tap to confirm.
 - **Node actions:** two-tap-confirmed admin commands for the connected radio: **Reboot node**, **Shutdown node**, **Reset config**, **Reset node DB**, and **Factory reset node**. Factory reset clears the node's configuration and BLE pairing; use with care.
+
+  | Node actions & Network | Modules |
+  | --- | --- |
+  | ![Node actions and Network settings](../screenshots/node-admin.png) | ![Module settings](../screenshots/node-modules.png) |
 - **Meshtastic node settings:** beyond identity/LoRa/Device/Position/Power/Display/Bluetooth, the Settings page edits **Network** (WiFi/Ethernet, NTP, DHCP/static IPv4, protocols, rsyslog), **Security** (managed mode, packet signature policy, console/API/admin channel; existing keys are preserved), and **Modules** (MQTT, Telemetry, Store & Forward, Range Test, Canned Messages, Neighbor Info, Detection Sensor, Pax Counter). Saving reboots the node and MeshThing reconnects automatically.
 - **Channel sharing:** in the Channels card, tap **Share QR** to generate a Meshtastic-standard share link and QR code containing the enabled channels and current LoRa config. To share just one channel, open **Channel details → Share channel** (or from any channel name in Chats). Scan it with the Meshtastic app or copy the URL as text; share it only with people you trust to join the mesh.
 
