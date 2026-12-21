@@ -20,6 +20,10 @@ These pages are a practical **how-to guide**: what MeshThing can do and how to u
 
 ![Node map](../screenshots/map.png)
 
+![Estimated coverage blobs](../screenshots/map-coverage.png)
+
+![Storage use over time](../screenshots/storage-history.png)
+
 ![Channel details and analytics](../screenshots/channel-detail.png)
 
 ![Mesh links topology](../screenshots/topology.png)

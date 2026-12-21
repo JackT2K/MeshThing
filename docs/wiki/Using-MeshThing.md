@@ -111,17 +111,27 @@ Tap **Map** in the Nodes toolbar to open the offline map.
 
 - Colored markers show nodes that have reported a position; labels identify them.
 - **Coverage** (off by default) overlays soft, merged estimated direct-coverage blobs around located nodes. Blob size comes from the current modem preset's typical Meshtastic range (Long Fast ~10 km, Short Fast ~3 km, Long Moderate ~20 km, and so on), staying readable around markers when zoomed out and expanding to mapped scale as you zoom in. A small legend in the map corner shows the active estimate while it is on. Tap **Coverage** in the map toolbar to show or hide the overlay; off keeps the map clean. These are rough planning estimates; terrain, antennas, height and foliage change real coverage.
+
+  ![Estimated coverage blobs](../screenshots/map-coverage.png)
 - Progressive labels adapt to the visible area with overlap avoidance: whole-country/continent views show country and state names only; multi-state views add main cities; state/local views show all named populated places (Natural Earth worldwide plus US/Canadian towns/municipalities from GeoNames, ~31.7k total; deeper zoom separates and reveals smaller towns). Regional detail adds country borders, state/province borders, rivers, lakes, railways, urban areas, local roads, main roads and coastlines (10m Natural Earth data, ~0.005° simplification).
 - Shared **waypoints** appear as diamond markers with their names. Tap a waypoint to see its name, description, coordinates, distance/bearing from the local node, and expiry.
 - Tap **Drop**, then tap the map to place a new waypoint. Enter a name and optional description, choose the target **Channel** from the custom picker (defaults to the primary channel), then tap **Send waypoint** to broadcast it on that channel. The Drop button stays highlighted while placement mode is active; close the map or tap Drop again to cancel.
 
   ![Waypoint details over the map](../screenshots/waypoint.png)
+
+  | Waypoint channel picker | Drop waypoint dialog |
+  | --- | --- |
+  | ![Waypoint channel picker](../screenshots/waypoint-channel.png) | ![Drop waypoint dialog](../screenshots/waypoint-drop.png) |
 - **Drag** to pan. Turn the **rotary knob** or mouse wheel to zoom in/out. Use **−**, **+**, **Fit**, **Coverage**, **Drop**, and **List** buttons as needed.
 - Tap a marker (or press the knob near one) to open that node's details.
 - Heavy detail (coastlines, borders, rivers, lakes, roads and all text labels) hides while you drag or zoom so movement only draws the cached world texture, grid, and markers; it returns shortly after the map is still, keeping panning and knob/wheel zooming smooth even at deep zoom.
 - The map uses built-in map data; it works without Wi-Fi or mobile data.
 
 ![Map pan and zoom](../screenshots/map-pan-zoom.gif)
+
+**Coverage overlay:** toggle Coverage, zoom and pan with the estimated blobs, then toggle it off.
+
+![Coverage overlay animation](../screenshots/map-coverage.gif)
 
 ## Radio
 
@@ -159,6 +169,13 @@ Tap **Map** in the Nodes toolbar to open the offline map.
   | ![Node actions and Security settings](../screenshots/node-admin.png) | ![Module settings](../screenshots/node-modules.png) |
 - **Meshtastic node settings:** beyond identity/LoRa/Device/Position/Power/Display/Bluetooth, the Settings page edits **Security** (managed mode, packet signature policy, console/API/admin channel; existing keys are preserved) and local **Modules** (Telemetry, Store & Forward, Range Test, Canned Messages, Neighbor Info, Detection Sensor, Pax Counter). Settings that need Wi-Fi or internet service — node Network, the MQTT module, MQTT ignore, and channel MQTT uplink/downlink — are hidden so everything in Settings works locally. Saving reboots the node and MeshThing reconnects automatically.
 - **Setting explanations:** every Settings section has a small **i** button next to its heading. Tap it to open a guide describing what each setting in that section does; press **Back**, **Close**, or tap outside to dismiss it.
+- **Storage history:** the compact overall Storage line opens a popup with a 30-day use-over-time graph and filesystem breakdown. Samples are stored locally every 30 minutes.
+
+  | Setting explanation guide | System storage summary |
+  | --- | --- |
+  | ![Setting explanation guide](../screenshots/settings-guide.png) | ![System storage summary](../screenshots/storage-summary.png) |
+
+  ![Storage use over time](../screenshots/storage-history.png)
 - **Compact dependent settings:** options that only matter when another option is enabled stay hidden until their parent is turned on. Examples: manual brightness hides while auto brightness is enabled, quiet-hour start/end hide until Quiet hours is on, Keep locked hides when Wake for messages is Never, and node module fields, server-only Store & Forward options, fixed PIN, GPS fields, and dependent telemetry options appear only when their parent setting is enabled. Hidden values are preserved when saving.
 - **Channel sharing:** in the Channels card, tap **Share QR** to generate a Meshtastic-standard share link and QR code containing the enabled channels and current LoRa config. To share just one channel, open **Channel details → Share channel** (or from any channel name in Chats). Scan it with the Meshtastic app or copy the URL as text; share it only with people you trust to join the mesh.
 

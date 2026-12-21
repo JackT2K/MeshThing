@@ -48,6 +48,10 @@ Screenshots and animations use the built-in themes (**Forest**, **Ocean**, **Emb
 
 ![Node map](docs/screenshots/map.png)
 
+**Estimated coverage blobs** (Coverage toggle; soft planning overlay sized from the current modem preset):
+
+![Estimated coverage blobs](docs/screenshots/map-coverage.png)
+
 **Node details, trends, neighbors, and traceroute** (tap a node for hardware, battery, position, telemetry, sparklines, neighbor links, and live tool replies):
 
 | Node details | Traceroute response |
@@ -62,11 +66,25 @@ Screenshots and animations use the built-in themes (**Forest**, **Ocean**, **Emb
 
 ![Waypoint details](docs/screenshots/waypoint.png)
 
+**Dropping a waypoint on a specific channel** (custom channel picker defaults to Primary):
+
+| Waypoint channel picker | Drop waypoint dialog |
+| --- | --- |
+| ![Waypoint channel picker](docs/screenshots/waypoint-channel.png) | ![Drop waypoint dialog](docs/screenshots/waypoint-drop.png) |
+
 **Node actions and extended admin** (reboot/shutdown/reset actions, Security, and local module configuration):
 
 | Node actions & Security | Modules |
 | --- | --- |
 | ![Node actions and Security settings](docs/screenshots/node-admin.png) | ![Module settings](docs/screenshots/node-modules.png) |
+
+**Setting explanations and storage history** (tap the small **i** beside any Settings section for a guide; tap **View** beside Storage for the 30-day use-over-time popup):
+
+| Setting explanation guide | System storage summary |
+| --- | --- |
+| ![Setting explanation guide](docs/screenshots/settings-guide.png) | ![System storage summary](docs/screenshots/storage-summary.png) |
+
+![Storage use over time](docs/screenshots/storage-history.png)
 
 **Pairing a radio** (Scan, pick a Meshtastic node, PIN, Connect):
 
@@ -81,6 +99,10 @@ Screenshots and animations use the built-in themes (**Forest**, **Ocean**, **Emb
 **Map zoom and pan:** drag to pan, turn the knob or use the buttons to zoom; streets hide while moving and return when still.
 
 ![Map pan and zoom](docs/screenshots/map-pan-zoom.gif)
+
+**Coverage overlay:** toggle Coverage on, zoom and pan with the soft estimated-coverage blobs, then toggle it off again.
+
+![Coverage overlay animation](docs/screenshots/map-coverage.gif)
 
 **On-screen keyboard animations** (live-style sample data):
 
