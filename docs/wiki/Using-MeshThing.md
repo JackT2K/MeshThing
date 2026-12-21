@@ -110,7 +110,7 @@ MeshThing is designed for the Car Thing's touchscreen, rotary knob, and physical
 Tap **Map** in the Nodes toolbar to open the offline map.
 
 - Colored markers show nodes that have reported a position; labels identify them.
-- Progressive labels show country/territory names, states/provinces, and cities/towns by zoom level with overlap avoidance; regional detail adds country borders, state/province borders, rivers, lakes, main roads and finer coastlines.
+- Progressive labels adapt to the visible area with overlap avoidance: whole-country/continent views show country and state names only; multi-state views add main cities; state/local views show all named populated places (7,342 in the embedded Natural Earth set; deeper zoom separates and reveals smaller towns). Regional detail adds country borders, state/province borders, rivers, lakes, main roads and finer coastlines.
 - Shared **waypoints** appear as diamond markers with their names. Tap a waypoint to see its name, description, coordinates, distance/bearing from the local node, and expiry.
 - Tap **Drop**, then tap the map to place a new waypoint. Enter a name and optional description, then tap **Send waypoint** to broadcast it to the mesh. The Drop button stays highlighted while placement mode is active; close the map or tap Drop again to cancel.
 

@@ -170,6 +170,7 @@
     mapCam: null,
     mapHits: [],
     mapLabelCount: 0,
+    mapLabelStats: { countries: 0, states: 0, cities: 0 },
     picker: null,
     idle: false,
     asleep: false,
@@ -1668,14 +1669,52 @@
     }
   }
 
+  function hideMapDetailWhileMoving() {
+    if (mapDetailTimer) { clearTimeout(mapDetailTimer); mapDetailTimer = 0; }
+    mapDetailSuppressed = true;
+  }
+
+  function restoreMapDetailSoon(delay) {
+    if (mapDetailTimer) clearTimeout(mapDetailTimer);
+    mapDetailTimer = setTimeout(() => {
+      mapDetailTimer = 0;
+      if (!mapDetailSuppressed) return;
+      mapDetailSuppressed = false;
+      if (ui.mapOpen) renderMap();
+    }, delay || 140);
+  }
+
+  function showMapDetailNow() {
+    if (mapDetailTimer) { clearTimeout(mapDetailTimer); mapDetailTimer = 0; }
+    if (!mapDetailSuppressed) return;
+    mapDetailSuppressed = false;
+    if (ui.mapOpen) renderMap();
+  }
+
+  function requestMapRedraw() {
+    if (mapRedrawPending) return;
+    mapRedrawPending = true;
+    const raf = window.requestAnimationFrame || ((cb) => setTimeout(cb, 16));
+    raf(() => {
+      mapRedrawPending = false;
+      if (ui.mapOpen) renderMap();
+    });
+  }
+
   function drawMapLabels(ctx, cw, ch, cam, scale, vb, pal) {
     const data = mapLabelsData;
     if (!data) return;
     const shifts = mapWrapShifts(vb);
     const placed = [];
-    const maxPlaced = 64;
-    const tryLabel = (e, font, color, zoomMin, maxW, cacheKey) => {
-      if (placed.length >= maxPlaced || !e || !e.name || cam.zoom < zoomMin) return false;
+    // Choose label detail by how much of the world is visible, not just raw zoom.
+    // >40 deg wide: country/state names only; 12-40 deg (~several states): main
+    // cities; <=12 deg (about a state or closer): every city/town in the dataset
+    // competes for space, with collision avoidance revealing more as you zoom in.
+    const viewSpanLon = 360 * cw / (2 * scale);
+    const cityMode = viewSpanLon > 40 ? 'none' : (viewSpanLon > 12 ? 'major' : 'all');
+    const maxPlaced = cityMode === 'all' ? 160 : 110;
+    const tryLabel = (e, font, color, maxW, cacheKey) => {
+      if (placed.length >= maxPlaced || !e || !e.name) return false;
       ctx.font = font;
       if (e[cacheKey] === undefined) e[cacheKey] = ctx.measureText(e.name).width;
       const tw = e[cacheKey];
@@ -1709,61 +1748,50 @@
       return false;
     };
 
-    // Territory/country names first (lowest priority in collisions).
+    // Territory/country names first (lowest priority in collisions). When
+    // zoomed into a large country at state level, its own name steps aside so
+    // state and city labels stay readable; smaller countries still keep theirs.
     let n = 0;
+    const stats = { countries: 0, states: 0, cities: 0 };
     for (let i = 0; i < data.countries.length && n < 22; i++) {
       const e = data.countries[i];
+      if (cityMode === 'all' && e.rank <= 3) continue;
       const minZ = e.rank <= 3 ? 0.9 : (e.rank <= 4 ? 1.3 : (e.rank <= 5 ? 2.0 : (e.rank <= 6 ? 3.0 : 4.0)));
-      if (tryLabel(e, '700 10px "DejaVu Sans", sans-serif', pal.label, minZ, 150, 'wC')) n++;
+      if (cam.zoom < minZ) continue;
+      if (tryLabel(e, '700 10px "DejaVu Sans", sans-serif', pal.label, 150, 'wC')) n++;
     }
+    stats.countries = n;
     // State/province names appear once regional detail is loaded.
     n = 0;
-    for (let i = 0; i < data.states.length && n < 18; i++) {
+    const stateLimit = cityMode === 'all' ? 28 : 22;
+    for (let i = 0; i < data.states.length && n < stateLimit; i++) {
       const e = data.states[i];
       const minZ = Math.max(1.4, e.minZoom * 0.55);
-      if (tryLabel(e, '600 9.5px "DejaVu Sans", sans-serif', pal.labelSub, minZ, 145, 'wS')) n++;
+      if (cam.zoom < minZ) continue;
+      if (tryLabel(e, '600 9.5px "DejaVu Sans", sans-serif', pal.labelSub, 145, 'wS')) n++;
     }
-    // Cities and towns get progressively denser at deeper zoom.
-    const cityZooms = [1.1, 1.2, 1.4, 1.7, 2.2, 3.0, 4.0, 5.5, 7.5, 11.0, 16.0];
+    stats.states = n;
+    // Cities/towns: none at country scale, main cities at multi-state scale,
+    // all named places at state/local scale.
     n = 0;
-    for (let i = 0; i < data.cities.length && n < 30; i++) {
-      const e = data.cities[i];
-      const minZ = cityZooms[clamp(e.scalerank, 0, cityZooms.length - 1)];
-      if (tryLabel(e, e.capital ? '700 9px "DejaVu Sans", sans-serif' : '600 9px "DejaVu Sans", sans-serif', pal.labelSub, minZ, 140, e.capital ? 'wCap' : 'wCit')) n++;
+    if (cityMode !== 'none') {
+      const cityZooms = [1.1, 1.2, 1.4, 1.7, 2.2, 3.0, 4.0, 5.5, 7.5, 11.0, 16.0];
+      const cityLimit = cityMode === 'all' ? 110 : 45;
+      n = 0;
+      for (let i = 0; i < data.cities.length && n < cityLimit; i++) {
+        const e = data.cities[i];
+        if (cityMode === 'major') {
+          if (!(e.capital || e.scalerank <= 4 || e.pop >= 100000)) continue;
+          const minZ = cityZooms[clamp(e.scalerank, 0, cityZooms.length - 1)];
+          if (cam.zoom < minZ) continue;
+        }
+        const font = e.capital ? '700 9px "DejaVu Sans", sans-serif' : '600 9px "DejaVu Sans", sans-serif';
+        if (tryLabel(e, font, pal.labelSub, 140, e.capital ? 'wCap' : 'wCit')) n++;
+      }
     }
+    stats.cities = n;
+    ui.mapLabelStats = stats;
     ui.mapLabelCount = placed.length;
-  }
-
-  function hideMapDetailWhileMoving() {
-    if (mapDetailTimer) { clearTimeout(mapDetailTimer); mapDetailTimer = 0; }
-    mapDetailSuppressed = true;
-  }
-
-  function restoreMapDetailSoon(delay) {
-    if (mapDetailTimer) clearTimeout(mapDetailTimer);
-    mapDetailTimer = setTimeout(() => {
-      mapDetailTimer = 0;
-      if (!mapDetailSuppressed) return;
-      mapDetailSuppressed = false;
-      if (ui.mapOpen) renderMap();
-    }, delay || 140);
-  }
-
-  function showMapDetailNow() {
-    if (mapDetailTimer) { clearTimeout(mapDetailTimer); mapDetailTimer = 0; }
-    if (!mapDetailSuppressed) return;
-    mapDetailSuppressed = false;
-    if (ui.mapOpen) renderMap();
-  }
-
-  function requestMapRedraw() {
-    if (mapRedrawPending) return;
-    mapRedrawPending = true;
-    const raf = window.requestAnimationFrame || ((cb) => setTimeout(cb, 16));
-    raf(() => {
-      mapRedrawPending = false;
-      if (ui.mapOpen) renderMap();
-    });
   }
 
   function renderMap() {
@@ -1842,6 +1870,7 @@
     // Regional vector layers and labels are suspended while moving so
     // dragging/zooming only pays for the cached texture, grid and markers.
     ui.mapLabelCount = 0;
+    ui.mapLabelStats = { countries: 0, states: 0, cities: 0 };
     if (!mapDetailSuppressed) {
       if (cam.zoom >= 3.0) {
         drawDetailLayer(ctx, 'countries', { width: 0.8, color: pal.country }, cw, ch, cam, scale, vb);

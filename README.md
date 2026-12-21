@@ -477,9 +477,12 @@ composer, and the on-screen QWERTY/numeric keyboard.
   state/province borders, rivers, lakes, and main roads (major highways plus
   secondary/road lines) loaded on demand as regional detail layers (North
   America, South America, Europe, Africa, Asia, Oceania) when zoomed in.
-  Progressive **labels** add country/territory names, states/provinces, and
-  cities/towns by zoom level with collision avoidance, using a compact global
-  label point file (~0.5 MiB). Zoom is deep (up to 5000×, block/neighborhood scale) with
+  Progressive **labels** adapt to the visible span with collision avoidance:
+  at whole-country/continent scale, country/territory and state names only; at
+  multi-state scale, main cities join in; at state/local scale, all 7,342 named
+  populated places in the Natural Earth label set compete for space (deeper
+  zoom separates more of them, revealing smaller towns). The compact global
+  label point file is ~0.5 MiB. Zoom is deep (up to 5000×, block/neighborhood scale) with
   adaptive lat/lon grid lines and progressively smaller markers at extreme
   zoom. Located nodes are drawn as coloured markers (local node
   highlighted) with short-name labels for every visible marker, auto-fitted to
