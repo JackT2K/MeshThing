@@ -18,6 +18,13 @@ import math
 import os
 import sys
 
+# Sources required by this script (Natural Earth GeoJSON, placed in one dir):
+#   110m: ne_110m_land
+#   10m: ne_10m_land, ne_10m_admin_0_boundary_lines_land,
+#        ne_10m_admin_1_states_provinces_lines, ne_10m_roads,
+#        ne_10m_rivers_lake_centerlines, ne_10m_lakes
+#   labels: ne_50m_admin_0_countries, ne_10m_admin_1_states_provinces,
+#        ne_10m_populated_places_simple
 REGIONS = {
     'north-america': {'lon': (-170, -50), 'lat': (5, 78)},
     'south-america': {'lon': (-90, -30), 'lat': (-60, 15)},
@@ -26,7 +33,7 @@ REGIONS = {
     'asia': {'lon': (25, 180), 'lat': (-12, 80)},
     'oceania': {'lon': (110, 180), 'lat': (-50, 5)},
 }
-LAND_TOL = 0.01
+LAND_TOL = 0.005
 LINE_TOL = 0.005
 
 
@@ -86,6 +93,11 @@ def intersects(line, reg, margin=0.5):
             max(lats) >= c - margin and min(lats) <= d + margin)
 
 
+def int_attr(props, key, default):
+    value = props.get(key)
+    return int(value) if value is not None else default
+
+
 def region_lines(path, pred=None):
     d = json.load(open(path))
     out = {k: [] for k in REGIONS}
@@ -132,6 +144,9 @@ def main():
         json.dump(land, fh, separators=(',', ':'))
 
     states = region_lines(os.path.join(src, 'ne_10m_admin_1_states_provinces_lines.geojson'))
+    countries = region_lines(os.path.join(src, 'ne_10m_admin_0_boundary_lines_land.geojson'))
+    rivers = region_lines(os.path.join(src, 'ne_10m_rivers_lake_centerlines.geojson'))
+    lakes = region_lines(os.path.join(src, 'ne_10m_lakes.geojson'))
     roads = region_lines(
         os.path.join(src, 'ne_10m_roads.geojson'),
         lambda p: p.get('type') in ('Major Highway', 'Beltway', 'Bypass'))
@@ -139,10 +154,59 @@ def main():
         os.path.join(src, 'ne_10m_roads.geojson'),
         lambda p: p.get('type') in ('Secondary Highway', 'Road'))
     for key in REGIONS:
-        obj = {'states': states[key], 'major': roads[key], 'minor': minor[key]}
+        obj = {
+            'states': states[key], 'major': roads[key], 'minor': minor[key],
+            'countries': countries[key], 'rivers': rivers[key], 'lakes': lakes[key],
+        }
         with open(os.path.join(out_dir, 'region-' + key + '.json'), 'w') as fh:
             json.dump(obj, fh, separators=(',', ':'))
-        print(key, 'states', len(states[key]), 'major', len(roads[key]), 'minor', len(minor[key]))
+        print(key, 'states', len(states[key]), 'major', len(roads[key]), 'minor', len(minor[key]),
+              'countries', len(countries[key]), 'rivers', len(rivers[key]), 'lakes', len(lakes[key]))
+
+    # Compact map label points: [name, lat, lon, ...priority/context fields].
+    # Label coordinates are rounded to 3 decimals (~110 m); the renderer
+    # progressively filters by zoom and avoids overlapping labels.
+    labels = {'countries': [], 'states': [], 'cities': []}
+    raw = json.load(open(os.path.join(src, 'ne_50m_admin_0_countries.geojson')))
+    for f in raw['features']:
+        p = f.get('properties', {})
+        name = p.get('NAME') or p.get('ADMIN')
+        lat, lon = p.get('LABEL_Y'), p.get('LABEL_X')
+        if not name or lat is None or lon is None:
+            continue
+        labels['countries'].append([
+            name, round(float(lat), 3), round(float(lon), 3),
+            int_attr(p, 'LABELRANK', 9), p.get('TYPE') or '',
+        ])
+    raw = json.load(open(os.path.join(src, 'ne_10m_admin_1_states_provinces.geojson')))
+    for f in raw['features']:
+        p = f.get('properties', {})
+        name = p.get('name_en') or p.get('name') or p.get('gn_name')
+        lat, lon = p.get('latitude'), p.get('longitude')
+        if not name or lat is None or lon is None:
+            continue
+        labels['states'].append([
+            name, round(float(lat), 3), round(float(lon), 3),
+            p.get('adm0_a3') or '', int_attr(p, 'labelrank', 9),
+            round(float(p.get('min_zoom') or 8), 1),
+            round(float(p.get('area_sqkm') or 0)),
+        ])
+    raw = json.load(open(os.path.join(src, 'ne_10m_populated_places_simple.geojson')))
+    for f in raw['features']:
+        p = f.get('properties', {})
+        name = p.get('nameascii') or p.get('name') or p.get('name_en')
+        lat, lon = p.get('latitude'), p.get('longitude')
+        if not name or lat is None or lon is None:
+            continue
+        labels['cities'].append([
+            name, round(float(lat), 3), round(float(lon), 3),
+            int_attr(p, 'scalerank', 10), int_attr(p, 'labelrank', 9),
+            int(p.get('pop_max') or 0), p.get('adm0_a3') or '',
+            int(p.get('adm0cap') or 0), int(p.get('worldcity') or 0),
+        ])
+    with open(os.path.join(out_dir, 'labels.json'), 'w', encoding='utf-8') as fh:
+        json.dump(labels, fh, separators=(',', ':'), ensure_ascii=False)
+    print('labels', {k: len(v) for k, v in labels.items()})
 
 
 if __name__ == '__main__':

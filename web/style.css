@@ -90,6 +90,12 @@
   --map-grid-major: rgba(100, 148, 131, 0.30);
   --map-grid-eq: rgba(110, 160, 142, 0.34);
   --map-state: rgba(122, 158, 143, 0.42);
+  --map-country: rgba(175, 205, 190, 0.34);
+  --map-river: rgba(86, 160, 194, 0.55);
+  --map-lake: rgba(34, 90, 110, 0.55);
+  --map-lake-line: rgba(95, 170, 200, 0.6);
+  --map-label: #e2f2e9;
+  --map-label-sub: #b9d3c5;
   --map-road: rgba(205, 158, 89, 0.68);
   --map-street: rgba(150, 122, 80, 0.45);
 }
@@ -186,6 +192,12 @@ body[data-theme="ocean"] {
   --map-grid-major: rgba(120, 170, 210, 0.30);
   --map-grid-eq: rgba(130, 185, 225, 0.34);
   --map-state: rgba(120, 160, 190, 0.42);
+  --map-country: rgba(165, 200, 230, 0.34);
+  --map-river: rgba(85, 155, 210, 0.55);
+  --map-lake: rgba(25, 75, 110, 0.55);
+  --map-lake-line: rgba(100, 175, 225, 0.62);
+  --map-label: #e2effa;
+  --map-label-sub: #b4cce0;
   --map-road: rgba(220, 170, 95, 0.68);
   --map-street: rgba(160, 135, 95, 0.45);
 }
@@ -282,6 +294,12 @@ body[data-theme="ember"] {
   --map-grid-major: rgba(180, 130, 80, 0.28);
   --map-grid-eq: rgba(200, 150, 95, 0.34);
   --map-state: rgba(170, 130, 95, 0.42);
+  --map-country: rgba(220, 185, 145, 0.34);
+  --map-river: rgba(170, 145, 110, 0.50);
+  --map-lake: rgba(90, 65, 40, 0.55);
+  --map-lake-line: rgba(190, 155, 105, 0.6);
+  --map-label: #f7ead8;
+  --map-label-sub: #d8c2a5;
   --map-road: rgba(230, 150, 70, 0.72);
   --map-street: rgba(180, 130, 80, 0.45);
 }
@@ -378,6 +396,12 @@ body[data-theme="violet"] {
   --map-grid-major: rgba(160, 130, 210, 0.30);
   --map-grid-eq: rgba(180, 150, 230, 0.34);
   --map-state: rgba(150, 125, 190, 0.42);
+  --map-country: rgba(190, 175, 230, 0.34);
+  --map-river: rgba(135, 150, 220, 0.55);
+  --map-lake: rgba(55, 50, 115, 0.55);
+  --map-lake-line: rgba(150, 165, 235, 0.6);
+  --map-label: #ede9ff;
+  --map-label-sub: #c8c0e8;
   --map-road: rgba(215, 160, 110, 0.68);
   --map-street: rgba(155, 130, 100, 0.45);
 }
@@ -474,6 +498,12 @@ body[data-theme="daylight"] {
   --map-grid-major: rgba(50, 90, 72, 0.30);
   --map-grid-eq: rgba(30, 80, 58, 0.36);
   --map-state: rgba(85, 115, 100, 0.50);
+  --map-country: rgba(80, 110, 95, 0.40);
+  --map-river: rgba(55, 125, 175, 0.55);
+  --map-lake: rgba(125, 180, 205, 0.55);
+  --map-lake-line: rgba(70, 135, 175, 0.7);
+  --map-label: #263b30;
+  --map-label-sub: #425f50;
   --map-road: rgba(180, 115, 30, 0.78);
   --map-street: rgba(150, 125, 95, 0.55);
 }

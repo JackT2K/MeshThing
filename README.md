@@ -472,11 +472,14 @@ composer, and the on-screen QWERTY/numeric keyboard.
   The local node stays pinned first and the toolbar shows filtered/total counts;
   sort and filters are persisted in preferences. The **Map** button opens an
   offline world map (embedded Natural Earth data, no internet or tiles
-  required): a 1:110m land texture for the world overview, with 1:10m land
-  coastlines, 1:10m state/province borders and 1:10m main roads (major
-  highways plus secondary/road lines) loaded on demand as regional detail
-  layers (North America, South America, Europe, Africa, Asia, Oceania) when
-  zoomed in. Zoom is deep (up to 5000×, block/neighborhood scale) with
+  required): a 1:110m land texture for the world overview, with finer 1:10m
+  land coastlines (~0.005° simplification), country/territory borders,
+  state/province borders, rivers, lakes, and main roads (major highways plus
+  secondary/road lines) loaded on demand as regional detail layers (North
+  America, South America, Europe, Africa, Asia, Oceania) when zoomed in.
+  Progressive **labels** add country/territory names, states/provinces, and
+  cities/towns by zoom level with collision avoidance, using a compact global
+  label point file (~0.5 MiB). Zoom is deep (up to 5000×, block/neighborhood scale) with
   adaptive lat/lon grid lines and progressively smaller markers at extreme
   zoom. Located nodes are drawn as coloured markers (local node
   highlighted) with short-name labels for every visible marker, auto-fitted to
@@ -488,8 +491,11 @@ composer, and the on-screen QWERTY/numeric keyboard.
   labels; tapping one shows its name, description, expiry, and distance/bearing
   from the local node. The **Drop** button enters placement mode—tap the map to
   pick coordinates, then name/describe and broadcast the waypoint. Filters
-  apply to the map and hidden-by-filter counts are shown in the footer. Map
-  detail layers are generated reproducibly by
+  apply to the map and hidden-by-filter counts are shown in the footer. While
+  dragging or zooming, heavy vector layers and text labels are suspended in
+  favor of the cached world texture, grid, and markers; they return as soon
+  as movement stops, keeping panning and knob/wheel zoom smooth at deep zoom.
+  Map detail layers are generated reproducibly by
   `scripts/make_map_data.py`. The roster is **virtualized**
   (only the visible ~10 rows are in the DOM, with a cheap signature check so
   unchanged telemetry does not trigger rebuilds), which keeps 200+ node

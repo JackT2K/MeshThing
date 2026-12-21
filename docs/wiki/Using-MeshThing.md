@@ -110,13 +110,14 @@ MeshThing is designed for the Car Thing's touchscreen, rotary knob, and physical
 Tap **Map** in the Nodes toolbar to open the offline map.
 
 - Colored markers show nodes that have reported a position; labels identify them.
+- Progressive labels show country/territory names, states/provinces, and cities/towns by zoom level with overlap avoidance; regional detail adds country borders, state/province borders, rivers, lakes, main roads and finer coastlines.
 - Shared **waypoints** appear as diamond markers with their names. Tap a waypoint to see its name, description, coordinates, distance/bearing from the local node, and expiry.
 - Tap **Drop**, then tap the map to place a new waypoint. Enter a name and optional description, then tap **Send waypoint** to broadcast it to the mesh. The Drop button stays highlighted while placement mode is active; close the map or tap Drop again to cancel.
 
   ![Waypoint details over the map](../screenshots/waypoint.png)
 - **Drag** to pan. Turn the **rotary knob** or mouse wheel to zoom in/out. Use **−**, **+**, **Fit**, **Drop**, and **List** buttons as needed.
 - Tap a marker (or press the knob near one) to open that node's details.
-- Streets hide while you drag or zoom to keep movement fast, then return when the map is still.
+- Heavy detail (coastlines, borders, rivers, lakes, roads and all text labels) hides while you drag or zoom so movement only draws the cached world texture, grid, and markers; it returns shortly after the map is still, keeping panning and knob/wheel zooming smooth even at deep zoom.
 - The map uses built-in map data; it works without Wi-Fi or mobile data.
 
 ![Map pan and zoom](../screenshots/map-pan-zoom.gif)

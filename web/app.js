@@ -169,6 +169,7 @@
     mapFitting: false,
     mapCam: null,
     mapHits: [],
+    mapLabelCount: 0,
     picker: null,
     idle: false,
     asleep: false,
@@ -1169,6 +1170,8 @@
   let mapRedrawPending = false;
   let mapLandRings = null;
   let mapLandLoading = false;
+  let mapLabelsData = null;
+  let mapLabelsLoading = false;
   let mapDetailSuppressed = false;
   let mapDetailTimer = 0;
   let mapPrefetchTimer = 0;
@@ -1218,6 +1221,12 @@
       gridMajor: get('--map-grid-major', 'rgba(100,148,131,0.30)'),
       gridEq: get('--map-grid-eq', 'rgba(110,160,142,0.34)'),
       state: get('--map-state', 'rgba(122,158,143,0.42)'),
+      country: get('--map-country', 'rgba(175,205,190,0.34)'),
+      river: get('--map-river', 'rgba(86,160,194,0.55)'),
+      lake: get('--map-lake', 'rgba(34,90,110,0.55)'),
+      lakeLine: get('--map-lake-line', 'rgba(95,170,200,0.6)'),
+      label: get('--map-label', '#e2f2e9'),
+      labelSub: get('--map-label-sub', '#b9d3c5'),
       road: get('--map-road', 'rgba(205,158,89,0.68)'),
       street: get('--map-street', 'rgba(150,122,80,0.45)'),
     };
@@ -1391,6 +1400,68 @@
       .catch(() => { mapLandLoading = false; });
   }
 
+  function prepareMapLabels(raw) {
+    const out = { countries: [], states: [], cities: [] };
+    if (!raw || typeof raw !== 'object') return out;
+    const base = (a) => {
+      const lat = Number(a[1]), lon = Number(a[2]);
+      return {
+        name: String(a[0] || '').trim(),
+        wx: (lon + 180) / 360 * 2,
+        wy: (90 - lat) / 180,
+        rank: 9, minZoom: 0, area: 0, type: '', scalerank: 10, pop: 0, capital: false,
+      };
+    };
+    const countries = Array.isArray(raw.countries) ? raw.countries : [];
+    for (let i = 0; i < countries.length; i++) {
+      const a = countries[i], e = base(a);
+      if (!e.name || !Number.isFinite(e.wx) || !Number.isFinite(e.wy)) continue;
+      e.rank = Number(a[3]) || 9;
+      e.type = String(a[4] || '');
+      out.countries.push(e);
+    }
+    const states = Array.isArray(raw.states) ? raw.states : [];
+    for (let i = 0; i < states.length; i++) {
+      const a = states[i], e = base(a);
+      if (!e.name || !Number.isFinite(e.wx) || !Number.isFinite(e.wy)) continue;
+      e.rank = Number(a[4]);
+      if (!Number.isFinite(e.rank)) e.rank = 9;
+      e.minZoom = Number(a[5]) || 0;
+      e.area = Number(a[6]) || 0;
+      out.states.push(e);
+    }
+    const cities = Array.isArray(raw.cities) ? raw.cities : [];
+    for (let i = 0; i < cities.length; i++) {
+      const a = cities[i], e = base(a);
+      if (!e.name || !Number.isFinite(e.wx) || !Number.isFinite(e.wy)) continue;
+      e.scalerank = Number(a[3]);
+      if (!Number.isFinite(e.scalerank)) e.scalerank = 10;
+      e.rank = Number(a[4]);
+      if (!Number.isFinite(e.rank)) e.rank = 9;
+      e.pop = Number(a[5]) || 0;
+      e.capital = !!Number(a[7]);
+      out.cities.push(e);
+    }
+    out.countries.sort((a, b) => (a.rank - b.rank) || (a.name < b.name ? -1 : 1));
+    out.states.sort((a, b) => (a.rank - b.rank) || (b.area - a.area) || (a.minZoom - b.minZoom));
+    out.cities.sort((a, b) => (a.scalerank - b.scalerank) || (b.pop - a.pop) || (a.name < b.name ? -1 : 1));
+    return out;
+  }
+
+  function loadMapLabels() {
+    if (mapLabelsData || mapLabelsLoading) return;
+    mapLabelsLoading = true;
+    fetch('/map/labels.json')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((raw) => {
+        mapLabelsLoading = false;
+        if (!raw) return;
+        mapLabelsData = prepareMapLabels(raw);
+        if (ui.mapOpen) renderMap();
+      })
+      .catch(() => { mapLabelsLoading = false; });
+  }
+
   function loadMapRegion(key) {
     if (mapRegionData[key] || mapRegionLoading[key]) return;
     mapRegionLoading[key] = true;
@@ -1400,8 +1471,11 @@
         mapRegionLoading[key] = false;
         if (!raw) return;
         // Layers are projected lazily: opening at overview zoom only pays
-        // for state borders, not city streets that aren't drawn yet.
-        mapRegionData[key] = { raw: raw, states: null, major: null, minor: null };
+        // for state borders, not city streets or hydrology that aren't drawn yet.
+        mapRegionData[key] = {
+          raw: raw, states: null, major: null, minor: null,
+          countries: null, rivers: null, lakes: null,
+        };
         if (ui.mapOpen) renderMap();
       })
       .catch(() => { mapRegionLoading[key] = false; });
@@ -1448,6 +1522,7 @@
       mapPrefetchKey = want;
       buildWorldTexture();
       loadMapLand();
+      loadMapLabels();
       if (key) loadMapRegion(key);
     }, 320);
   }
@@ -1555,6 +1630,10 @@
         }
       }
       if (any) {
+        if (style.fill) {
+          ctx.fillStyle = style.fill;
+          ctx.fill('evenodd');
+        }
         ctx.lineCap = 'round';
         ctx.lineJoin = 'round';
         ctx.lineWidth = style.width / scale;
@@ -1563,6 +1642,96 @@
       }
       ctx.restore();
     }
+  }
+
+  function drawWorldTextureViewport(ctx, cw, ch, cam, scale, tex) {
+    if (!tex) return;
+    const worldW = 2 * scale;
+    const worldH = scale;
+    const left = cw / 2 - cam.cx * scale;
+    const top = ch / 2 - cam.cy * scale;
+    for (let k = -2; k <= 2; k++) {
+      const tx = left + k * worldW;
+      const ix0 = Math.max(0, -tx);
+      const ix1 = Math.min(worldW, cw - tx);
+      if (ix1 <= ix0) continue;
+      const iy0 = Math.max(0, -top);
+      const iy1 = Math.min(worldH, ch - top);
+      if (iy1 <= iy0) continue;
+      const sx0 = ix0 / worldW * tex.width;
+      const sx1 = ix1 / worldW * tex.width;
+      const sy0 = iy0 / worldH * tex.height;
+      const sy1 = iy1 / worldH * tex.height;
+      const sw = Math.max(0.5, sx1 - sx0);
+      const sh = Math.max(0.5, sy1 - sy0);
+      ctx.drawImage(tex, sx0, sy0, sw, sh, tx + ix0, top + iy0, ix1 - ix0, iy1 - iy0);
+    }
+  }
+
+  function drawMapLabels(ctx, cw, ch, cam, scale, vb, pal) {
+    const data = mapLabelsData;
+    if (!data) return;
+    const shifts = mapWrapShifts(vb);
+    const placed = [];
+    const maxPlaced = 64;
+    const tryLabel = (e, font, color, zoomMin, maxW, cacheKey) => {
+      if (placed.length >= maxPlaced || !e || !e.name || cam.zoom < zoomMin) return false;
+      ctx.font = font;
+      if (e[cacheKey] === undefined) e[cacheKey] = ctx.measureText(e.name).width;
+      const tw = e[cacheKey];
+      if (tw > maxW) return false;
+      for (let si = 0; si < shifts.length; si++) {
+        const sx = cw / 2 + (e.wx + shifts[si] - cam.cx) * scale;
+        if (sx < -tw / 2 || sx > cw + tw / 2) continue;
+        const sy = ch / 2 + (e.wy - cam.cy) * scale;
+        if (sy < 8 || sy > ch - 7) continue;
+        const x0 = sx - tw / 2 - 3, x1 = sx + tw / 2 + 3;
+        const y0 = sy - 6, y1 = sy + 6;
+        let hit = false;
+        for (let j = 0; j < placed.length; j++) {
+          const r = placed[j];
+          if (x0 < r[2] && x1 > r[0] && y0 < r[3] && y1 > r[1]) { hit = true; break; }
+        }
+        if (hit) continue;
+        placed.push([x0, y0, x1, y1]);
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.lineJoin = 'round';
+        ctx.lineWidth = 3;
+        ctx.globalAlpha = 0.88;
+        ctx.strokeStyle = pal.bg;
+        ctx.strokeText(e.name, sx, sy);
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = color;
+        ctx.fillText(e.name, sx, sy);
+        return true;
+      }
+      return false;
+    };
+
+    // Territory/country names first (lowest priority in collisions).
+    let n = 0;
+    for (let i = 0; i < data.countries.length && n < 22; i++) {
+      const e = data.countries[i];
+      const minZ = e.rank <= 3 ? 0.9 : (e.rank <= 4 ? 1.3 : (e.rank <= 5 ? 2.0 : (e.rank <= 6 ? 3.0 : 4.0)));
+      if (tryLabel(e, '700 10px "DejaVu Sans", sans-serif', pal.label, minZ, 150, 'wC')) n++;
+    }
+    // State/province names appear once regional detail is loaded.
+    n = 0;
+    for (let i = 0; i < data.states.length && n < 18; i++) {
+      const e = data.states[i];
+      const minZ = Math.max(1.4, e.minZoom * 0.55);
+      if (tryLabel(e, '600 9.5px "DejaVu Sans", sans-serif', pal.labelSub, minZ, 145, 'wS')) n++;
+    }
+    // Cities and towns get progressively denser at deeper zoom.
+    const cityZooms = [1.1, 1.2, 1.4, 1.7, 2.2, 3.0, 4.0, 5.5, 7.5, 11.0, 16.0];
+    n = 0;
+    for (let i = 0; i < data.cities.length && n < 30; i++) {
+      const e = data.cities[i];
+      const minZ = cityZooms[clamp(e.scalerank, 0, cityZooms.length - 1)];
+      if (tryLabel(e, e.capital ? '700 9px "DejaVu Sans", sans-serif' : '600 9px "DejaVu Sans", sans-serif', pal.labelSub, minZ, 140, e.capital ? 'wCap' : 'wCit')) n++;
+    }
+    ui.mapLabelCount = placed.length;
   }
 
   function hideMapDetailWhileMoving() {
@@ -1619,21 +1788,11 @@
 
     // Land: high-detail vector coastlines when zoomed in, cached 110m texture otherwise.
     ctx.lineJoin = 'round';
-    if (cam.zoom >= MAP_DETAIL_ZOOM && mapLandRings) {
+    if (cam.zoom >= MAP_DETAIL_ZOOM && mapLandRings && !mapDetailSuppressed) {
       drawDetailLand(ctx, cw, ch, cam, scale, vb, pal);
     } else {
-      const tex = buildWorldTexture();
-      const left = cw / 2 - cam.cx * scale;
-      const top = ch / 2 - cam.cy * scale;
-      const worldW = 2 * scale;
-      const worldH = scale;
-      if (tex) {
-        for (let k = -2; k <= 2; k++) {
-          const tx = left + k * worldW;
-          if (tx > cw || tx + worldW < 0) continue;
-          ctx.drawImage(tex, tx, top, worldW, worldH);
-        }
-      }
+      // Fast cached texture while panning/zooming; full coastlines return when still.
+      drawWorldTextureViewport(ctx, cw, ch, cam, scale, buildWorldTexture());
     }
 
     // Graticule (gets finer as the user zooms in)
@@ -1680,12 +1839,19 @@
       ctx.stroke();
     }
 
-    // Regional vector layers: state/province borders and main roads.
-    // Streets are skipped while dragging/zooming; they return when still.
-    if (cam.zoom >= 3.0) drawDetailLayer(ctx, 'states', { width: 0.95, color: pal.state }, cw, ch, cam, scale, vb);
+    // Regional vector layers and labels are suspended while moving so
+    // dragging/zooming only pays for the cached texture, grid and markers.
+    ui.mapLabelCount = 0;
     if (!mapDetailSuppressed) {
+      if (cam.zoom >= 3.0) {
+        drawDetailLayer(ctx, 'countries', { width: 0.8, color: pal.country }, cw, ch, cam, scale, vb);
+        drawDetailLayer(ctx, 'states', { width: 0.95, color: pal.state }, cw, ch, cam, scale, vb);
+        drawDetailLayer(ctx, 'rivers', { width: 0.75, color: pal.river }, cw, ch, cam, scale, vb);
+        drawDetailLayer(ctx, 'lakes', { width: 0.65, color: pal.lakeLine, fill: pal.lake }, cw, ch, cam, scale, vb);
+      }
       if (cam.zoom >= 4.0) drawDetailLayer(ctx, 'major', { width: 1.35, color: pal.road }, cw, ch, cam, scale, vb);
       if (cam.zoom >= 8.0) drawDetailLayer(ctx, 'minor', { width: 0.9, color: pal.street }, cw, ch, cam, scale, vb);
+      drawMapLabels(ctx, cw, ch, cam, scale, vb, pal);
     }
 
     // Markers
@@ -1723,7 +1889,7 @@
 
     // Labels (on top of dots) — always label visible markers so names don't
     // disappear when the filtered node count crosses an arbitrary limit.
-    if (markers.length) {
+    if (!mapDetailSuppressed && markers.length) {
       ctx.font = '600 10px "DejaVu Sans", sans-serif';
       ctx.textBaseline = 'middle';
       for (let i = 0; i < markers.length; i++) {
@@ -1767,7 +1933,7 @@
         wpMarkers.push({ x: sx, y: sy, label: wp.name || 'Waypoint' });
       }
     }
-    if (wpMarkers.length) {
+    if (!mapDetailSuppressed && wpMarkers.length) {
       ctx.font = '700 10px "DejaVu Sans", sans-serif';
       ctx.textBaseline = 'middle';
       for (let i = 0; i < wpMarkers.length; i++) {
@@ -1856,6 +2022,7 @@
     ui.mapCam = null;
     if (mapPrefetchTimer) { clearTimeout(mapPrefetchTimer); mapPrefetchTimer = 0; }
     if (mapLandRings === null) loadMapLand();
+    loadMapLabels();
     buildWorldTexture();
     ui.mapFitting = true;
     render();
