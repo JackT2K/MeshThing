@@ -365,6 +365,8 @@ composer, and the on-screen QWERTY/numeric keyboard.
 - **Chats** — channel threads plus direct-message threads, unread previews,
   sender colours, SNR/hop metadata, timestamps, and own-message delivery state:
   `sending… → sent → ✓ delivered`, or `failed: <routing error>` / `no ack`.
+  Tap a sender's name on a message (or in a quoted reply) to open that node's
+  details; Back returns to the same chat.
 - **Message reactions & replies** — press and hold a message (touch or mouse) to
   open a tapback/reply menu. Pick one of eight color emoji reactions (👍 ❤️ 😂 😮
   😢 🙏 🎉 🔥) or **Reply**; the rotary knob moves focus across the options and

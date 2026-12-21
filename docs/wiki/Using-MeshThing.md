@@ -27,6 +27,7 @@ MeshThing is designed for the Car Thing's touchscreen, rotary knob, and physical
 
 - The left column lists channels and direct conversations; unread conversations show a badge.
 - Tap a thread to read it. Messages show sender, time, signal/hop info, and delivery status for your own messages.
+- **Tap a sender's name** in a message (or in a quoted reply) to open that node's details. Press **Back** to return to the chat.
 - Tap **Message…** to open the on-screen keyboard and type. Tap **SEND** to send.
 - **Press and hold a message** to react with an emoji or reply to it. See [Keyboard, emoji, reactions, and replies](Keyboard-and-Messages).
 - Your rolling message history stays on the device and can be limited in Settings.

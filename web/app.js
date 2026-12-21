@@ -116,6 +116,7 @@
     knownMsgIds: new Set(),
     unread: {},
     nodeDetail: null,
+    nodeDetailReturnTab: null,
     channelModal: null,
     nodesFilterOpen: false,
     mapOpen: false,
@@ -585,6 +586,7 @@
     if (ui.kb) closeKeyboard(true);
     if (tab !== 'settings') stopSettingsPolling();
     if (tab !== 'nodes') { ui.nodeDetail = null; ui.nodeDetailRendered = null; }
+    ui.nodeDetailReturnTab = null;
     ui.tab = tab;
     render();
     if (tab === 'radio') maybeAutoScan();
@@ -706,7 +708,10 @@
   function renderMessage(m, ctx) {
     ctx = ctx || {};
     const mine = !!m.mine;
-    const who = mine ? '' : `<div class="who" style="color:hsl(${hue(m.from)}, 72%, 72%)">${esc(shortLabel(m.from))}</div>`;
+    const knownSender = !mine && !!nodeByNum(m.from);
+    const who = mine ? '' : (knownSender
+      ? `<button type="button" class="who who-link" data-node-num="${m.from}" style="color:hsl(${hue(m.from)}, 72%, 72%)">${esc(shortLabel(m.from))}</button>`
+      : `<div class="who" style="color:hsl(${hue(m.from)}, 72%, 72%)">${esc(shortLabel(m.from))}</div>`);
     const parts = [esc(fmtTime(m.time))];
     if (!mine) {
       if (typeof m.hops === 'number') parts.push(m.hops === 0 ? 'direct' : `${m.hops} hop${m.hops === 1 ? '' : 's'}`);
@@ -719,8 +724,12 @@
     if (m.reply_id) {
       const target = ctx.byId ? ctx.byId[m.reply_id] : null;
       const sender = target ? (target.mine ? 'You' : shortLabel(target.from)) : '';
+      const senderKnown = target && !target.mine && !!nodeByNum(target.from);
       const preview = target ? previewText(target.text, 72) : 'Earlier message';
-      replyRef = `<div class="reply-ref">${sender ? `<span class="reply-sender">${esc(sender)}</span>` : ''}<span class="reply-text">${emojiHTML(preview)}</span></div>`;
+      const senderHTML = !sender ? '' : (senderKnown
+        ? `<button type="button" class="reply-sender reply-sender-link" data-node-num="${target.from}">${esc(sender)}</button>`
+        : `<span class="reply-sender">${esc(sender)}</span>`);
+      replyRef = `<div class="reply-ref">${senderHTML}<span class="reply-text">${emojiHTML(preview)}</span></div>`;
     }
     const groups = reactionGroups(ctx.reactions && ctx.reactions[m.id]);
     const reactions = groups.length ? `<div class="reactions">${groups.map((g) =>
@@ -1720,6 +1729,16 @@
 
   function openNodeDetail(num) {
     if (!num) return;
+    if (ui.tab !== 'nodes') {
+      ui.nodeDetailReturnTab = ui.tab;
+      if (ui.kb) closeKeyboard(true);
+      if (ui.picker) closePicker();
+      if (ui.msgMenu) closeMsgMenu();
+      ui.tab = 'nodes';
+      if (ui.tab !== 'settings') stopSettingsPolling();
+    } else {
+      ui.nodeDetailReturnTab = null;
+    }
     ui.nodeDetail = num;
     ui.nodeDetailRendered = null;
     els.nodeDetail.scrollTop = 0;
@@ -1728,7 +1747,13 @@
 
   function closeNodeDetail() {
     if (!ui.nodeDetail) return;
+    const backTab = ui.nodeDetailReturnTab;
     ui.nodeDetail = null;
+    ui.nodeDetailReturnTab = null;
+    if (backTab && backTab !== 'nodes') {
+      ui.tab = backTab;
+      if (backTab === 'settings') startSettingsPolling();
+    }
     render();
   }
 
@@ -1871,6 +1896,7 @@
     ui.nodeDetail = null;
     ui.nodeDetailRendered = null;
     ui.extraDmPeers.add(num);
+    ui.nodeDetailReturnTab = null;
     ui.thread = `dm:${num}`;
     if (ui.unread[ui.thread]) delete ui.unread[ui.thread];
     ui.stickBottom = true;
@@ -3729,11 +3755,19 @@
 
   // Long-press (touch or mouse) on a message opens the tapback/reply menu.
   let msgLongPress = null;
+  let msgSuppressClickUntil = 0;
   const cancelMsgLongPress = () => {
     if (!msgLongPress) return;
     clearTimeout(msgLongPress.timer);
     msgLongPress = null;
   };
+  els.messages.addEventListener('click', (e) => {
+    if (Date.now() < msgSuppressClickUntil) return;
+    const link = e.target.closest ? e.target.closest('[data-node-num]') : null;
+    if (!link) return;
+    const num = Number(link.dataset.nodeNum);
+    if (num) openNodeDetail(num);
+  });
   els.messages.addEventListener('pointerdown', (e) => {
     if (e.button !== undefined && e.button !== 0) return;
     const el = e.target.closest ? e.target.closest('.msg[data-msg-id]') : null;
@@ -3745,6 +3779,7 @@
     rec.timer = setTimeout(() => {
       if (msgLongPress !== rec) return;
       msgLongPress = null;
+      msgSuppressClickUntil = Date.now() + 600;
       openMsgMenu(id);
     }, 550);
     msgLongPress = rec;

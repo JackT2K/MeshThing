@@ -738,6 +738,10 @@ code {
   color: var(--out-text);
 }
 .msg .who { font-size: 10px; font-weight: 800; letter-spacing: 0.3px; margin-bottom: 1px; }
+.msg .who-link { display: block; padding: 0; border: 0; background: transparent; font-family: inherit; cursor: pointer; text-align: left; }
+.msg .who-link::after { content: " ›"; opacity: 0.65; }
+.msg .who-link:active { text-decoration: underline; }
+.reply-sender-link { padding: 0; border: 0; background: transparent; font-family: inherit; cursor: pointer; }
 .msg { -webkit-touch-callout: none; }
 .msg .txt { white-space: pre-wrap; -webkit-user-select: none; user-select: none; }
 .msg .emoji-glyph { font-size: 1.08em; line-height: 1; }
