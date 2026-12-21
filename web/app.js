@@ -2072,6 +2072,7 @@
   /* ---------------- telemetry history, neighbors, lock helpers ---------------- */
 
   const TELEMETRY_KEY = 'meshthing.telemetry.v1';
+  const TELEMETRY_SAMPLES = 96;
   const TELEMETRY_METRICS = [
     { key: 'battery', label: 'Battery', unit: '%', digits: 0, get: (n) => (typeof n.battery === 'number' && n.battery >= 0 && n.battery <= 100 ? n.battery : null) },
     { key: 'voltage', label: 'Voltage', unit: 'V', digits: 2, get: (n) => (n.voltage ? Number(n.voltage) : null) },
@@ -2119,7 +2120,7 @@
         const last = arr[arr.length - 1];
         if (!Array.isArray(last) || now - Number(last[0]) >= 20 || (Number(last[1]) !== val && now - Number(last[0]) >= 2)) {
           arr.push([now, Math.round(val * 1000) / 1000]);
-          if (arr.length > 48) arr.shift();
+          if (arr.length > TELEMETRY_SAMPLES) arr.shift();
           dirty = true;
         }
       }
@@ -3993,7 +3994,8 @@
         opts = [
           { value: 250, label: '250 messages' }, { value: 500, label: '500 messages' },
           { value: 1000, label: '1000 messages' }, { value: 2000, label: '2000 messages' },
-          { value: 5000, label: '5000 messages' },
+          { value: 5000, label: '5000 messages' }, { value: 10000, label: '10,000 messages' },
+          { value: 25000, label: '25,000 messages' }, { value: 50000, label: '50,000 messages' },
         ];
         break;
       case 'wake_mode':

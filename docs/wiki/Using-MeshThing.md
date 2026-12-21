@@ -146,7 +146,7 @@ Tap **Map** in the Nodes toolbar to open the offline map.
 - **Clock format / UTC offset:** 12- or 24-hour clock and manual timezone.
 - **Knob direction:** reverse the rotary knob and arrow direction if preferred.
 - **Text size:** normal or large message/node text.
-- **Message history limit:** how many messages are kept on the device (250–5000).
+- **Message history limit:** how many messages are kept on the device (250–50,000).
 - **Auto-connect on boot:** reconnect to the saved radio automatically.
 - **Show message details / Compact chat:** toggle message metadata and tighter bubbles.
 - **System & Maintenance:** live CPU, memory, load, temperature, storage space, history size, and buttons for forgetting the node, clearing history, restarting Bluetooth, reloading the UI, rebooting, or factory reset. Maintenance buttons ask for a second tap to confirm.

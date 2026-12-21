@@ -81,6 +81,14 @@ func TestPrefsExtraFields(t *testing.T) {
 		t.Errorf("legacy boolean false patch = %+v err=%v", got, err)
 	}
 
+	limit := 50000
+	if got, err := a.UpdatePrefs(PrefsPatch{HistoryLimit: &limit}); err != nil || got.HistoryLimit != 50000 {
+		t.Errorf("max history_limit 50000 should be accepted: %+v err=%v", got, err)
+	}
+	tooMany := 50001
+	if _, err := a.UpdatePrefs(PrefsPatch{HistoryLimit: &tooMany}); err == nil {
+		t.Errorf("history_limit above 50000 should be rejected")
+	}
 	for _, bad := range []PrefsPatch{
 		{WakeMode: strPtr("sometimes")},
 		{QuietStartMin: intPtr(-1)},

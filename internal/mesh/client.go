@@ -38,7 +38,7 @@ type Options struct {
 
 	// HistoryPath, when set, persists a rolling message log to this JSON file
 	// and loads it on startup. HistoryLimit is the number of messages kept
-	// (RAM + disk), default 1000, clamped to 50..5000.
+	// (RAM + disk), default 1000, clamped to 50..50000.
 	HistoryPath  string
 	HistoryLimit int
 
@@ -118,7 +118,7 @@ type Client struct {
 const (
 	defaultStoredMessages = 1000
 	minHistoryLimit       = 50
-	maxHistoryLimit       = 5000
+	maxHistoryLimit       = 50000
 	// configIdleRetry is how long the client waits without receiving any
 	// FromRadio packet before resending WantConfig. Dumps of large node DBs
 	// (80+ nodes over BLE) take several seconds; retrying on a fixed timer

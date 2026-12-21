@@ -190,7 +190,7 @@ Useful flags:
 | `--adapter` | `hci0` | BlueZ adapter id |
 | `--state-file` | – | remember last address/PIN for auto-reconnect |
 | `--history-file` | – | persist a rolling message log to this JSON file (survives reboots; enabled on Car Thing installs) |
-| `--history-limit` | `1000` | number of messages kept in RAM and in the rolling log (50..5000) |
+| `--history-limit` | `1000` | number of messages kept in RAM and in the rolling log (50..50000) |
 | `--settings-file` | – | persist display settings (auto brightness, manual brightness) to this JSON file |
 | `--prefs-file` | – | persist local UI preferences (timeout, clock, layout, history limit, auto-connect) to this JSON file |
 | `--input` | on | bridge Linux evdev buttons/knob to the UI |
@@ -521,7 +521,7 @@ composer, and the on-screen QWERTY/numeric keyboard.
     (Forest, Ocean, Ember, Violet, Daylight; recolors the
     UI and map), 12/24-hour clock, manual UTC offset, knob/arrow direction
     (normal/reversed), normal/large text size, message history limit
-    (250–5000, trims RAM+disk), auto-connect on boot, show/hide message
+    (250–50000, trims RAM+disk), auto-connect on boot, show/hide message
     details (time/SNR/hops/status), compact chat bubbles, and unread badges on
     threads + Chats tab with a new-message banner toast; persisted history is
     not marked unread after reconnects or reboots. Persists in `prefs.json`.

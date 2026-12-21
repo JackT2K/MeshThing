@@ -370,3 +370,18 @@ func TestExtraNodeSettingsSectionsAndUpdates(t *testing.T) {
 		t.Fatalf("UpdateNodeSettings security: %v", err)
 	}
 }
+
+func TestHistoryLimitRaisedCap(t *testing.T) {
+	if maxHistoryLimit != 50000 {
+		t.Fatalf("maxHistoryLimit = %d, want 50000", maxHistoryLimit)
+	}
+	c := New(newFakeTransport(), Options{Mode: "test"})
+	c.SetHistoryLimit(60000)
+	c.mu.Lock()
+	got := c.msgLimit
+	c.mu.Unlock()
+	if got != 50000 {
+		t.Fatalf("clamped msgLimit = %d, want 50000", got)
+	}
+	c.SetHistoryLimit(1000)
+}

@@ -35,7 +35,7 @@ func main() {
 		scanTimeout  = flag.Duration("scan-timeout", 6*time.Second, "default BLE scan duration")
 		stateFile    = flag.String("state-file", "", "remember the last BLE address/PIN in this JSON file for auto-reconnect")
 		historyFile  = flag.String("history-file", "", "persist a rolling message log to this JSON file (survives reboots)")
-		historyLimit = flag.Int("history-limit", 1000, "number of messages kept in RAM and in the history file (50..5000)")
+		historyLimit = flag.Int("history-limit", 1000, "number of messages kept in RAM and in the history file (50..50000)")
 		settingsFile = flag.String("settings-file", "", "persist display settings (auto brightness, manual brightness) to this JSON file")
 		prefsFile    = flag.String("prefs-file", "", "persist local UI preferences (timezone, idle timeout, chat layout, history limit) to this JSON file")
 		enableInput  = flag.Bool("input", true, "bridge Linux evdev buttons/knob to the UI")

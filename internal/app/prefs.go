@@ -89,7 +89,7 @@ type PrefsPatch struct {
 }
 
 func defaultPrefs(historyLimit int) Prefs {
-	if historyLimit < 50 || historyLimit > 5000 {
+	if historyLimit < 50 || historyLimit > 50000 {
 		historyLimit = 1000
 	}
 	return Prefs{
@@ -191,8 +191,8 @@ func normalizePrefs(p Prefs, fallbackHistory int) (Prefs, error) {
 	if p.UtcOffsetMinutes < -720 || p.UtcOffsetMinutes > 840 {
 		return p, errors.New("utc_offset_minutes must be between -720 and 840")
 	}
-	if p.HistoryLimit < 50 || p.HistoryLimit > 5000 {
-		return p, errors.New("history_limit must be between 50 and 5000")
+	if p.HistoryLimit < 50 || p.HistoryLimit > 50000 {
+		return p, errors.New("history_limit must be between 50 and 50000")
 	}
 	if p.FontScale != "normal" && p.FontScale != "large" {
 		return p, errors.New("font_scale must be normal or large")
