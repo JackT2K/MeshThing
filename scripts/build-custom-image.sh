@@ -74,6 +74,13 @@ s, n = re.subn(r'(?m)^command=/usr/bin/chromium-browser/chrome .*$',
 if n != 1:
     raise SystemExit('chromium program not found in supervisord.conf')
 
+# earlyoom's -f uses raw MemFree (ignoring reclaimable page cache); with the
+# offline map layers that lets it kill Chromium during normal navigation.
+# Without -f it uses MemAvailable, which is the correct pressure signal.
+if '/usr/bin/earlyoom -f -m 1' not in s:
+    raise SystemExit('earlyoom command not found in supervisord.conf')
+s = s.replace('/usr/bin/earlyoom -f -m 1', '/usr/bin/earlyoom -m 1', 1)
+
 # bluetoothd must start before meshthing (lower priority starts first).
 pat = re.compile(r'(\[program:bluetoothd\]\n(?:[^\[]*\n)*?priority=)(\d+)')
 s, n = pat.subn(lambda m: m.group(1) + '70', s, count=1)

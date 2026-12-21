@@ -24,7 +24,8 @@ import sys
 #   110m: ne_110m_land
 #   10m: ne_10m_land, ne_10m_admin_0_boundary_lines_land,
 #        ne_10m_admin_1_states_provinces_lines, ne_10m_roads,
-#        ne_10m_rivers_lake_centerlines, ne_10m_lakes
+#        ne_10m_rivers_lake_centerlines, ne_10m_lakes,
+#        ne_10m_railroads, ne_10m_urban_areas
 #   labels: ne_50m_admin_0_countries, ne_10m_admin_1_states_provinces,
 #        ne_10m_populated_places_simple
 REGIONS = {
@@ -101,21 +102,23 @@ def int_attr(props, key, default):
 
 
 def write_paths_bin(path, lines):
-    """Write simplified paths as little-endian binary:
-    uint32 line count, then per line uint32 point count + float32 world x,y pairs
-    (x=(lon+180)/360*2, y=(90-lat)/180). The UI reads it as Float32Array views
-    without JSON parsing or nested-array memory overhead."""
+    """Write simplified paths as compact little-endian binary:
+    uint32 line count, then uint32 point count per line, then one contiguous
+    block of float32 world-coordinate pairs (x=(lon+180)/360*2, y=(90-lat)/180).
+    The UI reads metadata + points as typed-array views with no per-line
+    objects or JSON parsing, minimizing memory and GC pressure on-device."""
     with open(path, 'wb') as fh:
         fh.write(struct.pack('<I', len(lines)))
         for line in lines:
             fh.write(struct.pack('<I', len(line)))
-            pts = array.array('f')
+        pts = array.array('f')
+        for line in lines:
             for lon, lat in line:
                 pts.append((float(lon) + 180.0) / 360.0 * 2.0)
                 pts.append((90.0 - float(lat)) / 180.0)
-            if sys.byteorder != 'little':
-                pts.byteswap()
-            fh.write(pts.tobytes())
+        if sys.byteorder != 'little':
+            pts.byteswap()
+        fh.write(pts.tobytes())
 
 
 def region_lines(path, pred=None):
@@ -172,15 +175,22 @@ def main():
     minor = region_lines(
         os.path.join(src, 'ne_10m_roads.geojson'),
         lambda p: p.get('type') in ('Secondary Highway', 'Road'))
+    local = region_lines(
+        os.path.join(src, 'ne_10m_roads.geojson'),
+        lambda p: p.get('type') in ('Unknown', 'Track', 'Ferry Route', 'Ferry, seasonal'))
+    rail = region_lines(os.path.join(src, 'ne_10m_railroads.geojson'))
+    urban = region_lines(os.path.join(src, 'ne_10m_urban_areas.geojson'))
     for key in REGIONS:
         layers = {
             'states': states[key], 'major': roads[key], 'minor': minor[key],
             'countries': countries[key], 'rivers': rivers[key], 'lakes': lakes[key],
+            'local': local[key], 'rail': rail[key], 'urban': urban[key],
         }
         for layer, data in layers.items():
             write_paths_bin(os.path.join(out_dir, 'region-' + key + '-' + layer + '.bin'), data)
         print(key, 'states', len(states[key]), 'major', len(roads[key]), 'minor', len(minor[key]),
-              'countries', len(countries[key]), 'rivers', len(rivers[key]), 'lakes', len(lakes[key]))
+              'countries', len(countries[key]), 'rivers', len(rivers[key]), 'lakes', len(lakes[key]),
+              'local', len(local[key]), 'rail', len(rail[key]), 'urban', len(urban[key]))
 
     # Compact map label points: [name, lat, lon, ...priority/context fields].
     # Label coordinates are rounded to 3 decimals (~110 m); the renderer

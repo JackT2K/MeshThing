@@ -171,6 +171,7 @@
     mapHits: [],
     mapLabelCount: 0,
     mapLabelStats: { countries: 0, states: 0, cities: 0 },
+    mapFocusNode: null,
     picker: null,
     idle: false,
     asleep: false,
@@ -1230,13 +1231,17 @@
       labelSub: get('--map-label-sub', '#b9d3c5'),
       road: get('--map-road', 'rgba(205,158,89,0.68)'),
       street: get('--map-street', 'rgba(150,122,80,0.45)'),
+      localRoad: get('--map-road-local', 'rgba(170,142,105,0.36)'),
+      rail: get('--map-rail', 'rgba(200,190,165,0.34)'),
+      urban: get('--map-urban', 'rgba(255,220,150,0.12)'),
+      urbanLine: get('--map-urban-line', 'rgba(255,220,150,0.30)'),
     };
   }
 
   function buildWorldTexture() {
     if (worldTexture) return worldTexture;
-    const W = 2048;
-    const H = 1024;
+    const W = 1024;
+    const H = 512;
     const c = document.createElement('canvas');
     c.width = W;
     c.height = H;
@@ -1362,29 +1367,40 @@
   }
 
   function prepareMapPathsBuffer(buf) {
-    if (!buf || buf.byteLength < 4) return [];
+    if (!buf || buf.byteLength < 4) return null;
     const dv = new DataView(buf);
-    let off = 0;
-    const count = dv.getUint32(off, true); off += 4;
-    const all = new Float32Array(buf);
-    const out = new Array(count);
-    for (let i = 0; i < count; i++) {
-      if (off + 4 > buf.byteLength) return out.slice(0, i);
-      const n = dv.getUint32(off, true); off += 4;
-      if (off + n * 8 > buf.byteLength) return out.slice(0, i);
-      const pts = all.subarray(off / 4, off / 4 + n * 2);
-      off += n * 8;
+    const n = dv.getUint32(0, true);
+    if (4 + n * 4 > buf.byteLength) return null;
+    const counts = new Uint32Array(n);
+    let total = 0;
+    for (let i = 0; i < n; i++) {
+      const c = dv.getUint32(4 + i * 4, true);
+      counts[i] = c;
+      total += c;
+    }
+    const startByte = 4 + n * 4;
+    if (startByte + total * 8 > buf.byteLength) return null;
+    const points = new Float32Array(buf, startByte, total * 2);
+    const starts = new Uint32Array(n + 1);
+    const bounds = new Float32Array(n * 4);
+    let pos = 0;
+    for (let i = 0; i < n; i++) {
+      starts[i] = pos;
+      const c = counts[i];
       let minx = Infinity, maxx = -Infinity, miny = Infinity, maxy = -Infinity;
-      for (let j = 0; j < pts.length; j += 2) {
-        const x = pts[j], y = pts[j + 1];
+      for (let j = 0; j < c; j++) {
+        const x = points[pos + j * 2], y = points[pos + j * 2 + 1];
         if (x < minx) minx = x;
         if (x > maxx) maxx = x;
         if (y < miny) miny = y;
         if (y > maxy) maxy = y;
       }
-      out[i] = { pts, minx, maxx, miny, maxy };
+      bounds[i * 4] = minx; bounds[i * 4 + 1] = maxx;
+      bounds[i * 4 + 2] = miny; bounds[i * 4 + 3] = maxy;
+      pos += c * 2;
     }
-    return out;
+    starts[n] = pos;
+    return { n, counts, starts, points, bounds };
   }
 
   function loadMapLand() {
@@ -1467,17 +1483,18 @@
     if (mapRegionData[key]) return;
     mapRegionData[key] = {
       states: null, major: null, minor: null, countries: null, rivers: null, lakes: null,
+      local: null, rail: null, urban: null,
       loading: {}, failed: {},
     };
   }
 
   function ensureMapRegionLayer(key, layer) {
     const pack = mapRegionData[key];
-    if (!pack) return [];
+    if (!pack) return null;
     if (!pack[layer]) {
       if (!pack.loading) pack.loading = {};
       if (!pack.failed) pack.failed = {};
-      if (pack.failed[layer]) return [];
+      if (pack.failed[layer]) return null;
       if (!pack.loading[layer]) {
         pack.loading[layer] = true;
         fetch('/map/region-' + key + '-' + layer + '.bin')
@@ -1490,7 +1507,7 @@
           })
           .catch(() => { pack.loading[layer] = false; pack.failed[layer] = true; });
       }
-      return [];
+      return null;
     }
     return pack[layer];
   }
@@ -1525,7 +1542,6 @@
       mapPrefetchKey = want;
       buildWorldTexture();
       loadMapLand();
-      loadMapLabels();
       if (key) loadMapRegion(key);
     }, 320);
   }
@@ -1538,7 +1554,10 @@
 
   function ensureMapDetail(vb) {
     const zoom = ui.mapCam ? ui.mapCam.zoom : 1;
-    if (zoom < MAP_DETAIL_ZOOM) return;
+    if (zoom < MAP_DETAIL_ZOOM) {
+      for (const key in mapRegionData) delete mapRegionData[key];
+      return;
+    }
     loadMapLand();
     const latA = 90 - vb.minY * 180;
     const latB = 90 - vb.maxY * 180;
@@ -1546,6 +1565,7 @@
     const latMax = Math.max(latA, latB);
     const lonMin = vb.minX * 180 - 180;
     const lonMax = vb.maxX * 180 - 180;
+    const keep = {};
     for (const key in MAP_REGIONS) {
       const r = MAP_REGIONS[key];
       if (latMax < r.lat[0] || latMin > r.lat[1]) continue;
@@ -1555,7 +1575,11 @@
         const b = r.lon[1] + k * 360;
         if (b >= lonMin && a <= lonMax) { hit = true; break; }
       }
-      if (hit) loadMapRegion(key);
+      if (hit) { keep[key] = true; loadMapRegion(key); }
+    }
+    // Bound memory: drop cached binary layers for regions far outside the view.
+    for (const key in mapRegionData) {
+      if (!keep[key]) delete mapRegionData[key];
     }
   }
 
@@ -1567,6 +1591,8 @@
   }
 
   function drawDetailLand(ctx, cw, ch, cam, scale, vb, pal) {
+    const land = mapLandRings;
+    if (!land || !land.n) return;
     const tx = cw / 2 - cam.cx * scale;
     const ty = ch / 2 - cam.cy * scale;
     const shifts = mapWrapShifts(vb);
@@ -1577,12 +1603,14 @@
       ctx.scale(scale, scale);
       ctx.beginPath();
       let any = false;
-      for (let i = 0; i < mapLandRings.length; i++) {
-        const r = mapLandRings[i];
-        if (r.maxx + shift < vb.minX || r.minx + shift > vb.maxX || r.maxy < vb.minY || r.miny > vb.maxY) continue;
-        const pts = r.pts;
-        ctx.moveTo(pts[0], pts[1]);
-        for (let j = 2; j < pts.length; j += 2) ctx.lineTo(pts[j], pts[j + 1]);
+      const pts = land.points, starts = land.starts, counts = land.counts, bounds = land.bounds;
+      for (let i = 0; i < land.n; i++) {
+        const bx = i * 4;
+        if (bounds[bx + 1] + shift < vb.minX || bounds[bx] + shift > vb.maxX ||
+            bounds[bx + 3] < vb.minY || bounds[bx + 2] > vb.maxY) continue;
+        const st = starts[i], en = st + counts[i] * 2;
+        ctx.moveTo(pts[st], pts[st + 1]);
+        for (let j = st + 2; j < en; j += 2) ctx.lineTo(pts[j], pts[j + 1]);
         ctx.closePath();
         any = true;
       }
@@ -1622,13 +1650,15 @@
           if (rx1 < vb.minX || rx0 > vb.maxX || ry1 < vb.minY || ry0 > vb.maxY) continue;
         }
         const lines = ensureMapRegionLayer(key, layer);
-        if (!lines.length) continue;
-        for (let i = 0; i < lines.length; i++) {
-          const ln = lines[i];
-          if (ln.maxx + shift < vb.minX || ln.minx + shift > vb.maxX || ln.maxy < vb.minY || ln.miny > vb.maxY) continue;
-          const pts = ln.pts;
-          ctx.moveTo(pts[0], pts[1]);
-          for (let j = 2; j < pts.length; j += 2) ctx.lineTo(pts[j], pts[j + 1]);
+        if (!lines || !lines.n) continue;
+        const pts = lines.points, starts = lines.starts, counts = lines.counts, bounds = lines.bounds;
+        for (let i = 0; i < lines.n; i++) {
+          const bx = i * 4;
+          if (bounds[bx + 1] + shift < vb.minX || bounds[bx] + shift > vb.maxX ||
+              bounds[bx + 3] < vb.minY || bounds[bx + 2] > vb.maxY) continue;
+          const st = starts[i], en = st + counts[i] * 2;
+          ctx.moveTo(pts[st], pts[st + 1]);
+          for (let j = st + 2; j < en; j += 2) ctx.lineTo(pts[j], pts[j + 1]);
           any = true;
         }
       }
@@ -1818,7 +1848,7 @@
 
     // Land: high-detail vector coastlines when zoomed in, cached 110m texture otherwise.
     ctx.lineJoin = 'round';
-    if (cam.zoom >= MAP_DETAIL_ZOOM && mapLandRings && !mapDetailSuppressed) {
+    if (cam.zoom >= MAP_DETAIL_ZOOM && mapLandRings && mapLandRings.n && !mapDetailSuppressed) {
       drawDetailLand(ctx, cw, ch, cam, scale, vb, pal);
     } else {
       // Fast cached texture while panning/zooming; full coastlines return when still.
@@ -1879,17 +1909,26 @@
         drawDetailLayer(ctx, 'countries', { width: 0.8, color: pal.country }, cw, ch, cam, scale, vb);
         drawDetailLayer(ctx, 'states', { width: 0.95, color: pal.state }, cw, ch, cam, scale, vb);
       }
+      if (detailSpanLon <= 18) {
+        drawDetailLayer(ctx, 'urban', { width: 0.55, color: pal.urbanLine, fill: pal.urban }, cw, ch, cam, scale, vb);
+      }
       if (detailSpanLon <= 20) {
         drawDetailLayer(ctx, 'rivers', { width: 0.75, color: pal.river }, cw, ch, cam, scale, vb);
         drawDetailLayer(ctx, 'lakes', { width: 0.65, color: pal.lakeLine, fill: pal.lake }, cw, ch, cam, scale, vb);
       }
+      if (detailSpanLon <= 35) drawDetailLayer(ctx, 'rail', { width: 0.8, color: pal.rail }, cw, ch, cam, scale, vb);
       if (cam.zoom >= 4.0) drawDetailLayer(ctx, 'major', { width: 1.35, color: pal.road }, cw, ch, cam, scale, vb);
       if (cam.zoom >= 8.0) drawDetailLayer(ctx, 'minor', { width: 0.9, color: pal.street }, cw, ch, cam, scale, vb);
+      if (detailSpanLon <= 12) drawDetailLayer(ctx, 'local', { width: 0.7, color: pal.localRoad }, cw, ch, cam, scale, vb);
       drawMapLabels(ctx, cw, ch, cam, scale, vb, pal);
     }
 
     // Markers
-    const located = nodesForDisplay().filter(nodeHasPosition);
+    let located = nodesForDisplay().filter(nodeHasPosition);
+    if (ui.mapFocusNode) {
+      const fn = nodeByNum(ui.mapFocusNode);
+      if (fn && nodeHasPosition(fn) && !located.some((x) => x.num === fn.num)) located = located.concat([fn]);
+    }
     const totalLocated = (state.nodes || []).filter(nodeHasPosition).length;
     ui.mapHits = [];
     const markers = [];
@@ -1916,6 +1955,13 @@
         ctx.lineWidth = isSelf ? 2 : 1;
         ctx.strokeStyle = isSelf ? '#04150c' : 'rgba(4,12,9,0.9)';
         ctx.stroke();
+        if (n.num === ui.mapFocusNode) {
+          ctx.beginPath();
+          ctx.arc(sx, sy, r + 5.5, 0, Math.PI * 2);
+          ctx.lineWidth = 1.8;
+          ctx.strokeStyle = '#ffd166';
+          ctx.stroke();
+        }
         ui.mapHits.push({ x: sx, y: sy, num: n.num });
         markers.push({ x: sx, y: sy, num: n.num, self: isSelf, label: n.short_name || shortLabel(n.num) });
       }
@@ -2053,6 +2099,7 @@
     if (ui.nodesFilterOpen) closeNodesFilterModal();
     ui.nodeDetail = null;
     ui.mapOpen = true;
+    ui.mapFocusNode = null;
     ui.mapCam = null;
     if (mapPrefetchTimer) { clearTimeout(mapPrefetchTimer); mapPrefetchTimer = 0; }
     if (mapLandRings === null) loadMapLand();
@@ -2066,6 +2113,7 @@
 
   function closeMap() {
     ui.mapOpen = false;
+    ui.mapFocusNode = null;
     ui.waypointDrop = false;
     mapDrag = null;
     if (mapDetailTimer) { clearTimeout(mapDetailTimer); mapDetailTimer = 0; }
@@ -2441,12 +2489,14 @@
         </div>
         <button class="btn" data-node-action="back" type="button">Back</button>
       </div>`;
+    const hasMapPos = nodeHasPosition(n);
     if (!n.is_self) {
       const fav = isFavoriteNode(n.num), ign = isIgnoredNode(n.num);
       body += `<div class="btn-row node-flags-row">
           <button class="btn${fav ? ' primary' : ''}" data-node-action="favorite" type="button">${fav ? '★ Favorite' : '☆ Favorite'}</button>
-          <button class="btn${ign ? ' danger' : ''}" data-node-action="ignore" type="button">${ign ? 'Unignore' : 'Ignore'}</button>
-        </div>`;
+          <button class="btn${ign ? ' danger' : ''}" data-node-action="ignore" type="button">${ign ? 'Unignore' : 'Ignore'}</button>` +
+          (hasMapPos ? '<button class="btn primary" data-node-action="map" type="button">View on map</button>' : '') +
+        `</div>`;
       body += `<div class="btn-row node-detail-actions">
           <button class="btn primary" data-node-action="message" type="button">Message</button>
           <button class="btn" data-node-action="position" type="button">Position</button>
@@ -2455,6 +2505,8 @@
           <button class="btn" data-node-action="air" type="button">Air quality</button>
           <button class="btn" data-node-action="traceroute" type="button">Traceroute</button>
         </div>`;
+    } else if (hasMapPos) {
+      body += `<div class="btn-row node-flags-row"><button class="btn primary" data-node-action="map" type="button">View on map</button></div>`;
     }
     body += `<div class="node-detail-section"><h4>Node info</h4>${kvRowsHTML(rows)}</div>`;
     if (env.length) body += `<div class="node-detail-section"><h4>Environment telemetry</h4>${kvRowsHTML(env)}</div>`;
@@ -2494,6 +2546,31 @@
       ui.tab = backTab;
       if (backTab === 'settings') startSettingsPolling();
     }
+    render();
+  }
+
+  function viewNodeOnMap(n) {
+    if (!n || !nodeHasPosition(n)) { toast('No position reported for this node'); return; }
+    if (ui.kb) closeKeyboard(true);
+    if (ui.picker) closePicker();
+    if (ui.msgMenu) closeMsgMenu();
+    if (ui.channelModal) closeChannelModal();
+    if (ui.nodesFilterOpen) closeNodesFilterModal();
+    ui.nodeDetail = null;
+    ui.nodeDetailRendered = null;
+    ui.nodeDetailReturnTab = null;
+    ui.tab = 'nodes';
+    stopSettingsPolling();
+    const p = mapProject(Number(n.latitude), Number(n.longitude));
+    ui.mapOpen = true;
+    ui.mapFocusNode = n.num;
+    ui.mapCam = { cx: p.wx, cy: p.wy, zoom: 40 };
+    mapDetailSuppressed = false;
+    if (mapDetailTimer) { clearTimeout(mapDetailTimer); mapDetailTimer = 0; }
+    if (mapPrefetchTimer) { clearTimeout(mapPrefetchTimer); mapPrefetchTimer = 0; }
+    if (mapLandRings === null) loadMapLand();
+    loadMapLabels();
+    buildWorldTexture();
     render();
   }
 
@@ -6001,6 +6078,7 @@
       if (act === 'message') { openDm(n.num); return; }
       if (act === 'favorite') { togglePrefList('favorite_nodes', n.num); return; }
       if (act === 'ignore') { togglePrefList('ignored_nodes', n.num); return; }
+      if (act === 'map') { viewNodeOnMap(n); return; }
       requestNodeTool(n.num, act);
     });
   }

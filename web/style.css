@@ -98,6 +98,10 @@
   --map-label-sub: #b9d3c5;
   --map-road: rgba(205, 158, 89, 0.68);
   --map-street: rgba(150, 122, 80, 0.45);
+  --map-rail: rgba(200,190,165,0.34);
+  --map-urban: rgba(255,220,150,0.12);
+  --map-urban-line: rgba(255,220,150,0.30);
+  --map-road-local: rgba(170,142,105,0.36);
 }
 
 body[data-theme="ocean"] {
@@ -200,6 +204,10 @@ body[data-theme="ocean"] {
   --map-label-sub: #b4cce0;
   --map-road: rgba(220, 170, 95, 0.68);
   --map-street: rgba(160, 135, 95, 0.45);
+  --map-rail: rgba(180,195,185,0.34);
+  --map-urban: rgba(160,210,240,0.12);
+  --map-urban-line: rgba(160,210,240,0.32);
+  --map-road-local: rgba(170,165,130,0.36);
 }
 
 body[data-theme="ember"] {
@@ -302,6 +310,10 @@ body[data-theme="ember"] {
   --map-label-sub: #d8c2a5;
   --map-road: rgba(230, 150, 70, 0.72);
   --map-street: rgba(180, 130, 80, 0.45);
+  --map-rail: rgba(210,180,140,0.34);
+  --map-urban: rgba(255,180,100,0.12);
+  --map-urban-line: rgba(255,180,100,0.32);
+  --map-road-local: rgba(180,140,95,0.36);
 }
 
 body[data-theme="violet"] {
@@ -404,6 +416,10 @@ body[data-theme="violet"] {
   --map-label-sub: #c8c0e8;
   --map-road: rgba(215, 160, 110, 0.68);
   --map-street: rgba(155, 130, 100, 0.45);
+  --map-rail: rgba(195,185,220,0.34);
+  --map-urban: rgba(200,180,255,0.12);
+  --map-urban-line: rgba(200,180,255,0.32);
+  --map-road-local: rgba(170,150,130,0.36);
 }
 
 body[data-theme="daylight"] {
@@ -506,6 +522,10 @@ body[data-theme="daylight"] {
   --map-label-sub: #425f50;
   --map-road: rgba(180, 115, 30, 0.78);
   --map-street: rgba(150, 125, 95, 0.55);
+  --map-rail: rgba(110,100,90,0.45);
+  --map-urban: rgba(120,140,125,0.18);
+  --map-urban-line: rgba(100,120,108,0.40);
+  --map-road-local: rgba(150,125,95,0.42);
 }
 
 

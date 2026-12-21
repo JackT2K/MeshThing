@@ -455,7 +455,10 @@ composer, and the on-screen QWERTY/numeric keyboard.
   battery percentage (or `Powered` when on external power) when reported.
   Selecting a node opens a **node info** panel with hardware/role/heartbeat,
   battery, utilization, uptime, position, environment/air-quality telemetry
-  and the latest traceroute result. From there you can open a DM or request
+  and the latest traceroute result. Nodes that report a position get a **View
+  on map** button that opens the offline map centered on that node at state
+  zoom, with a highlight ring around its marker (works from Chats sender
+  details too). From there you can open a DM or request
   **Position**, **Device telemetry**, **Environment**, **Air quality**, or
   **Traceroute**; replies update the panel live over SSE. Node Details also
   shows **Telemetry trends** sparklines built from a local rolling history of
@@ -472,11 +475,12 @@ composer, and the on-screen QWERTY/numeric keyboard.
   The local node stays pinned first and the toolbar shows filtered/total counts;
   sort and filters are persisted in preferences. The **Map** button opens an
   offline world map (embedded Natural Earth data, no internet or tiles
-  required): a 1:110m land texture for the world overview, with finer 1:10m
-  land coastlines (~0.005° simplification), country/territory borders,
-  state/province borders, rivers, lakes, and main roads (major highways plus
-  secondary/road lines) loaded on demand as regional detail layers (North
-  America, South America, Europe, Africa, Asia, Oceania) when zoomed in.
+  required): a 1:110m land texture for the world overview, with 1:10m land
+  coastlines, country/territory borders, state/province borders, rivers,
+  lakes, railways, urban areas, local/unknown roads, and main roads (major
+  highways plus secondary/road lines), simplified at ~0.005° and loaded per
+  layer/region on demand (North America, South America, Europe, Africa, Asia,
+  Oceania) when zoomed in.
   Progressive **labels** adapt to the visible span with collision avoidance:
   at whole-country/continent scale, country/territory and state names only; at
   multi-state scale, main cities join in; at state/local scale, all named
@@ -501,8 +505,10 @@ composer, and the on-screen QWERTY/numeric keyboard.
   as movement stops, keeping panning and knob/wheel zoom smooth at deep zoom.
   Map detail layers are stored as compact pre-projected little-endian binary
   files (`web/map/*.bin`) and loaded per layer/region on demand, avoiding large
-  JSON parse spikes on the Car Thing's 512 MB RAM. Map detail layers are
-  generated reproducibly by `scripts/make_map_data.py`. The roster is **virtualized**
+  JSON parse spikes on the Car Thing's 512 MB RAM; regions outside the view are
+  dropped from the in-memory cache. The complete map payload is ~15.3 MiB,
+  well below 25% of the available storage on the root partition. Map detail
+  layers are generated reproducibly by `scripts/make_map_data.py`. The roster is **virtualized**
   (only the visible ~10 rows are in the DOM, with a cheap signature check so
   unchanged telemetry does not trigger rebuilds), which keeps 200+ node
   meshes smooth on the Car Thing's S905D2/Chromium 69.
