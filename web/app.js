@@ -1171,6 +1171,7 @@
   let mapRedrawPending = false;
   let mapLandRings = null;
   let mapLandLoading = false;
+  let mapLandFailed = false;
   let mapLabelsData = null;
   let mapLabelsLoading = false;
   let mapDetailSuppressed = false;
@@ -1178,7 +1179,6 @@
   let mapPrefetchTimer = 0;
   let mapPrefetchKey = '';
   const mapRegionData = {};
-  const mapRegionLoading = {};
 
   const MAP_MAX_ZOOM = 5000;
   const MAP_DETAIL_ZOOM = 3.0;
@@ -1361,44 +1361,44 @@
     return best;
   }
 
-  function prepareMapPaths(raw) {
-    const out = [];
-    if (!Array.isArray(raw)) return out;
-    for (let i = 0; i < raw.length; i++) {
-      const line = raw[i];
-      if (!line || line.length < 2) continue;
-      const pts = new Float32Array(line.length * 2);
-      let minx = Infinity;
-      let maxx = -Infinity;
-      let miny = Infinity;
-      let maxy = -Infinity;
-      for (let j = 0; j < line.length; j++) {
-        const wx = (Number(line[j][0]) + 180) / 360 * 2;
-        const wy = (90 - Number(line[j][1])) / 180;
-        pts[j * 2] = wx;
-        pts[j * 2 + 1] = wy;
-        if (wx < minx) minx = wx;
-        if (wx > maxx) maxx = wx;
-        if (wy < miny) miny = wy;
-        if (wy > maxy) maxy = wy;
+  function prepareMapPathsBuffer(buf) {
+    if (!buf || buf.byteLength < 4) return [];
+    const dv = new DataView(buf);
+    let off = 0;
+    const count = dv.getUint32(off, true); off += 4;
+    const all = new Float32Array(buf);
+    const out = new Array(count);
+    for (let i = 0; i < count; i++) {
+      if (off + 4 > buf.byteLength) return out.slice(0, i);
+      const n = dv.getUint32(off, true); off += 4;
+      if (off + n * 8 > buf.byteLength) return out.slice(0, i);
+      const pts = all.subarray(off / 4, off / 4 + n * 2);
+      off += n * 8;
+      let minx = Infinity, maxx = -Infinity, miny = Infinity, maxy = -Infinity;
+      for (let j = 0; j < pts.length; j += 2) {
+        const x = pts[j], y = pts[j + 1];
+        if (x < minx) minx = x;
+        if (x > maxx) maxx = x;
+        if (y < miny) miny = y;
+        if (y > maxy) maxy = y;
       }
-      out.push({ pts, minx, maxx, miny, maxy });
+      out[i] = { pts, minx, maxx, miny, maxy };
     }
     return out;
   }
 
   function loadMapLand() {
-    if (mapLandRings || mapLandLoading) return;
+    if (mapLandRings || mapLandLoading || mapLandFailed) return;
     mapLandLoading = true;
-    fetch('/map/land.json')
-      .then((r) => (r.ok ? r.json() : null))
-      .then((raw) => {
+    fetch('/map/land.bin')
+      .then((r) => (r.ok ? r.arrayBuffer() : null))
+      .then((buf) => {
         mapLandLoading = false;
-        if (!raw) return;
-        mapLandRings = prepareMapPaths(raw);
+        if (!buf) { mapLandFailed = true; return; }
+        mapLandRings = prepareMapPathsBuffer(buf);
         if (ui.mapOpen) renderMap();
       })
-      .catch(() => { mapLandLoading = false; });
+      .catch(() => { mapLandLoading = false; mapLandFailed = true; });
   }
 
   function prepareMapLabels(raw) {
@@ -1464,31 +1464,33 @@
   }
 
   function loadMapRegion(key) {
-    if (mapRegionData[key] || mapRegionLoading[key]) return;
-    mapRegionLoading[key] = true;
-    fetch('/map/region-' + key + '.json')
-      .then((r) => (r.ok ? r.json() : null))
-      .then((raw) => {
-        mapRegionLoading[key] = false;
-        if (!raw) return;
-        // Layers are projected lazily: opening at overview zoom only pays
-        // for state borders, not city streets or hydrology that aren't drawn yet.
-        mapRegionData[key] = {
-          raw: raw, states: null, major: null, minor: null,
-          countries: null, rivers: null, lakes: null,
-        };
-        if (ui.mapOpen) renderMap();
-      })
-      .catch(() => { mapRegionLoading[key] = false; });
+    if (mapRegionData[key]) return;
+    mapRegionData[key] = {
+      states: null, major: null, minor: null, countries: null, rivers: null, lakes: null,
+      loading: {}, failed: {},
+    };
   }
 
   function ensureMapRegionLayer(key, layer) {
     const pack = mapRegionData[key];
     if (!pack) return [];
     if (!pack[layer]) {
-      const rawLayer = pack.raw ? pack.raw[layer] : null;
-      pack[layer] = prepareMapPaths(rawLayer);
-      if (pack.raw) pack.raw[layer] = null;
+      if (!pack.loading) pack.loading = {};
+      if (!pack.failed) pack.failed = {};
+      if (pack.failed[layer]) return [];
+      if (!pack.loading[layer]) {
+        pack.loading[layer] = true;
+        fetch('/map/region-' + key + '-' + layer + '.bin')
+          .then((r) => (r.ok ? r.arrayBuffer() : null))
+          .then((buf) => {
+            pack.loading[layer] = false;
+            if (!buf) { pack.failed[layer] = true; return; }
+            pack[layer] = prepareMapPathsBuffer(buf);
+            if (ui.mapOpen) renderMap();
+          })
+          .catch(() => { pack.loading[layer] = false; pack.failed[layer] = true; });
+      }
+      return [];
     }
     return pack[layer];
   }
@@ -1872,9 +1874,12 @@
     ui.mapLabelCount = 0;
     ui.mapLabelStats = { countries: 0, states: 0, cities: 0 };
     if (!mapDetailSuppressed) {
+      const detailSpanLon = 360 * cw / (2 * scale);
       if (cam.zoom >= 3.0) {
         drawDetailLayer(ctx, 'countries', { width: 0.8, color: pal.country }, cw, ch, cam, scale, vb);
         drawDetailLayer(ctx, 'states', { width: 0.95, color: pal.state }, cw, ch, cam, scale, vb);
+      }
+      if (detailSpanLon <= 20) {
         drawDetailLayer(ctx, 'rivers', { width: 0.75, color: pal.river }, cw, ch, cam, scale, vb);
         drawDetailLayer(ctx, 'lakes', { width: 0.65, color: pal.lakeLine, fill: pal.lake }, cw, ch, cam, scale, vb);
       }

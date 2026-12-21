@@ -479,10 +479,11 @@ composer, and the on-screen QWERTY/numeric keyboard.
   America, South America, Europe, Africa, Asia, Oceania) when zoomed in.
   Progressive **labels** adapt to the visible span with collision avoidance:
   at whole-country/continent scale, country/territory and state names only; at
-  multi-state scale, main cities join in; at state/local scale, all 7,342 named
-  populated places in the Natural Earth label set compete for space (deeper
-  zoom separates more of them, revealing smaller towns). The compact global
-  label point file is ~0.5 MiB. Zoom is deep (up to 5000×, block/neighborhood scale) with
+  multi-state scale, main cities join in; at state/local scale, all named
+  populated places (Natural Earth worldwide plus ~25k GeoNames US/Canadian
+  towns and municipalities, ~31.7k total) compete for space, with deeper zoom
+  separating and revealing smaller towns. The compact global label point file
+  is ~1.7 MiB. Zoom is deep (up to 5000×, block/neighborhood scale) with
   adaptive lat/lon grid lines and progressively smaller markers at extreme
   zoom. Located nodes are drawn as coloured markers (local node
   highlighted) with short-name labels for every visible marker, auto-fitted to
@@ -498,8 +499,10 @@ composer, and the on-screen QWERTY/numeric keyboard.
   dragging or zooming, heavy vector layers and text labels are suspended in
   favor of the cached world texture, grid, and markers; they return as soon
   as movement stops, keeping panning and knob/wheel zoom smooth at deep zoom.
-  Map detail layers are generated reproducibly by
-  `scripts/make_map_data.py`. The roster is **virtualized**
+  Map detail layers are stored as compact pre-projected little-endian binary
+  files (`web/map/*.bin`) and loaded per layer/region on demand, avoiding large
+  JSON parse spikes on the Car Thing's 512 MB RAM. Map detail layers are
+  generated reproducibly by `scripts/make_map_data.py`. The roster is **virtualized**
   (only the visible ~10 rows are in the DOM, with a cheap signature check so
   unchanged telemetry does not trigger rebuilds), which keeps 200+ node
   meshes smooth on the Car Thing's S905D2/Chromium 69.

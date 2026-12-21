@@ -13,9 +13,11 @@ under web/map/ and web/world.js. World overview coordinates are rounded to
 2 decimals; regional detail layers keep 4 decimals (~11 m) and are simplified
 with Douglas-Peucker so deep zoom (up to 5000x) remains usable.
 """
+import array
 import json
 import math
 import os
+import struct
 import sys
 
 # Sources required by this script (Natural Earth GeoJSON, placed in one dir):
@@ -98,6 +100,24 @@ def int_attr(props, key, default):
     return int(value) if value is not None else default
 
 
+def write_paths_bin(path, lines):
+    """Write simplified paths as little-endian binary:
+    uint32 line count, then per line uint32 point count + float32 world x,y pairs
+    (x=(lon+180)/360*2, y=(90-lat)/180). The UI reads it as Float32Array views
+    without JSON parsing or nested-array memory overhead."""
+    with open(path, 'wb') as fh:
+        fh.write(struct.pack('<I', len(lines)))
+        for line in lines:
+            fh.write(struct.pack('<I', len(line)))
+            pts = array.array('f')
+            for lon, lat in line:
+                pts.append((float(lon) + 180.0) / 360.0 * 2.0)
+                pts.append((90.0 - float(lat)) / 180.0)
+            if sys.byteorder != 'little':
+                pts.byteswap()
+            fh.write(pts.tobytes())
+
+
 def region_lines(path, pred=None):
     d = json.load(open(path))
     out = {k: [] for k in REGIONS}
@@ -140,8 +160,7 @@ def main():
             s = simplify([(float(x), float(y)) for x, y in ring], LAND_TOL)
             if len(s) >= 2:
                 land.append([[round(x, 4), round(y, 4)] for x, y in s])
-    with open(os.path.join(out_dir, 'land.json'), 'w') as fh:
-        json.dump(land, fh, separators=(',', ':'))
+    write_paths_bin(os.path.join(out_dir, 'land.bin'), land)
 
     states = region_lines(os.path.join(src, 'ne_10m_admin_1_states_provinces_lines.geojson'))
     countries = region_lines(os.path.join(src, 'ne_10m_admin_0_boundary_lines_land.geojson'))
@@ -154,12 +173,12 @@ def main():
         os.path.join(src, 'ne_10m_roads.geojson'),
         lambda p: p.get('type') in ('Secondary Highway', 'Road'))
     for key in REGIONS:
-        obj = {
+        layers = {
             'states': states[key], 'major': roads[key], 'minor': minor[key],
             'countries': countries[key], 'rivers': rivers[key], 'lakes': lakes[key],
         }
-        with open(os.path.join(out_dir, 'region-' + key + '.json'), 'w') as fh:
-            json.dump(obj, fh, separators=(',', ':'))
+        for layer, data in layers.items():
+            write_paths_bin(os.path.join(out_dir, 'region-' + key + '-' + layer + '.bin'), data)
         print(key, 'states', len(states[key]), 'major', len(roads[key]), 'minor', len(minor[key]),
               'countries', len(countries[key]), 'rivers', len(rivers[key]), 'lakes', len(lakes[key]))
 
@@ -194,6 +213,10 @@ def main():
     raw = json.load(open(os.path.join(src, 'ne_10m_populated_places_simple.geojson')))
     for f in raw['features']:
         p = f.get('properties', {})
+        # US/Canada municipalities are replaced by the denser GeoNames
+        # cities500 extract below (which includes Brandon, Humboldt, etc.).
+        if (p.get('adm0_a3') or '') in ('USA', 'CAN'):
+            continue
         name = p.get('nameascii') or p.get('name') or p.get('name_en')
         lat, lon = p.get('latitude'), p.get('longitude')
         if not name or lat is None or lon is None:
@@ -204,6 +227,37 @@ def main():
             int(p.get('pop_max') or 0), p.get('adm0_a3') or '',
             int(p.get('adm0cap') or 0), int(p.get('worldcity') or 0),
         ])
+    # Optional GeoNames cities500.txt (US/CA towns & municipalities, pop > 500).
+    cities_txt = os.path.join(src, 'cities500.txt')
+    if os.path.exists(cities_txt):
+        def pop_rank(pop):
+            if pop >= 1000000: return 2
+            if pop >= 500000: return 3
+            if pop >= 100000: return 4
+            if pop >= 50000: return 5
+            if pop >= 10000: return 7
+            if pop >= 1000: return 8
+            if pop >= 500: return 9
+            return 10
+        with open(cities_txt, encoding='utf-8', errors='replace') as fh:
+            for row in fh:
+                cols = row.rstrip('\n').split('\t')
+                if len(cols) < 15 or cols[8] not in ('US', 'CA'):
+                    continue
+                try:
+                    lat = float(cols[4]); lon = float(cols[5]); pop = int(cols[14] or 0)
+                except ValueError:
+                    continue
+                name = (cols[2] or cols[1] or '').strip()
+                if not name or pop <= 0:
+                    continue
+                feature = cols[7] or ''
+                is_seat = feature in ('PPLC', 'PPLA', 'PPLA2')
+                labels['cities'].append([
+                    name, round(lat, 3), round(lon, 3),
+                    pop_rank(pop), 9, pop, 'USA' if cols[8] == 'US' else 'CAN',
+                    1 if is_seat else 0, 0,
+                ])
     with open(os.path.join(out_dir, 'labels.json'), 'w', encoding='utf-8') as fh:
         json.dump(labels, fh, separators=(',', ':'), ensure_ascii=False)
     print('labels', {k: len(v) for k, v in labels.items()})
