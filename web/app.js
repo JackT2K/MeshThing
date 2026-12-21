@@ -4677,6 +4677,29 @@
     btn.setAttribute('aria-checked', on ? 'true' : 'false');
   }
 
+  function setSettingRowHidden(el, hidden) {
+    if (!el) return;
+    const row = el.closest ? el.closest('.setting-row') : null;
+    if (row) row.classList.toggle('hidden', !!hidden);
+  }
+
+  function updateLocalSettingsVisibility() {
+    const info = ui.settingsInfo;
+    const auto = !!(info && info.supported && info.auto_brightness);
+    if (els.brightnessSlider) {
+      const manualRow = els.brightnessSlider.closest('.setting-row');
+      if (manualRow) manualRow.classList.toggle('hidden', auto);
+    }
+    if (els.brightnessValue) {
+      const readout = els.brightnessValue.closest('.brightness-readout');
+      if (readout) readout.classList.toggle('hidden', auto);
+    }
+    const p = ui.prefs || {};
+    setSettingRowHidden(els.prefWakeKeepLocked, (p.wake_mode || 'all') === 'none');
+    setSettingRowHidden(els.prefQuietStart, !p.quiet_hours_enabled);
+    setSettingRowHidden(els.prefQuietEnd, !p.quiet_hours_enabled);
+  }
+
   function syncPrefsUI(p) {
     if (!p) return;
     PREF_BUTTONS.forEach(([id, key]) => {
@@ -4705,6 +4728,7 @@
       els.nodesFilterBtn.dataset.value = nodesFilterSummary(p);
       els.nodesFilterBtn.textContent = nodesFilterSummary(p);
     }
+    updateLocalSettingsVisibility();
   }
 
   function clearPowerTimers() {
@@ -5141,6 +5165,7 @@
       els.brightnessValue.textContent = `${shown}%`;
       els.brightnessMode.textContent = info.idle ? 'dimmed' : (auto ? 'auto' : 'manual');
     }
+    updateLocalSettingsVisibility();
     if (info) {
       const saved = info.saved_address
         ? info.saved_address
@@ -5290,6 +5315,98 @@
     return `<div class="setting-row node-field"><div class="node-field-label"><div class="setting-title">${esc(f.label)}</div>${help}</div>${control}</div>`;
   }
 
+  // Dependent node options stay hidden until their parent setting is enabled.
+  // Conditions receive the current field values from the unsaved form; hidden
+  // inputs are still submitted so turning a parent off never wipes child values.
+  const NODE_FIELD_SHOW = {
+    lora: {
+      modem_preset: (v) => !!v.use_preset,
+      tx_power: (v) => !!v.tx_enabled,
+    },
+    position: {
+      position_broadcast_smart_enabled: (v) => Number(v.position_broadcast_secs) > 0,
+      gps_enabled: (v) => !v.fixed_position,
+      gps_update_interval: (v) => !v.fixed_position && !!v.gps_enabled,
+    },
+    bluetooth: {
+      mode: (v) => !!v.enabled,
+      fixed_pin: (v) => !!v.enabled && Number(v.mode) === 1,
+    },
+    telemetry: {
+      device_update_interval: (v) => !!v.device_telemetry_enabled,
+      environment_update_interval: (v) => !!v.environment_measurement_enabled,
+      environment_screen_enabled: (v) => !!v.environment_measurement_enabled,
+      environment_display_fahrenheit: (v) => !!v.environment_measurement_enabled && !!v.environment_screen_enabled,
+      air_quality_interval: (v) => !!v.air_quality_enabled,
+      air_quality_screen_enabled: (v) => !!v.air_quality_enabled,
+      power_update_interval: (v) => !!v.power_measurement_enabled,
+      power_screen_enabled: (v) => !!v.power_measurement_enabled,
+    },
+    store_forward: {
+      is_server: (v) => !!v.enabled,
+      heartbeat: (v) => !!v.enabled && !!v.is_server,
+      records: (v) => !!v.enabled && !!v.is_server,
+      history_return_max: (v) => !!v.enabled && !!v.is_server,
+      history_return_window: (v) => !!v.enabled && !!v.is_server,
+    },
+    range_test: {
+      sender: (v) => !!v.enabled,
+      save: (v) => !!v.enabled,
+      clear_on_reboot: (v) => !!v.enabled,
+    },
+    canned_message: {
+      rotary1_enabled: (v) => !!v.enabled,
+      updown1_enabled: (v) => !!v.enabled,
+      send_bell: (v) => !!v.enabled,
+      allow_input_source: (v) => !!v.enabled,
+    },
+    neighbor_info: {
+      update_interval: (v) => !!v.enabled,
+      transmit_over_lora: (v) => !!v.enabled,
+    },
+    detection_sensor: {
+      name: (v) => !!v.enabled,
+      monitor_pin: (v) => !!v.enabled,
+      detection_trigger_type: (v) => !!v.enabled,
+      use_pullup: (v) => !!v.enabled,
+      minimum_broadcast_secs: (v) => !!v.enabled,
+      state_broadcast_secs: (v) => !!v.enabled,
+      send_bell: (v) => !!v.enabled,
+    },
+    paxcounter: {
+      paxcounter_update_interval: (v) => !!v.enabled,
+      wifi_threshold: (v) => !!v.enabled,
+      ble_threshold: (v) => !!v.enabled,
+    },
+  };
+
+  function nodeCardValues(card) {
+    const values = {};
+    if (!card) return values;
+    card.querySelectorAll('[data-field-key]').forEach((el) => {
+      const key = el.dataset.fieldKey;
+      const type = el.dataset.type;
+      if (!key) return;
+      if (type === 'toggle') values[key] = el.getAttribute('aria-checked') === 'true';
+      else if (type === 'number' || type === 'select') values[key] = parseInt(el.dataset.value, 10) || 0;
+      else values[key] = el.value;
+    });
+    return values;
+  }
+
+  function applyNodeDependencies(card) {
+    if (!card) return;
+    const rules = NODE_FIELD_SHOW[card.dataset.section] || {};
+    const values = nodeCardValues(card);
+    card.querySelectorAll('.node-field').forEach((row) => {
+      const el = row.querySelector('[data-field-key]');
+      if (!el) return;
+      const rule = rules[el.dataset.fieldKey];
+      const show = rule ? !!rule(values) : true;
+      row.classList.toggle('hidden', !show);
+    });
+  }
+
   function nodeSectionCardHTML(sec) {
     const fields = (sec.fields || []).map(nodeFieldHTML).join('');
     const help = sec.help ? `<div class="setting-sub section-help">${esc(sec.help)}</div>` : '';
@@ -5359,6 +5476,7 @@
       let label = String(n);
       for (let i = 0; i < options.length; i++) if (options[i].value === n) { label = options[i].label; break; }
       btn.textContent = label;
+      applyNodeDependencies(btn.closest('.node-settings-card'));
     });
   }
 
@@ -5930,6 +6048,7 @@
     }
     const note = '<div class="banner warn-banner node-settings-note">Changes are sent to the node over Bluetooth admin messages. The node usually restarts to apply them, so the link may drop and MeshThing reconnects automatically.</div>';
     host.innerHTML = note + nodeActionsCardHTML() + sections.map(nodeSectionCardHTML).join('') + nodeChannelsCardHTML(ns);
+    host.querySelectorAll('.node-settings-card').forEach(applyNodeDependencies);
   }
 
   function refreshNodeSettings(force) {
@@ -5968,6 +6087,7 @@
       const unit = container.dataset.unit || '';
       span.innerHTML = esc(String(n)) + (unit ? ` <small>${esc(unit)}</small>` : '');
     }
+    applyNodeDependencies(container.closest('.node-settings-card'));
   }
 
   function openNumberStepper(container) {
@@ -6013,7 +6133,10 @@
         const tmp = document.createElement('div');
         tmp.innerHTML = nodeSectionCardHTML(sec);
         const fresh = tmp.firstElementChild;
-        if (fresh && card.parentNode) card.parentNode.replaceChild(fresh, card);
+        if (fresh && card.parentNode) {
+          card.parentNode.replaceChild(fresh, card);
+          applyNodeDependencies(fresh);
+        }
       } else {
         renderNodeSettings();
       }
@@ -6549,7 +6672,7 @@
       const pickerBtn = e.target.closest('.node-input.picker-btn');
       if (pickerBtn) { openNodeFieldPicker(pickerBtn); return; }
       const sw = e.target.closest('.node-switch');
-      if (sw) { setSwitch(sw, sw.getAttribute('aria-checked') !== 'true'); return; }
+      if (sw) { setSwitch(sw, sw.getAttribute('aria-checked') !== 'true'); applyNodeDependencies(sw.closest('.node-settings-card')); return; }
       const nb = e.target.closest('.num-btn');
       if (nb) {
         const c = nb.closest('.num-stepper');

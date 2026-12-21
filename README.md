@@ -569,7 +569,11 @@ composer, and the on-screen QWERTY/numeric keyboard.
     and MQTT module sections, MQTT ignore, and channel MQTT uplink/downlink —
     are intentionally omitted so every control works locally. Every Settings
     section also has a small **i** button that opens a plain-language
-    description of each setting in that section. Forms use touch/number
+    description of each setting in that section. Dependent options stay
+    compact until their parent is enabled — for example manual brightness
+    hides under auto brightness, quiet-hour times under quiet hours, module
+    fields under a module's Enabled toggle, fixed PIN under Fixed PIN pairing,
+    and GPS fields under a fixed position. Forms use touch/number
     steppers plus the on-screen keyboard; every save sends
     `set_config`/`set_owner`/`set_module_config` and the node usually restarts
     to apply it (MeshThing shows a notice, drops/reconnects and re-syncs the
