@@ -1176,6 +1176,7 @@ input[type="range"]:disabled::-webkit-slider-thumb { background: var(--faint); c
 .tab {
   flex: none;
   width: 148px;
+  -webkit-tap-highlight-color: transparent;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1202,6 +1203,8 @@ input[type="range"]:disabled::-webkit-slider-thumb { background: var(--faint); c
   border-top-color: var(--accent);
   background: linear-gradient(var(--tab-active-from), var(--panel));
 }
+.tab:focus, .tab:active { outline: none; }
+.tab:focus:not(.active) { background: transparent; }
 .tab-status {
   flex: 1;
   min-width: 0;
