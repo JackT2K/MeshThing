@@ -664,10 +664,19 @@ It listens on `127.0.0.1` by default; do not expose it to untrusted networks
 ## Prebuilt custom image (Thing Labs 8.9.2 base)
 
 A ready-to-flash image is attached to the
-[v1.9.1 release](https://github.com/JackT2K/MeshThing/releases/tag/v1.9.1):
+[v1.9.2 release](https://github.com/JackT2K/MeshThing/releases/tag/v1.9.2):
 
-- [MeshThing-CarThing-ThingLabs-8.9.2.zip](https://github.com/JackT2K/MeshThing/releases/download/v1.9.1/MeshThing-CarThing-ThingLabs-8.9.2.zip)
-- [SHA-256 checksum](https://github.com/JackT2K/MeshThing/releases/download/v1.9.1/MeshThing-CarThing-ThingLabs-8.9.2.zip.sha256)
+- [MeshThing-CarThing-ThingLabs-8.9.2.zip](https://github.com/JackT2K/MeshThing/releases/download/v1.9.2/MeshThing-CarThing-ThingLabs-8.9.2.zip)
+- [SHA-256 checksum](https://github.com/JackT2K/MeshThing/releases/download/v1.9.2/MeshThing-CarThing-ThingLabs-8.9.2.zip.sha256)
+
+**v1.9.2 brings major map and UI improvements:** over zoom-aware clustered node
+markers, expanded regional map detail and tiered town labels, optional soft
+estimated-coverage blobs, and a waypoint channel picker; plus clearer
+local-only Settings, per-section explanation guides, compact dependent
+options, touch-through/focus cleanup, and overall storage with a 30-day
+history popup. The previous
+[v1.9.1 release](https://github.com/JackT2K/MeshThing/releases/tag/v1.9.1)
+remains available for rollback.
 
 For easy setup, `scripts/build-custom-image.sh` builds a ready-to-flash restore
 zip from the Thing Labs 8.9.2 firmware image, with MeshThing baked in and a
