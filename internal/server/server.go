@@ -3,13 +3,17 @@ package server
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
+
+	"github.com/skip2/go-qrcode"
 
 	"meshthing/internal/app"
 	"meshthing/internal/bus"
@@ -39,6 +43,11 @@ type Backend interface {
 	UpdateNodeSettings(ctx context.Context, section string, values map[string]any) (mesh.NodeSettingsInfo, error)
 	UpdateNodeChannel(ctx context.Context, upd mesh.ChannelUpdate) (mesh.NodeSettingsInfo, error)
 	RequestNodeTool(nodeNum uint32, tool string) (uint32, error)
+	RunNodeAction(ctx context.Context, action string) error
+	ClearThread(thread string) error
+	ResendMessage(id uint32) (uint32, error)
+	SendWaypoint(req mesh.SendWaypointRequest) (uint32, error)
+	ShareChannels() (mesh.ChannelShareInfo, error)
 	RestartBluetooth() error
 	FactoryReset() error
 }
@@ -85,7 +94,11 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/node-settings", s.handleNodeSettings)
 	s.mux.HandleFunc("POST /api/node-settings", s.handleUpdateNodeSettings)
 	s.mux.HandleFunc("POST /api/node/tool", s.handleNodeTool)
+	s.mux.HandleFunc("POST /api/node/action", s.handleNodeAction)
 	s.mux.HandleFunc("POST /api/node-channels", s.handleUpdateNodeChannel)
+	s.mux.HandleFunc("POST /api/resend", s.handleResend)
+	s.mux.HandleFunc("POST /api/waypoint", s.handleWaypoint)
+	s.mux.HandleFunc("GET /api/channel-share", s.handleChannelShare)
 	s.mux.HandleFunc("POST /api/maintenance", s.handleMaintenance)
 }
 
@@ -344,9 +357,98 @@ func (s *Server) handleNodeTool(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": id})
 }
 
+func (s *Server) handleNodeAction(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Action string `json:"action"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("invalid JSON: %w", err))
+		return
+	}
+	if strings.TrimSpace(req.Action) == "" {
+		writeErr(w, http.StatusBadRequest, errors.New("missing node action"))
+		return
+	}
+	if err := s.backend.RunNodeAction(r.Context(), req.Action); err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, mesh.ErrNotReady) {
+			status = http.StatusServiceUnavailable
+		} else if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			status = http.StatusGatewayTimeout
+		}
+		writeErr(w, status, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleResend(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ID uint32 `json:"id"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("invalid JSON: %w", err))
+		return
+	}
+	id, err := s.backend.ResendMessage(req.ID)
+	if err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, mesh.ErrNotReady) {
+			status = http.StatusServiceUnavailable
+		}
+		writeErr(w, status, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"id": id})
+}
+
+func (s *Server) handleWaypoint(w http.ResponseWriter, r *http.Request) {
+	var req mesh.SendWaypointRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("invalid JSON: %w", err))
+		return
+	}
+	id, err := s.backend.SendWaypoint(req)
+	if err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, mesh.ErrNotReady) {
+			status = http.StatusServiceUnavailable
+		}
+		writeErr(w, status, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"id": id})
+}
+
+func (s *Server) handleChannelShare(w http.ResponseWriter, r *http.Request) {
+	info, err := s.backend.ShareChannels()
+	if err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, mesh.ErrNotReady) {
+			status = http.StatusServiceUnavailable
+		}
+		writeErr(w, status, err)
+		return
+	}
+	png, err := qrcode.Encode(info.URL, qrcode.Medium, 512)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, fmt.Errorf("generate QR code: %w", err))
+		return
+	}
+	if info.Channels == nil {
+		info.Channels = []string{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"url":           info.URL,
+		"channels":      info.Channels,
+		"qr_png_base64": base64.StdEncoding.EncodeToString(png),
+	})
+}
+
 func (s *Server) handleMaintenance(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Action string `json:"action"`
+		Thread string `json:"thread,omitempty"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeErr(w, http.StatusBadRequest, fmt.Errorf("invalid JSON: %w", err))
@@ -355,6 +457,12 @@ func (s *Server) handleMaintenance(w http.ResponseWriter, r *http.Request) {
 	switch req.Action {
 	case "clear_history":
 		if err := s.backend.ClearHistory(); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	case "clear_thread":
+		if err := s.backend.ClearThread(req.Thread); err != nil {
 			writeErr(w, http.StatusBadRequest, err)
 			return
 		}

@@ -323,7 +323,7 @@ Default mapping (editable with `--input-map`):
 | Knob press / `Enter` | `select` — open composer, send DM, connect to highlighted node, press key |
 | Back button / `Esc` | `back` — close keyboard, leave a tab |
 | Preset 1–4 (`1`–`4`) | Chats / Nodes / Radio / Settings |
-| Fifth top button (`KEY_M`) | `sleep` — turn the screen off; when slept this way, the fifth button (or a new message while **Wake on new message** is on) wakes it. Touch, knob, and preset buttons are ignored so pocket bumps keep it dark. |
+| Fifth top button (`KEY_M`) | `sleep` — turn the screen off; when slept this way, the fifth button (or a message allowed by **Wake for messages**) wakes it. Touch, knob, and preset buttons are ignored so pocket bumps keep it dark. |
 | Right arrow | open composer (Chats) |
 
 Because the exact evdev codes emitted by each Car Thing image/device tree can
@@ -372,7 +372,23 @@ composer, and the on-screen QWERTY/numeric keyboard.
   sender colours, SNR/hop metadata, timestamps, and own-message delivery state:
   `sending… → sent → ✓ delivered`, or `failed: <routing error>` / `no ack`.
   Tap a sender's name on a message (or in a quoted reply) to open that node's
-  details; Back returns to the same chat.
+  details; Back returns to the same chat. The Chats header has an **Unread**
+  filter and **Search** sheet (filters by sender, channel, or message text;
+  tapping a result jumps to that message). Each conversation's **⋯** menu can
+  mark it read/unread, mute the channel, ignore a DM peer, send a quick reply,
+  or clear the conversation after confirmation. Per-thread drafts are saved
+  locally and restored when switching threads or reloading. Failed/no-ack
+  messages can be retried from the message menu (**Resend**).
+- **Favorites, ignored nodes, and notifications** — star favorite nodes to pin
+  them above other nodes, or ignore a node to silence its messages, unread
+  badges, and wake alerts. Channels can be muted individually. **Wake for
+  messages** supports **All messages**, **DMs & favorites only**, or **Never**;
+  optional **Keep locked on message wake** lights the screen with a lock banner
+  while still requiring the fifth button to unlock, and **Quiet hours** silence
+  wake and toast popups during a daily window.
+- **Quick replies** — an editable list of up to 12 canned messages (for example
+  “On my way”, “Copy that”, “At camp”). The composer's **Quick** button and
+  conversation actions menu send them immediately; edit the list in Settings.
 - **Message reactions & replies** — press and hold a message (touch or mouse) to
   open a tapback/reply menu. Pick one of eight color emoji reactions (👍 ❤️ 😂 😮
   😢 🙏 🎉 🔥) or **Reply**; the rotary knob moves focus across the options and
@@ -406,7 +422,15 @@ composer, and the on-screen QWERTY/numeric keyboard.
   battery, utilization, uptime, position, environment/air-quality telemetry
   and the latest traceroute result. From there you can open a DM or request
   **Position**, **Device telemetry**, **Environment**, **Air quality**, or
-  **Traceroute**; replies update the panel live over SSE. The Nodes toolbar
+  **Traceroute**; replies update the panel live over SSE. Node Details also
+  shows **Telemetry trends** sparklines built from a local rolling history of
+  battery, voltage, SNR, temperature, humidity, pressure, air quality, and IAQ,
+  plus a **Neighbors** list from Neighbor Info reports (tap a neighbor to open
+  its node details) and distance/bearing from the local node when both
+  positions are known. The Nodes toolbar **Links** button opens a **Mesh
+  links** sheet with a topology diagram and per-link SNR list. Favorite nodes
+  are pinned after the local node and marked with a star; ignored nodes are
+  marked and excluded from alerts. The Nodes toolbar
   has a **Sort** picker (**Recent**, **Name A–Z**, **Nearest hops**, **Battery**)
   and a **Filter** sheet: **Heard within** (any time, 15 min, 1 h, 6 h, 24 h,
   3 days, 7 days, 30 days), **Direct nodes only**, and **Hide MQTT nodes**.
@@ -425,8 +449,12 @@ composer, and the on-screen QWERTY/numeric keyboard.
   Drag to pan, use −/+/Fit, turn the rotary knob or mouse wheel to zoom
   (rotating/scrolling down zooms in, up zooms out); tapping a marker (or
   pressing the knob near one) opens the full node
-  detail/tools panel. Filters apply to the map and hidden-by-filter counts
-  are shown in the footer. Map detail layers are generated reproducibly by
+  detail/tools panel. Shared **waypoints** are drawn as diamond markers with
+  labels; tapping one shows its name, description, expiry, and distance/bearing
+  from the local node. The **Drop** button enters placement mode—tap the map to
+  pick coordinates, then name/describe and broadcast the waypoint. Filters
+  apply to the map and hidden-by-filter counts are shown in the footer. Map
+  detail layers are generated reproducibly by
   `scripts/make_map_data.py`. The roster is **virtualized**
   (only the visible ~10 rows are in the DOM, with a cheap signature check so
   unchanged telemetry does not trigger rebuilds), which keeps 200+ node
@@ -447,10 +475,14 @@ composer, and the on-screen QWERTY/numeric keyboard.
   - **Chat & Interface** — screen timeout/dim (off, 30 s, 1 m, 5 m; dims the
     backlight and wakes on any touch/knob input), **Sleep** (off, 30 s–1 h;
     turns the display off after inactivity and restores brightness on touch,
-    knob input, or—when **Wake on new message** is enabled—a new incoming
+    knob input, or—when **Wake for messages** allows it—a new incoming
     message). Pressing the fifth top button to sleep uses a pocket-safe lock:
     touch, knob, and preset buttons are ignored until that button is pressed
-    again, or a message wakes it while **Wake on new message** is on. **Theme**
+    again, or a message wakes it according to **Wake for messages** (All / DMs
+    & favorites / Never). Additional controls: **Keep locked on message wake**
+    (light the screen with a lock banner until the fifth button unlocks it),
+    **Quiet hours** with start/end time pickers, and an editable **Quick
+    replies** list. **Theme**
     (Forest, Ocean, Ember, Violet, Daylight; recolors the
     UI and map), 12/24-hour clock, manual UTC offset, knob/arrow direction
     (normal/reversed), normal/large text size, message history limit
@@ -476,17 +508,27 @@ composer, and the on-screen QWERTY/numeric keyboard.
     handshake via `ADMIN_APP`): edit node identity (long/short name), LoRa
     radio (region, preset, hop limit, TX enable/power, ignore MQTT), Device
     (role, rebroadcast mode, node-info interval, button/LED options),
-    Position, Power, node Display and Bluetooth (enabled, pairing mode, fixed
-    PIN). Forms use touch/number steppers plus the on-screen keyboard; every
-    save sends `set_config`/`set_owner` and the node usually restarts to apply
-    it (MeshThing shows a notice, drops/reconnects and re-syncs the config).
+    Position, Power, node Display, Bluetooth (enabled, pairing mode, fixed
+    PIN), **Network** (WiFi/Ethernet, credentials, NTP, DHCP/static IPv4,
+    rsyslog, IPv6, network protocols), **Security** (managed mode, packet
+    signature policy, serial console, debug log API, admin channel), and
+    **Modules** (MQTT, Telemetry, Store & Forward, Range Test, Canned Messages,
+    Neighbor Info, Detection Sensor, Pax Counter). Forms use touch/number
+    steppers plus the on-screen keyboard; every save sends
+    `set_config`/`set_owner`/`set_module_config` and the node usually restarts
+    to apply it (MeshThing shows a notice, drops/reconnects and re-syncs the
+    config). A two-tap-confirmed **Node actions** card sends one-shot admin
+    commands: reboot, shutdown, reset config, reset node DB, or factory reset
+    the node (the last also clears its BLE pairing).
   - **Channels** — manage the node's channel table over admin messages: edit
     channel name, choose a key (keep current, generate a new random 256-bit
     key, default public key, no encryption, or enter custom base64), toggle
     MQTT uplink/downlink, add secondary channels (up to 8 slots) and delete
     secondary channels (primary cannot be deleted). Custom keys are shown so
-    they can be shared with other nodes on that channel. Network/security/
-    module-config editing is not included yet.
+    they can be shared with other nodes on that channel. **Share QR** builds a
+    Meshtastic-standard `meshtastic.org/e/#…` share URL/ChannelSet (enabled
+    channels plus current LoRa config), shows it as text, and renders a QR PNG
+    on-device for scanning with the Meshtastic app.
 - **Resilience** — startup auto-connect from `--addr`/state file (can be
   disabled in Settings), reconnect (5 s), config handshake retries, 30 s
   heartbeat, link-loss detection, and a serialized BLE drain loop.
@@ -511,7 +553,11 @@ The daemon exposes a small localhost API used by the kiosk UI:
 | `GET/POST /api/node-settings` | Meshtastic node settings form schema (including channels); POST `{section, values}` sends admin config |
 | `POST /api/node-channels` | `{action:"add|save|delete", …}` — channel name/key/MQTT management over `set_channel` |
 | `POST /api/node/tool` | `{"node_num":…,"action":"position|device|environment|air|traceroute"}` — request node data |
-| `POST /api/maintenance` | `{"action":"clear_history|forget_node|restart_bluetooth|factory_reset|reboot"}` |
+| `POST /api/node/action` | `{"action":"reboot|shutdown|reset_config|reset_nodedb|factory_reset"}` — node admin action |
+| `POST /api/resend` | `{"id":…}` — retry a failed/no-ack outgoing message |
+| `POST /api/waypoint` | `{"name":…,"description":…,"latitude":…,"longitude":…}` — broadcast a waypoint |
+| `GET /api/channel-share` | Meshtastic channel-share URL, channel names, and QR PNG (`qr_png_base64`) |
+| `POST /api/maintenance` | `{"action":"clear_history|clear_thread|forget_node|restart_bluetooth|factory_reset|reboot","thread":"ch:0|dm:…"}` |
 
 It listens on `127.0.0.1` by default; do not expose it to untrusted networks
 (it has no authentication, by design for a device-local kiosk).
@@ -716,9 +762,19 @@ Covered:
   environment/air-quality telemetry updates, and channel add/save/delete
   admin (`set_channel`) validation.
 - `internal/server` also covers `/api/settings` (GET/POST) and
-  `/api/maintenance` (clear_history, forget_node, reboot, factory reset,
-  restart Bluetooth) plus preferences/node-settings/node-tool/channel
-  endpoints.
+  `/api/maintenance` (clear_history, clear_thread, forget_node, reboot,
+  factory reset, restart Bluetooth) plus preferences/node-settings/node-tool/
+  node-action/channel/resend/waypoint/channel-share endpoints.
+- `internal/mesh` also covers incoming Neighbor Info and Waypoint packets,
+  waypoint broadcast, clear-thread/clear-DM and resend, channel-share
+  ChannelSet encoding, node reboot/shutdown/reset actions, and the Network,
+  Security, and ModuleConfig admin schema/update paths. `internal/app` covers
+  favorites/ignored/muted preferences, wake modes, quiet hours, quick replies,
+  and legacy `wake_on_message` migration. Headless-Chromium checks cover
+  favorites/ignore/mute, unread filter, message search and jump, thread menu,
+  per-thread drafts, resend, quick replies, telemetry sparklines, neighbor
+  info/topology, waypoints (view/drop/send/distance), channel share QR, wake
+  modes/quiet hours/lock-preview, and node action confirmation.
 - UI is also checked against headless Chromium for custom picker controls
   (clock/timezone/knob/text size), node roster sort/filter modes (heard window,
   direct-only, hide MQTT, persistence), offline node map (auto-fit, deep zoom

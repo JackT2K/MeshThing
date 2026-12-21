@@ -47,6 +47,16 @@
     msgMenuCloseBtn: $('msgMenuCloseBtn'),
     replyBar: $('replyBar'), replyBarRef: $('replyBarRef'), replyCancelBtn: $('replyCancelBtn'),
     kbReply: $('kbReply'), kbReplyText: $('kbReplyText'), kbReplyCancelBtn: $('kbReplyCancelBtn'),
+    composerQuickBtn: $('composerQuickBtn'), nodesTopologyBtn: $('nodesTopologyBtn'),
+    mapWaypointBtn: $('mapWaypointBtn'), msgMenuResendBtn: $('msgMenuResendBtn'),
+    prefWakeMode: $('prefWakeMode'), prefWakeKeepLocked: $('prefWakeKeepLocked'),
+    prefQuietHours: $('prefQuietHours'), prefQuietStart: $('prefQuietStart'), prefQuietEnd: $('prefQuietEnd'),
+    prefQuickRepliesBtn: $('prefQuickRepliesBtn'), prefQuickRepliesLabel: $('prefQuickRepliesLabel'),
+    lockBanner: $('lockBanner'), lockBannerText: $('lockBannerText'),
+    quickRepliesModal: $('quickRepliesModal'), topologyModal: $('topologyModal'),
+    waypointModal: $('waypointModal'), channelShareModal: $('channelShareModal'),
+    searchOverlay: $('searchOverlay'), searchInput: $('searchInput'),
+    searchSummary: $('searchSummary'), searchResults: $('searchResults'), searchCloseBtn: $('searchCloseBtn'),
   };
 
   const DEFAULT_PREFS = {
@@ -66,6 +76,15 @@
     nodes_heard_secs: 0,
     nodes_direct_only: false,
     nodes_hide_mqtt: false,
+    favorite_nodes: [],
+    ignored_nodes: [],
+    muted_channels: [],
+    wake_mode: 'all',
+    wake_keep_locked: false,
+    quiet_hours_enabled: false,
+    quiet_start_min: 22 * 60,
+    quiet_end_min: 7 * 60,
+    canned_messages: ['On my way', 'Copy that', 'At camp', 'Standing by', 'Need help'],
   };
 
   let nodesCache = null;
@@ -117,6 +136,22 @@
     unread: {},
     nodeDetail: null,
     nodeDetailReturnTab: null,
+    unreadOnly: false,
+    searchOpen: false,
+    searchQuery: '',
+    searchHighlightId: null,
+    drafts: {},
+    telemetry: { nodes: {} },
+    telemetrySaveTimer: null,
+    topologyOpen: false,
+    waypointModal: null,
+    waypointDrop: false,
+    waypointDraft: null,
+    channelShare: null,
+    quickRepliesOpen: false,
+    nodeActionConfirm: '',
+    nodeActionTimer: null,
+    nodeActionBusy: false,
     channelModal: null,
     nodesFilterOpen: false,
     mapOpen: false,
@@ -127,6 +162,9 @@
     idle: false,
     asleep: false,
     buttonSleep: false,
+    lockedUnread: 0,
+    lockPreviewText: '',
+    previewTimer: null,
     idleTimer: null,
     sleepTimer: null,
     nodeSettings: null,
@@ -245,6 +283,159 @@
     if (n && n.short_name) return n.short_name;
     return hexNum(num).slice(-4).toUpperCase();
   };
+
+  /* ---------------- local favorites, alerts, drafts, geo ---------------- */
+
+  function prefNumberSet(key) {
+    const arr = (ui.prefs && ui.prefs[key]) || [];
+    const out = new Set();
+    for (let i = 0; i < arr.length; i++) out.add(Number(arr[i]));
+    return out;
+  }
+
+  function isFavoriteNode(num) { return prefNumberSet('favorite_nodes').has(Number(num)); }
+  function isIgnoredNode(num) { return prefNumberSet('ignored_nodes').has(Number(num)); }
+  function isMutedChannel(index) { return prefNumberSet('muted_channels').has(Number(index)); }
+
+  function togglePrefList(key, value) {
+    const arr = ((ui.prefs && ui.prefs[key]) || []).map(Number).filter((v) => Number.isFinite(v) && v >= 0);
+    const v = Number(value);
+    if (!Number.isFinite(v) || (key !== 'muted_channels' && v <= 0)) return;
+    const idx = arr.indexOf(v);
+    if (idx >= 0) arr.splice(idx, 1);
+    else arr.push(v);
+    const patch = {};
+    patch[key] = arr;
+    return savePrefs(patch);
+  }
+
+  function messageThreadKey(m) {
+    if (!m) return '';
+    if (m.direct) return `dm:${m.mine ? m.to : m.from}`;
+    return `ch:${m.channel}`;
+  }
+
+  function isSilentMessage(m) {
+    if (!m) return true;
+    if (isIgnoredNode(m.from)) return true;
+    if (!m.direct && isMutedChannel(m.channel)) return true;
+    return false;
+  }
+
+  function nowLocalMinutes() {
+    const d = new Date(Date.now() + utcOffsetMs());
+    return d.getUTCHours() * 60 + d.getUTCMinutes();
+  }
+
+  function inQuietHours() {
+    const p = ui.prefs || {};
+    if (!p.quiet_hours_enabled) return false;
+    const start = Number(p.quiet_start_min);
+    const end = Number(p.quiet_end_min);
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start === end) return false;
+    const cur = nowLocalMinutes();
+    if (start < end) return cur >= start && cur < end;
+    return cur >= start || cur < end;
+  }
+
+  function wakeMode() {
+    const p = ui.prefs || {};
+    if (p.wake_mode) return p.wake_mode;
+    return p.wake_on_message === false ? 'none' : 'all';
+  }
+
+  function shouldWakeForMessage(m) {
+    if (!m || isSilentMessage(m) || inQuietHours()) return false;
+    const mode = wakeMode();
+    if (mode === 'none') return false;
+    if (mode === 'direct_favorites') return !!m.direct || isFavoriteNode(m.from);
+    return true;
+  }
+
+  function saveDrafts() {
+    try { localStorage.setItem('meshthing.drafts.v1', JSON.stringify(ui.drafts || {})); } catch (e) { /* ignore */ }
+  }
+
+  function loadDrafts() {
+    let out = {};
+    try {
+      const raw = localStorage.getItem('meshthing.drafts.v1');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) out = parsed;
+      }
+    } catch (e) { out = {}; }
+    ui.drafts = out;
+  }
+
+  function saveActiveDraft() {
+    if (!ui.thread) return;
+    const key = ui.thread;
+    const text = ui.composerDraft || '';
+    if (text) ui.drafts[key] = text;
+    else delete ui.drafts[key];
+    saveDrafts();
+  }
+
+  function loadThreadDraft(key) {
+    ui.composerDraft = (key && ui.drafts && ui.drafts[key]) || '';
+    if (els.composerInput) els.composerInput.value = ui.composerDraft;
+  }
+
+  function setActiveThread(key) {
+    if (!key) return;
+    if (ui.thread && ui.thread !== key) saveActiveDraft();
+    const changed = ui.thread !== key;
+    ui.thread = key;
+    if (ui.unread[key]) delete ui.unread[key];
+    if (changed) loadThreadDraft(key);
+    ui.stickBottom = true;
+  }
+
+  function nodeCoords(n) {
+    if (!n || !nodeHasPosition(n)) return null;
+    return { lat: Number(n.latitude), lon: Number(n.longitude) };
+  }
+
+  function haversineKm(a, b) {
+    if (!a || !b) return null;
+    const R = 6371.0088;
+    const toRad = (d) => d * Math.PI / 180;
+    const dLat = toRad(b.lat - a.lat);
+    const dLon = toRad(b.lon - a.lon);
+    const p1 = toRad(a.lat), p2 = toRad(b.lat);
+    const h = Math.sin(dLat / 2) ** 2 + Math.cos(p1) * Math.cos(p2) * Math.sin(dLon / 2) ** 2;
+    return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
+  }
+
+  function bearingDeg(a, b) {
+    if (!a || !b) return null;
+    const toRad = (d) => d * Math.PI / 180;
+    const y = Math.sin(toRad(b.lon - a.lon)) * Math.cos(toRad(b.lat));
+    const x = Math.cos(toRad(a.lat)) * Math.sin(toRad(b.lat)) -
+      Math.sin(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.cos(toRad(b.lon - a.lon));
+    return (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
+  }
+
+  function compassLabel(deg) {
+    const dirs = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+    return dirs[Math.round(((deg % 360) + 360) % 360 / 45) % 8];
+  }
+
+  function fmtDistance(km) {
+    if (km === null || km === undefined || !Number.isFinite(km)) return '';
+    if (km < 1) return `${Math.round(km * 1000)} m`;
+    if (km < 100) return `${km.toFixed(2)} km`;
+    return `${km.toFixed(1)} km`;
+  }
+
+  function distanceBearingText(from, to) {
+    if (!from || !to) return '';
+    const km = haversineKm(from, to);
+    const brg = bearingDeg(from, to);
+    if (km === null || brg === null) return '';
+    return `${fmtDistance(km)} ${compassLabel(brg)} (${Math.round(brg)}°)`;
+  }
 
   const canSend = () => state && state.link === 'ready';
 
@@ -480,6 +671,8 @@
 
   function compareNodes(a, b) {
     if (!!a.is_self !== !!b.is_self) return a.is_self ? -1 : 1;
+    const af = isFavoriteNode(a.num), bf = isFavoriteNode(b.num);
+    if (af !== bf) return af ? -1 : 1;
     const mode = (ui.prefs && ui.prefs.nodes_sort) || 'recent';
     if (mode === 'name') {
       const c = compareNodeNames(a, b);
@@ -688,19 +881,34 @@
   }
 
   function renderThreads(threads) {
-    let html = '<div class="list-head">THREADS</div>';
-    html += threads.map((t, i) => {
-      const unread = Number(ui.unread[t.key]) || 0;
-      return `
-      <div class="thread ${t.key === ui.thread ? 'sel' : ''}" data-thread-idx="${i}">
-        <div class="thread-top">
-          <span class="thread-title">${t.kind === 'channel' ? '#' : '@'} ${esc(t.title)}</span>
-          ${unread ? `<span class="thread-badge">${unread > 99 ? '99+' : unread}</span>` : ''}
-          <span class="thread-time">${t.last ? esc(fmtTime(t.last.time)) : ''}</span>
-        </div>
-        <div class="thread-prev">${emojiHTML(threadPreview(t))}</div>
-      </div>`;
-    }).join('');
+    let html = `<div class="list-head threads-head-row"><span>THREADS${ui.unreadOnly ? ' · UNREAD' : ''}</span>` +
+      `<span class="threads-head-actions">` +
+      `<button class="mini-btn${ui.unreadOnly ? ' on' : ''}" id="threadUnreadBtn" type="button" title="Show unread threads only">Unread</button>` +
+      `<button class="mini-btn" id="threadSearchBtn" type="button" title="Search messages">Search</button>` +
+      `</span></div>`;
+    const entries = threads.map((t, i) => ({ t, i })).filter(({ t }) =>
+      !ui.unreadOnly || t.key === ui.thread || (Number(ui.unread[t.key]) || 0) > 0);
+    if (!entries.length) {
+      html += '<div class="thread-empty">No unread conversations.<br>Tap Unread again to show all.</div>';
+    } else {
+      html += entries.map(({ t, i }) => {
+        const unread = Number(ui.unread[t.key]) || 0;
+        const ignoredThread = t.kind === 'dm' && isIgnoredNode(t.peer);
+        const mutedThread = t.kind === 'channel' && isMutedChannel(t.index);
+        const silent = ignoredThread || mutedThread;
+        const tag = silent ? `<span class="thread-muted-tag">${ignoredThread ? 'ignored' : 'muted'}</span>` : '';
+        return `
+        <div class="thread${t.key === ui.thread ? ' sel' : ''}${silent ? ' muted' : ''}" data-thread-idx="${i}">
+          <div class="thread-top">
+            <span class="thread-title">${t.kind === 'channel' ? '#' : '@'} ${esc(t.title)}</span>
+            ${tag}
+            ${unread ? `<span class="thread-badge">${unread > 99 ? '99+' : unread}</span>` : ''}
+            <span class="thread-time">${t.last ? esc(fmtTime(t.last.time)) : ''}</span>
+          </div>
+          <div class="thread-prev">${emojiHTML(threadPreview(t))}</div>
+        </div>`;
+      }).join('');
+    }
     els.threads.innerHTML = html;
     const sel = els.threads.querySelector('.thread.sel');
     if (sel) sel.scrollIntoView({ block: 'nearest' });
@@ -750,15 +958,16 @@
       ui.lastThreadKey = thread.key;
       ui.stickBottom = true;
     }
+    const moreBtn = `<button class="mini-btn thread-more-btn" id="threadMenuBtn" type="button" aria-label="Thread actions" title="Thread actions">⋯</button>`;
     if (thread.kind === 'channel') {
       els.threadHead.innerHTML = `<span class="hash">#</span><span>${esc(thread.title)}</span>` +
-        `<span class="sub">channel ${thread.index}${thread.index === 0 ? ' · primary' : ''}</span>` +
-        `<span class="head-hint">${state.link === 'ready' ? 'select / tap to type' : ''}</span>`;
+        `<span class="sub">channel ${thread.index}${thread.index === 0 ? ' · primary' : ''}${isMutedChannel(thread.index) ? ' · muted' : ''}</span>` +
+        `<span class="head-hint">${state.link === 'ready' ? 'select / tap to type' : ''}</span>` + moreBtn;
     } else {
       const n = nodeByNum(thread.peer);
       els.threadHead.innerHTML = `<span class="hash">@</span><span>${esc(thread.title)}</span>` +
-        `<span class="sub">direct · ${esc((n && n.user_id) || `!${hexNum(thread.peer)}`)}</span>` +
-        `<span class="head-hint">${state.link === 'ready' ? 'direct message' : ''}</span>`;
+        `<span class="sub">direct · ${esc((n && n.user_id) || `!${hexNum(thread.peer)}`)}${isIgnoredNode(thread.peer) ? ' · ignored' : ''}</span>` +
+        `<span class="head-hint">${state.link === 'ready' ? 'direct message' : ''}</span>` + moreBtn;
     }
 
     const all = messagesForThread(thread);
@@ -853,10 +1062,10 @@
     return `<div class="node ${i === ui.nodeIdx ? 'sel' : ''}" data-node-idx="${i}">
       <div class="avatar" style="${avatarStyle}">${esc(n.short_name || '??')}</div>
       <div class="node-main">
-        <div><span class="node-name">${esc(n.long_name || `!${hexNum(n.num)}`)}</span><span class="node-id">${esc(n.user_id || `!${hexNum(n.num)}`)}${n.is_self ? ' · this node' : ''}</span></div>
+        <div>${isFavoriteNode(n.num) ? '<span class="fav-star" title="Favorite">★</span>' : ''}<span class="node-name">${esc(n.long_name || `!${hexNum(n.num)}`)}</span><span class="node-id">${esc(n.user_id || `!${hexNum(n.num)}`)}${n.is_self ? ' · this node' : ''}</span></div>
         <div class="node-meta">${meta.join('<span class="dot-sep">·</span>')}</div>
       </div>
-      <div class="node-side">${n.is_self ? '<span class="tag self">YOU</span>' : '<span class="dm-hint">Details ›</span>'}</div>
+      <div class="node-side">${n.is_self ? '<span class="tag self">YOU</span>' : (isIgnoredNode(n.num) ? '<span class="tag ignored">IGNORED</span>' : '<span class="dm-hint">Details ›</span>')}</div>
     </div>`;
   }
 
@@ -1522,17 +1731,64 @@
       }
     }
 
+    // Waypoint markers (diamonds) drawn above node labels.
+    ui.mapWpHits = [];
+    const wps = activeWaypoints();
+    const wpMarkers = [];
+    for (let i = 0; i < wps.length; i++) {
+      const wp = wps[i];
+      const p = mapProject(Number(wp.latitude), Number(wp.longitude));
+      for (const shift of [-2, 0, 2]) {
+        const sx = cw / 2 + (p.wx + shift - cam.cx) * scale;
+        const sy = ch / 2 + (p.wy - cam.cy) * scale;
+        if (sx < -14 || sx > cw + 14 || sy < -14 || sy > ch + 14) continue;
+        ctx.save();
+        ctx.translate(sx, sy);
+        ctx.rotate(Math.PI / 4);
+        const sz = 4.2;
+        ctx.fillStyle = '#ffd166';
+        ctx.strokeStyle = 'rgba(5,10,8,0.92)';
+        ctx.lineWidth = 2;
+        ctx.fillRect(-sz, -sz, sz * 2, sz * 2);
+        ctx.strokeRect(-sz, -sz, sz * 2, sz * 2);
+        ctx.restore();
+        ui.mapWpHits.push({ x: sx, y: sy, wp });
+        wpMarkers.push({ x: sx, y: sy, label: wp.name || 'Waypoint' });
+      }
+    }
+    if (wpMarkers.length) {
+      ctx.font = '700 10px "DejaVu Sans", sans-serif';
+      ctx.textBaseline = 'middle';
+      for (let i = 0; i < wpMarkers.length; i++) {
+        const mk = wpMarkers[i];
+        const tw = ctx.measureText(mk.label).width;
+        let tx = mk.x + 9;
+        if (tx + tw > cw - 4) tx = mk.x - 9 - tw;
+        if (tx < 4) tx = 4;
+        const ty = clamp(mk.y, 10, ch - 8);
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(4,10,8,0.88)';
+        ctx.strokeText(mk.label, tx, ty);
+        ctx.fillStyle = '#ffe9a8';
+        ctx.fillText(mk.label, tx, ty);
+      }
+    }
+
+    if (els.mapWaypointBtn) els.mapWaypointBtn.classList.toggle('active', !!ui.waypointDrop);
     if (els.mapTitle) {
-      els.mapTitle.textContent = located.length ? `NODE MAP · ${located.length} LOCATED` : 'NODE MAP';
+      const suffix = wps.length ? ` · ${wps.length} WP` : '';
+      els.mapTitle.textContent = (located.length ? `NODE MAP · ${located.length} LOCATED` : 'NODE MAP') + suffix;
     }
     if (els.mapFoot) {
       const hidden = Math.max(0, totalLocated - located.length);
+      const wpNote = wps.length ? ` · ${wps.length} waypoint${wps.length === 1 ? '' : 's'}` : '';
+      const dropNote = ui.waypointDrop ? ' · tap map to place waypoint' : '';
       if (located.length) {
-        els.mapFoot.textContent = `${located.length} located${hidden ? ` · ${hidden} hidden by filters` : ''} · tap marker for details · wheel/knob zooms · drag pans`;
+        els.mapFoot.textContent = `${located.length} located${hidden ? ` · ${hidden} hidden by filters` : ''}${wpNote} · tap marker for details · wheel/knob zooms · drag pans${dropNote}`;
       } else if (totalLocated) {
-        els.mapFoot.textContent = 'No located nodes match the active filters.';
+        els.mapFoot.textContent = `No located nodes match the active filters.${wpNote}${dropNote}`;
       } else {
-        els.mapFoot.textContent = 'No nodes with position reported yet — drag to pan the world map.';
+        els.mapFoot.textContent = `No nodes with position reported yet — drag to pan the world map.${wpNote}${dropNote}`;
       }
     }
   }
@@ -1598,10 +1854,155 @@
 
   function closeMap() {
     ui.mapOpen = false;
+    ui.waypointDrop = false;
     mapDrag = null;
     if (mapDetailTimer) { clearTimeout(mapDetailTimer); mapDetailTimer = 0; }
     mapDetailSuppressed = false;
     render();
+  }
+
+  /* ---------------- waypoints & map helpers ---------------- */
+
+  function activeWaypoints() {
+    const now = Math.floor(Date.now() / 1000);
+    return ((state && state.waypoints) || []).filter((w) => {
+      if (!w || !Number.isFinite(Number(w.latitude)) || !Number.isFinite(Number(w.longitude))) return false;
+      if (Number(w.expire) > 0 && Number(w.expire) < now) return false;
+      return true;
+    });
+  }
+
+  function waypointIconText(wp) {
+    const code = Number(wp && wp.icon) || 0x1F4CD;
+    try { return String.fromCodePoint(code); } catch (e) { return '📍'; }
+  }
+
+  function mapScreenToLatLon(px, py) {
+    if (!ui.mapCam) return null;
+    const cw = els.mapCanvas.clientWidth || 1;
+    const ch = els.mapCanvas.clientHeight || 1;
+    const scale = Math.min(cw / 2, ch) * ui.mapCam.zoom;
+    const wx = ui.mapCam.cx + (px - cw / 2) / scale;
+    const wy = ui.mapCam.cy + (py - ch / 2) / scale;
+    let lon = wx * 360 - 180;
+    lon = ((lon + 180) % 360 + 360) % 360 - 180;
+    const lat = clamp(90 - wy * 180, -90, 90);
+    return { lat: Math.round(lat * 1e5) / 1e5, lon: Math.round(lon * 1e5) / 1e5 };
+  }
+
+  function pickMapWaypoint(px, py, maxDist) {
+    const hits = ui.mapWpHits || [];
+    let best = null, bestD = (maxDist || 18) * (maxDist || 18);
+    for (let i = 0; i < hits.length; i++) {
+      const dx = hits[i].x - px, dy = hits[i].y - py;
+      const d = dx * dx + dy * dy;
+      if (d <= bestD) { bestD = d; best = hits[i].wp; }
+    }
+    return best;
+  }
+
+  function openWaypointView(wp) {
+    if (!wp) return;
+    if (ui.kb) closeKeyboard(true);
+    ui.waypointModal = { mode: 'view', wp };
+    renderWaypointModal();
+  }
+
+  function openWaypointComposer(lat, lon) {
+    if (ui.kb) closeKeyboard(true);
+    ui.waypointModal = { mode: 'new', lat, lon, name: 'Waypoint', description: '', busy: false, error: '' };
+    renderWaypointModal();
+  }
+
+  function closeWaypointModal() {
+    if (!ui.waypointModal) return;
+    if (ui.kb && ui.kb.target === 'field' && !ui.kb.el) closeKeyboard(false);
+    ui.waypointModal = null;
+    if (els.waypointModal) {
+      els.waypointModal.classList.add('hidden');
+      els.waypointModal.innerHTML = '';
+    }
+  }
+
+  function renderWaypointModal() {
+    if (!els.waypointModal) return;
+    const m = ui.waypointModal;
+    if (!m) {
+      els.waypointModal.classList.add('hidden');
+      els.waypointModal.innerHTML = '';
+      return;
+    }
+    let inner = '';
+    if (m.mode === 'view') {
+      const wp = m.wp;
+      const selfN = selfNode();
+      const from = nodeCoords(selfN), to = { lat: Number(wp.latitude), lon: Number(wp.longitude) };
+      const rel = distanceBearingText(from, to);
+      const expire = Number(wp.expire) > 0 ? `Expires ${fmtTime(wp.expire)}` : 'No expiry';
+      inner = `<div class="modal-head">
+          <h3>Waypoint</h3>
+          <button class="btn" id="waypointCloseBtn" type="button">Close</button>
+        </div>
+        <div class="setting-title"><span class="emoji-glyph">${esc(waypointIconText(wp))}</span> ${esc(wp.name || 'Waypoint')}</div>
+        ${wp.description ? `<div class="waypoint-desc">${esc(wp.description)}</div>` : ''}
+        <div class="waypoint-coords">${Number(wp.latitude).toFixed(5)}, ${Number(wp.longitude).toFixed(5)}${rel ? ` · ${esc(rel)} from Car Thing` : ''}</div>
+        <div class="hint">Shared by ${esc(wp.from ? nodeLabel(wp.from) : 'mesh node')} · ${esc(wp.time ? fmtTime(wp.time) : '')}${wp.time ? ` · ${esc(relTime(wp.time))}` : ''} · ${esc(expire)}</div>`;
+    } else {
+      const busy = !!m.busy;
+      inner = `<div class="modal-head">
+          <h3>Drop waypoint</h3>
+          <button class="btn" id="waypointCancelBtn" type="button"${busy ? ' disabled' : ''}>Cancel</button>
+        </div>
+        <div class="setting-sub section-help">Broadcast this location to the mesh as a shared waypoint.</div>
+        <div class="waypoint-coords">${Number(m.lat).toFixed(5)}, ${Number(m.lon).toFixed(5)}</div>
+        <div class="setting-row">
+          <div class="node-field-label"><div class="setting-title">Name</div><div class="setting-sub">Up to 30 characters</div></div>
+          <input class="text-input node-input waypoint-input" id="waypointNameInput" type="text" readonly value="${esc(m.name || '')}">
+        </div>
+        <div class="setting-row">
+          <div class="node-field-label"><div class="setting-title">Description</div><div class="setting-sub">Optional, up to 100 characters</div></div>
+          <input class="text-input node-input waypoint-input" id="waypointDescInput" type="text" readonly value="${esc(m.description || '')}">
+        </div>
+        <div class="btn-row modal-actions">
+          <button class="btn primary" id="waypointSendBtn" type="button"${busy ? ' disabled' : ''}>${busy ? 'Sending…' : 'Send waypoint'}</button>
+        </div>
+        <div class="hint${m.error ? ' error' : ''}" id="waypointError">${esc(m.error || 'The waypoint is broadcast on the primary channel; nearby mesh nodes can see it on their maps.')}</div>`;
+    }
+    els.waypointModal.classList.remove('hidden');
+    els.waypointModal.innerHTML = `<div class="modal-card">${inner}</div>`;
+  }
+
+  async function sendWaypointModal() {
+    const m = ui.waypointModal;
+    if (!m || m.mode !== 'new' || m.busy) return;
+    m.busy = true;
+    m.error = '';
+    renderWaypointModal();
+    try {
+      await apiPost('/api/waypoint', {
+        name: String(m.name || '').trim() || 'Waypoint',
+        description: String(m.description || '').trim(),
+        latitude: Number(m.lat),
+        longitude: Number(m.lon),
+      });
+      ui.waypointModal = null;
+      renderWaypointModal();
+      toast('Waypoint sent');
+      fetch('/api/state').then((r) => (r.ok ? r.json() : null)).then((st) => { if (st) applyState(st); }).catch(() => {});
+    } catch (e) {
+      const cur = ui.waypointModal || m;
+      cur.busy = false;
+      cur.error = e.message || 'Could not send waypoint';
+      ui.waypointModal = cur;
+      renderWaypointModal();
+      toast(cur.error, 4000);
+    }
+  }
+
+  function toggleWaypointDrop() {
+    ui.waypointDrop = !ui.waypointDrop;
+    if (ui.waypointDrop) toast('Tap the map to place a waypoint', 2500);
+    if (ui.mapOpen) renderMap();
   }
 
   /* ---------------- node detail & tools ---------------- */
@@ -1656,6 +2057,118 @@
     return html;
   }
 
+
+  /* ---------------- telemetry history, neighbors, lock helpers ---------------- */
+
+  const TELEMETRY_KEY = 'meshthing.telemetry.v1';
+  const TELEMETRY_METRICS = [
+    { key: 'battery', label: 'Battery', unit: '%', digits: 0, get: (n) => (typeof n.battery === 'number' && n.battery >= 0 && n.battery <= 100 ? n.battery : null) },
+    { key: 'voltage', label: 'Voltage', unit: 'V', digits: 2, get: (n) => (n.voltage ? Number(n.voltage) : null) },
+    { key: 'snr', label: 'SNR', unit: 'dB', digits: 1, get: (n) => (n.snr ? Number(n.snr) : null) },
+    { key: 'temp', label: 'Temperature', unit: '°C', digits: 1, get: (n) => (n.env_temperature !== undefined && n.env_temperature !== null ? Number(n.env_temperature) : null) },
+    { key: 'humidity', label: 'Humidity', unit: '%', digits: 1, get: (n) => (n.env_humidity !== undefined && n.env_humidity !== null ? Number(n.env_humidity) : null) },
+    { key: 'pressure', label: 'Pressure', unit: 'hPa', digits: 1, get: (n) => (n.env_pressure !== undefined && n.env_pressure !== null ? Number(n.env_pressure) : null) },
+    { key: 'air', label: 'PM2.5', unit: 'µg/m³', digits: 0, get: (n) => (n.air_pm25 !== undefined && n.air_pm25 !== null ? Number(n.air_pm25) : null) },
+    { key: 'iaq', label: 'IAQ', unit: '', digits: 0, get: (n) => (n.env_iaq !== undefined && n.env_iaq !== null ? Number(n.env_iaq) : null) },
+  ];
+
+  function loadTelemetryHistory() {
+    let out = { nodes: {} };
+    try {
+      const raw = localStorage.getItem(TELEMETRY_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && parsed.nodes && typeof parsed.nodes === 'object' && !Array.isArray(parsed.nodes)) out = parsed;
+      }
+    } catch (e) { out = { nodes: {} }; }
+    return out;
+  }
+
+  function saveTelemetryHistory() {
+    try { localStorage.setItem(TELEMETRY_KEY, JSON.stringify(ui.telemetry || { nodes: {} })); } catch (e) { /* ignore quota errors */ }
+  }
+
+  function sampleTelemetry() {
+    if (!state || !Array.isArray(state.nodes) || !state.nodes.length) return;
+    if (!ui.telemetry || !ui.telemetry.nodes) ui.telemetry = { nodes: {} };
+    const now = Math.floor(Date.now() / 1000);
+    const store = ui.telemetry.nodes;
+    let dirty = false;
+    for (let ni = 0; ni < state.nodes.length; ni++) {
+      const n = state.nodes[ni];
+      if (!n || !n.num) continue;
+      let rec = store[n.num];
+      if (!rec) { rec = {}; store[n.num] = rec; }
+      for (let mi = 0; mi < TELEMETRY_METRICS.length; mi++) {
+        const metric = TELEMETRY_METRICS[mi];
+        const val = metric.get(n);
+        if (val === null || val === undefined || !Number.isFinite(val)) continue;
+        let arr = rec[metric.key];
+        if (!Array.isArray(arr)) arr = rec[metric.key] = [];
+        const last = arr[arr.length - 1];
+        if (!Array.isArray(last) || now - Number(last[0]) >= 20 || (Number(last[1]) !== val && now - Number(last[0]) >= 2)) {
+          arr.push([now, Math.round(val * 1000) / 1000]);
+          if (arr.length > 48) arr.shift();
+          dirty = true;
+        }
+      }
+    }
+    if (dirty) saveTelemetryHistory();
+  }
+
+  function sparklineSVG(values) {
+    if (!values.length) return '';
+    const w = 200, h = 26, pad = 4;
+    let min = values[0], max = values[0];
+    for (let i = 1; i < values.length; i++) { if (values[i] < min) min = values[i]; if (values[i] > max) max = values[i]; }
+    const span = max - min || 1;
+    const xAt = (i) => values.length === 1 ? w / 2 : pad + i * (w - pad * 2) / (values.length - 1);
+    const yAt = (v) => h - pad - (v - min) / span * (h - pad * 2);
+    const pts = values.map((v, i) => `${xAt(i).toFixed(1)},${yAt(v).toFixed(1)}`).join(' ');
+    const endpoint = `<circle cx="${xAt(values.length - 1).toFixed(1)}" cy="${yAt(values[values.length - 1]).toFixed(1)}" r="2.2" fill="var(--accent)" />`;
+    if (values.length === 1) return `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true">${endpoint}</svg>`;
+    return `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true"><polyline points="${pts}" fill="none" stroke="var(--accent)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke" />${endpoint}</svg>`;
+  }
+
+  function telemetryTrendsHTML(n) {
+    const rec = (ui.telemetry && ui.telemetry.nodes && ui.telemetry.nodes[n.num]) || {};
+    const rows = [];
+    for (let i = 0; i < TELEMETRY_METRICS.length; i++) {
+      const metric = TELEMETRY_METRICS[i];
+      const raw = rec[metric.key];
+      if (!Array.isArray(raw) || !raw.length) continue;
+      const vals = raw.map((p) => Number(Array.isArray(p) ? p[1] : p)).filter((v) => Number.isFinite(v));
+      if (!vals.length) continue;
+      const latest = vals[vals.length - 1];
+      const min = Math.min.apply(null, vals), max = Math.max.apply(null, vals);
+      const fmt = (v) => `${Number(v).toFixed(metric.digits)}${metric.unit ? ` ${metric.unit}` : ''}`;
+      rows.push(`<div class="trend-row"><span class="trend-label">${esc(metric.label)}</span>` +
+        `<span class="trend-spark">${sparklineSVG(vals)}</span>` +
+        `<span class="trend-value">${esc(fmt(latest))}</span>` +
+        `<span class="trend-range">${esc(fmt(min))} – ${esc(fmt(max))}</span></div>`);
+    }
+    if (!rows.length) return '';
+    return `<div class="node-detail-section telemetry-trends"><h4>Telemetry trends</h4><div class="trends-list">${rows.join('')}</div></div>`;
+  }
+
+  function neighborsHTML(n) {
+    if (!n) return '';
+    const list = Array.isArray(n.neighbors) ? n.neighbors.slice() : [];
+    if (!list.length && !n.neighbor_time) return '';
+    list.sort((a, b) => Number(b.snr) - Number(a.snr));
+    const updated = n.neighbor_time
+      ? `<div class="kv"><span class="k">Updated</span><span class="v">${esc(fmtTime(n.neighbor_time))} · ${esc(relTime(n.neighbor_time))}</span></div>`
+      : '';
+    const rows = list.map((nb) => {
+      const known = nodeByNum(nb.node_id);
+      const label = known ? (known.long_name || known.short_name || nodeLabel(nb.node_id)) : `!${hexNum(nb.node_id)}`;
+      return `<button type="button" class="neighbor-row" data-node-num="${Number(nb.node_id)}">` +
+        `<span class="neighbor-name">${esc(label)}</span><span class="neighbor-snr">${esc(fmtSnr(Number(nb.snr)))}</span></button>`;
+    }).join('');
+    return `<div class="node-detail-section"><h4>Neighbors</h4>${updated}` +
+      `<div class="neighbor-list">${rows || '<div class="trend-empty">No neighbors reported.</div>'}</div></div>`;
+  }
+
   function renderNodeDetail() {
     const n = ui.nodeDetail ? nodeByNum(ui.nodeDetail) : null;
     if (!n) return;
@@ -1684,6 +2197,12 @@
       if (typeof n.altitude === 'number' && n.altitude) pos += ` · ${n.altitude} m`;
       add('Position', pos);
     }
+    if (!n.is_self) {
+      const selfN = selfNode();
+      const from = nodeCoords(selfN), to = nodeCoords(n);
+      const rel = distanceBearingText(from, to);
+      if (rel) add('From Car Thing', rel);
+    }
     if (n.telemetry_time) add('Telemetry updated', `${fmtTime(n.telemetry_time)} · ${relTime(n.telemetry_time)}`);
 
     const env = [];
@@ -1710,6 +2229,11 @@
         <button class="btn" data-node-action="back" type="button">Back</button>
       </div>`;
     if (!n.is_self) {
+      const fav = isFavoriteNode(n.num), ign = isIgnoredNode(n.num);
+      body += `<div class="btn-row node-flags-row">
+          <button class="btn${fav ? ' primary' : ''}" data-node-action="favorite" type="button">${fav ? '★ Favorite' : '☆ Favorite'}</button>
+          <button class="btn${ign ? ' danger' : ''}" data-node-action="ignore" type="button">${ign ? 'Unignore' : 'Ignore'}</button>
+        </div>`;
       body += `<div class="btn-row node-detail-actions">
           <button class="btn primary" data-node-action="message" type="button">Message</button>
           <button class="btn" data-node-action="position" type="button">Position</button>
@@ -1722,6 +2246,8 @@
     body += `<div class="node-detail-section"><h4>Node info</h4>${kvRowsHTML(rows)}</div>`;
     if (env.length) body += `<div class="node-detail-section"><h4>Environment telemetry</h4>${kvRowsHTML(env)}</div>`;
     if (air.length) body += `<div class="node-detail-section"><h4>Air quality</h4>${kvRowsHTML(air)}</div>`;
+    body += telemetryTrendsHTML(n);
+    body += neighborsHTML(n);
     body += tracerouteHTML(n);
     els.nodeDetail.innerHTML = `<div class="node-detail-card">${body}</div>`;
     els.nodeDetail.scrollTop = same ? prevScroll : 0;
@@ -1859,10 +2385,13 @@
     if (ui.tab === 'chats') {
       const threads = buildThreads();
       if (!ui.thread || !threads.some((t) => t.key === ui.thread)) {
-        ui.thread = threads[0] ? threads[0].key : 'ch:0';
+        const nextKey = threads[0] ? threads[0].key : 'ch:0';
+        if (ui.thread && ui.thread !== nextKey) saveActiveDraft();
+        ui.thread = nextKey;
+        loadThreadDraft(nextKey);
+        if (ui.unread[nextKey]) delete ui.unread[nextKey];
       }
       ui.threadIdx = Math.max(0, threads.findIndex((t) => t.key === ui.thread));
-      if (ui.unread[ui.thread]) delete ui.unread[ui.thread];
       updateChatsBadge();
       renderThreads(threads);
       renderThreadPane(threads);
@@ -1883,9 +2412,8 @@
     const t = threads[idx];
     if (!t) return;
     ui.threadIdx = idx;
-    ui.thread = t.key;
+    setActiveThread(t.key);
     if (ui.unread[t.key]) delete ui.unread[t.key];
-    ui.stickBottom = true;
     render();
   }
 
@@ -1898,12 +2426,164 @@
     ui.nodeDetailRendered = null;
     ui.extraDmPeers.add(num);
     ui.nodeDetailReturnTab = null;
-    ui.thread = `dm:${num}`;
+    setActiveThread(`dm:${num}`);
     if (ui.unread[ui.thread]) delete ui.unread[ui.thread];
     ui.stickBottom = true;
     stopSettingsPolling();
     ui.tab = 'chats';
     render();
+  }
+
+  async function clearThread(key) {
+    if (!key) return;
+    const msgs = (state && state.messages) || [];
+    state.messages = msgs.filter((m) => messageThreadKey(m) !== key);
+    delete ui.unread[key];
+    if (ui.drafts && ui.drafts[key]) { delete ui.drafts[key]; saveDrafts(); }
+    if (ui.replyTo && ui.replyTo.thread === key) ui.replyTo = null;
+    if (ui.thread === key) { ui.composerDraft = ''; els.composerInput.value = ''; updateComposerUI(); }
+    render();
+    try {
+      await apiPost('/api/maintenance', { action: 'clear_thread', thread: key });
+      toast('Conversation cleared');
+    } catch (e) {
+      toast(e.message || 'Could not clear conversation');
+      fetch('/api/state').then((r) => (r.ok ? r.json() : null)).then((st) => { if (st) applyState(st); }).catch(() => {});
+    }
+  }
+
+  function openThreadMenu() {
+    const thread = activeThread();
+    if (!thread) return;
+    const key = thread.key;
+    const hasUnread = (Number(ui.unread[key]) || 0) > 0;
+    const options = [
+      { value: hasUnread ? 'read' : 'unread', label: hasUnread ? 'Mark read' : 'Mark unread' },
+    ];
+    if (thread.kind === 'channel') {
+      options.push({ value: 'mute', label: isMutedChannel(thread.index) ? 'Unmute channel' : 'Mute channel' });
+    } else {
+      options.push({ value: 'ignore', label: isIgnoredNode(thread.peer) ? 'Unignore node' : 'Ignore node' });
+    }
+    options.push({ value: 'quick', label: 'Send quick reply' });
+    options.push({ value: 'clear', label: 'Clear conversation' });
+    openPicker('Conversation actions', options, '', (val) => {
+      if (val === 'unread') { ui.unread[key] = 1; ui.unreadOnly = false; render(); toast('Marked unread', 1600); }
+      else if (val === 'read') { delete ui.unread[key]; render(); }
+      else if (val === 'mute') { togglePrefList('muted_channels', thread.index); }
+      else if (val === 'ignore') { togglePrefList('ignored_nodes', thread.peer); }
+      else if (val === 'quick') { openQuickRepliesPicker(); }
+      else if (val === 'clear') {
+        openPicker('Clear conversation?', [
+          { value: 'cancel', label: 'Cancel' },
+          { value: 'clear', label: 'Clear conversation' },
+        ], 'cancel', (choice) => { if (choice === 'clear') clearThread(key); });
+      }
+    });
+  }
+
+  async function sendQuickReply(text) {
+    const thread = activeThread();
+    if (!thread || !text) return;
+    if (!canSend()) { toast('Radio is not ready yet'); return; }
+    const max = state.max_message_bytes || 233;
+    if (byteLen(text) > max) { toast(`Message is longer than ${max} bytes`); return; }
+    const payload = {
+      text,
+      channel: thread.kind === 'channel' ? thread.index : 0,
+      dest: thread.kind === 'dm' ? thread.peer : 0,
+    };
+    try {
+      await apiPost('/api/send', payload);
+      toast('Quick reply sent', 1800);
+    } catch (e) {
+      toast(e.message || 'Send failed');
+    }
+  }
+
+  function openQuickRepliesPicker() {
+    const list = ((ui.prefs && ui.prefs.canned_messages) || []).filter((x) => String(x || '').trim());
+    if (!list.length) { toast('No quick replies yet — add them in Settings'); return; }
+    const options = list.map((text, i) => ({ value: String(i), label: text }));
+    openPicker('Quick replies', options, null, (val) => {
+      const text = list[Number(val)];
+      if (text) sendQuickReply(text);
+    });
+  }
+
+  function openSearch() {
+    if (ui.kb) closeKeyboard(true);
+    ui.searchOpen = true;
+    ui.searchQuery = '';
+    if (els.searchInput) els.searchInput.value = '';
+    if (els.searchOverlay) els.searchOverlay.classList.remove('hidden');
+    renderSearchResults();
+    openFieldKeyboard(els.searchInput, { maxLen: 60, layer: 'abc', onDone: () => {} });
+  }
+
+  function closeSearch() {
+    if (ui.kb && ui.kb.target === 'field' && ui.kb.el === els.searchInput) closeKeyboard(false);
+    ui.searchOpen = false;
+    if (els.searchOverlay) els.searchOverlay.classList.add('hidden');
+    if (els.searchResults) els.searchResults.innerHTML = '';
+    if (els.searchSummary) els.searchSummary.textContent = '';
+  }
+
+  function renderSearchResults() {
+    if (!ui.searchOpen || !els.searchResults) return;
+    const q = String(ui.searchQuery || '').trim().toLowerCase();
+    const msgs = ((state && state.messages) || []).filter((m) => !m.reaction);
+    const matches = [];
+    for (let i = msgs.length - 1; i >= 0 && matches.length < 80; i--) {
+      const m = msgs[i];
+      if (!q) { matches.push(m); continue; }
+      const peer = m.direct ? (m.mine ? m.to : m.from) : 0;
+      const hay = [
+        m.text || '',
+        m.mine ? 'you' : nodeLabel(m.from),
+        m.mine ? 'you' : shortLabel(m.from),
+        m.direct ? `direct ${nodeLabel(peer)} ${shortLabel(peer)}` : `# ${channelName(m.channel)} ${channelName(m.channel)}`,
+      ].join(' ').toLowerCase();
+      if (hay.indexOf(q) >= 0) matches.push(m);
+    }
+    if (els.searchSummary) {
+      els.searchSummary.textContent = q
+        ? `${matches.length} result${matches.length === 1 ? '' : 's'} for “${ui.searchQuery.trim()}”`
+        : `${msgs.length} message${msgs.length === 1 ? '' : 's'} · type to filter by sender, channel, or text`;
+    }
+    if (!matches.length) {
+      els.searchResults.innerHTML = `<div class="search-empty">No messages match “${esc(ui.searchQuery.trim())}”.</div>`;
+      return;
+    }
+    els.searchResults.innerHTML = matches.map((m) => {
+      const key = messageThreadKey(m);
+      const peer = m.direct ? (m.mine ? m.to : m.from) : 0;
+      const where = m.direct ? `@ ${nodeLabel(peer)}` : `# ${channelName(m.channel)}`;
+      const who = m.mine ? 'You' : shortLabel(m.from);
+      return `<button type="button" class="search-result" data-thread-key="${esc(key)}" data-msg-id="${Number(m.id)}">` +
+        `<div class="search-result-top"><span class="search-result-where">${esc(where)} · ${esc(who)}</span><span>${esc(fmtTime(m.time))}</span></div>` +
+        `<div class="search-result-text">${emojiHTML(previewText(m.text, 120))}</div></button>`;
+    }).join('');
+  }
+
+  function openSearchResult(threadKey, msgId) {
+    if (!threadKey) return;
+    closeSearch();
+    ui.tab = 'chats';
+    stopSettingsPolling();
+    if (threadKey.indexOf('dm:') === 0) ui.extraDmPeers.add(Number(threadKey.slice(3)));
+    setActiveThread(threadKey);
+    delete ui.unread[threadKey];
+    render();
+    if (msgId) {
+      setTimeout(() => {
+        const el = els.messages.querySelector(`.msg[data-msg-id="${Number(msgId)}"]`);
+        if (!el) return;
+        try { el.scrollIntoView({ block: 'center' }); } catch (e) { /* ignore */ }
+        el.classList.add('msg-highlight');
+        setTimeout(() => el.classList.remove('msg-highlight'), 1400);
+      }, 80);
+    }
   }
 
   function openComposer() {
@@ -1939,6 +2619,8 @@
       await apiPost('/api/send', payload);
       ui.composerDraft = '';
       els.composerInput.value = '';
+      delete ui.drafts[thread.key];
+      saveDrafts();
       if (replyTarget) ui.replyTo = null;
       ui.stickBottom = true;
       if (ui.kb && ui.kb.target === 'composer') closeKeyboard(false);
@@ -2102,6 +2784,7 @@
       if (els.msgMenuReactions) els.msgMenuReactions.innerHTML = '';
       if (els.msgMenuPreview) els.msgMenuPreview.textContent = '';
       if (els.msgMenuReplyBtn) els.msgMenuReplyBtn.classList.remove('focus');
+      if (els.msgMenuResendBtn) { els.msgMenuResendBtn.classList.remove('focus'); els.msgMenuResendBtn.classList.add('hidden'); }
       return;
     }
     els.msgMenuOverlay.classList.remove('hidden');
@@ -2111,6 +2794,10 @@
     if (els.msgMenuReactions) {
       els.msgMenuReactions.innerHTML = MSG_REACTIONS.map((em, i) =>
         `<button type="button" class="msg-menu-reaction${i === menu.focus ? ' focus' : ''}" data-reaction-idx="${i}" aria-label="React">${emojiHTML(em)}</button>`).join('');
+    }
+    if (els.msgMenuResendBtn) {
+      els.msgMenuResendBtn.classList.toggle('hidden', !menu.canResend);
+      els.msgMenuResendBtn.classList.toggle('focus', !!menu.canResend && menu.focus === MSG_REACTIONS.length + 1);
     }
     if (els.msgMenuReplyBtn) els.msgMenuReplyBtn.classList.toggle('focus', menu.focus === MSG_REACTIONS.length);
   }
@@ -2128,6 +2815,7 @@
     if (!m) return;
     ui.msgMenu = {
       focus: 0,
+      canResend: !!m.mine && (m.status === 'failed' || m.status === 'no_ack'),
       msg: { id: m.id, from: m.from, to: m.to, mine: !!m.mine, direct: !!m.direct, channel: m.channel, text: m.text },
     };
     renderMsgMenu();
@@ -2151,6 +2839,18 @@
     }
   }
 
+  async function resendFromMsgMenu() {
+    if (!ui.msgMenu) return;
+    const id = ui.msgMenu.msg.id;
+    closeMsgMenu();
+    try {
+      await apiPost('/api/resend', { id });
+      toast('Resending…', 1800);
+    } catch (e) {
+      toast(e.message || 'Resend failed', 3500);
+    }
+  }
+
   function replyFromMsgMenu() {
     if (!ui.msgMenu) return;
     const m = ui.msgMenu.msg;
@@ -2163,8 +2863,15 @@
   function action(act) {
     if (!act) return;
     if (act === 'sleep') { toggleScreenSleep(); return; }
-    // Button-sleep is touch-locked: ignore knob, presets and back until awake.
-    if (ui.asleep && ui.buttonSleep) return;
+    // Button-sleep is touch-locked: ignore knob, presets and back until unlocked.
+    if (ui.buttonSleep) return;
+    if (act === 'back') {
+      if (ui.searchOpen) { closeSearch(); return; }
+      if (ui.quickRepliesOpen) { closeQuickRepliesModal(); return; }
+      if (ui.topologyOpen) { closeTopology(); return; }
+      if (ui.waypointModal) { closeWaypointModal(); return; }
+      if (ui.channelShare) { closeShareModal(); return; }
+    }
     touchActivity();
     if (ui.prefs && ui.prefs.knob_reverse) {
       if (act === 'up') act = 'down';
@@ -2173,12 +2880,13 @@
       else if (act === 'right') act = 'left';
     }
     if (ui.msgMenu) {
-      const total = MSG_REACTIONS.length + 1;
+      const total = MSG_REACTIONS.length + 1 + (ui.msgMenu.canResend ? 1 : 0);
       if (act === 'back') { closeMsgMenu(); return; }
       if (act === 'left' || act === 'up') { ui.msgMenu.focus = (ui.msgMenu.focus - 1 + total) % total; renderMsgMenu(); return; }
       if (act === 'right' || act === 'down') { ui.msgMenu.focus = (ui.msgMenu.focus + 1) % total; renderMsgMenu(); return; }
       if (act === 'select') {
         if (ui.msgMenu.focus === MSG_REACTIONS.length) replyFromMsgMenu();
+        else if (ui.msgMenu.canResend && ui.msgMenu.focus === MSG_REACTIONS.length + 1) resendFromMsgMenu();
         else sendReaction(ui.msgMenu.msg, MSG_REACTIONS[ui.msgMenu.focus]);
         return;
       }
@@ -2497,6 +3205,7 @@
       if (kb.target === 'composer') {
         ui.composerDraft = kb.draft || '';
         els.composerInput.value = ui.composerDraft;
+        saveActiveDraft();
       } else if (kb.target === 'addr') {
         ui.addrInput = normalizeMac(kb.draft || '');
         els.addrInput.value = ui.addrInput;
@@ -2533,6 +3242,10 @@
       els.pinInput.value = kb.draft;
     } else if (kb.target === 'field') {
       if (kb.el && typeof kb.el.value === 'string') kb.el.value = kb.draft;
+      if (kb.el === els.searchInput) {
+        ui.searchQuery = kb.draft || '';
+        renderSearchResults();
+      }
     }
   }
 
@@ -2655,6 +3368,12 @@
     return `UTC${sign}${two(Math.floor(a / 60))}:${two(a % 60)}`;
   }
 
+  function formatMinuteOfDay(mins) {
+    let n = Number(mins) || 0;
+    n = ((Math.round(n) % 1440) + 1440) % 1440;
+    return `${two(Math.floor(n / 60))}:${two(n % 60)}`;
+  }
+
   function prefLabel(key, val) {
     switch (key) {
       case 'screen_timeout_secs':
@@ -2683,6 +3402,13 @@
       case 'knob_reverse': return val ? 'Reversed' : 'Normal';
       case 'font_scale': return val === 'large' ? 'Large' : 'Normal';
       case 'history_limit': return `${val} messages`;
+      case 'wake_mode':
+        if (val === 'direct_favorites') return 'DMs & favorites';
+        if (val === 'none') return 'Never';
+        return 'All messages';
+      case 'quiet_start_min':
+      case 'quiet_end_min':
+        return formatMinuteOfDay(val);
       default: return String(val);
     }
   }
@@ -2732,6 +3458,17 @@
           { value: 5000, label: '5000 messages' },
         ];
         break;
+      case 'wake_mode':
+        opts = [
+          { value: 'all', label: 'All messages' },
+          { value: 'direct_favorites', label: 'DMs & favorites only' },
+          { value: 'none', label: 'Never' },
+        ];
+        break;
+      case 'quiet_start_min':
+      case 'quiet_end_min':
+        for (let m = 0; m < 1440; m += 30) opts.push({ value: m, label: formatMinuteOfDay(m) });
+        break;
       default:
         break;
     }
@@ -2752,14 +3489,20 @@
     knob_reverse: 'Knob direction',
     font_scale: 'Text size',
     history_limit: 'Message history limit',
+    wake_mode: 'Wake for messages',
+    quiet_start_min: 'Quiet hours start',
+    quiet_end_min: 'Quiet hours end',
   };
 
   const PREF_BUTTONS = [
     ['prefScreenTimeout', 'screen_timeout_secs'],
     ['prefSleepTimeout', 'sleep_timeout_secs'],
+    ['prefWakeMode', 'wake_mode'],
     ['prefTheme', 'theme'],
     ['prefClockFormat', 'clock_format'],
     ['prefUtcOffset', 'utc_offset_minutes'],
+    ['prefQuietStart', 'quiet_start_min'],
+    ['prefQuietEnd', 'quiet_end_min'],
     ['prefKnobReverse', 'knob_reverse'],
     ['prefFontScale', 'font_scale'],
     ['prefHistoryLimit', 'history_limit'],
@@ -2837,7 +3580,12 @@
     setSwitch(els.prefAutoConnect, p.auto_connect);
     setSwitch(els.prefShowMetadata, p.show_metadata);
     setSwitch(els.prefCompactChat, p.compact_chat);
-    setSwitch(els.prefWakeOnMessage, p.wake_on_message);
+    setSwitch(els.prefWakeKeepLocked, p.wake_keep_locked);
+    setSwitch(els.prefQuietHours, p.quiet_hours_enabled);
+    if (els.prefQuickRepliesLabel) {
+      const count = (p.canned_messages || []).length;
+      els.prefQuickRepliesLabel.textContent = count ? `${count} saved quick repl${count === 1 ? 'y' : 'ies'}` : 'No quick replies yet';
+    }
     if (els.nodesSortBtn) {
       const sort = p.nodes_sort || 'recent';
       els.nodesSortBtn.dataset.value = sort;
@@ -2852,8 +3600,10 @@
   function clearPowerTimers() {
     clearTimeout(ui.idleTimer);
     clearTimeout(ui.sleepTimer);
+    clearTimeout(ui.previewTimer);
     ui.idleTimer = null;
     ui.sleepTimer = null;
+    ui.previewTimer = null;
   }
 
   function readButtonSleepFlag() {
@@ -2868,7 +3618,29 @@
   }
 
   function syncButtonSleep() {
-    document.body.classList.toggle('button-asleep', !!(ui.asleep && ui.buttonSleep));
+    const locked = !!ui.buttonSleep;
+    document.body.classList.toggle('button-asleep', locked);
+    document.body.classList.toggle('lock-preview', locked && !ui.asleep);
+    if (els.lockBannerText) {
+      const n = Number(ui.lockedUnread) || 0;
+      const msg = ui.lockPreviewText ? ` · ${ui.lockPreviewText}` : '';
+      els.lockBannerText.textContent = n > 0
+        ? `${n} new message${n === 1 ? '' : 's'} waiting${msg}. Press the fifth top button to unlock.`
+        : 'Press the fifth top button to unlock';
+    }
+  }
+
+  function schedulePreviewOff() {
+    clearTimeout(ui.previewTimer);
+    ui.previewTimer = setTimeout(() => {
+      ui.previewTimer = null;
+      if (ui.buttonSleep && !ui.asleep) {
+        ui.asleep = true;
+        ui.idle = false;
+        syncButtonSleep();
+        apiPost('/api/display/sleep', { asleep: true }).catch(() => {});
+      }
+    }, 15000);
   }
 
   function updateIdleTimer() {
@@ -2895,6 +3667,8 @@
     ui.asleep = true;
     ui.idle = false;
     ui.buttonSleep = false;
+    ui.lockedUnread = 0;
+    ui.lockPreviewText = '';
     setButtonSleepFlag(false);
     syncButtonSleep();
     apiPost('/api/display/sleep', { asleep: true }).catch(() => {});
@@ -2902,12 +3676,17 @@
 
   function wakeDisplay() {
     let changed = false;
-    if (ui.asleep) {
+    clearTimeout(ui.previewTimer);
+    ui.previewTimer = null;
+    if (ui.asleep || ui.buttonSleep) {
+      const wasAsleep = ui.asleep;
       ui.asleep = false;
       ui.buttonSleep = false;
+      ui.lockedUnread = 0;
+      ui.lockPreviewText = '';
       setButtonSleepFlag(false);
       syncButtonSleep();
-      apiPost('/api/display/sleep', { asleep: false }).catch(() => {});
+      if (wasAsleep) apiPost('/api/display/sleep', { asleep: false }).catch(() => {});
       changed = true;
     }
     if (ui.idle) {
@@ -2919,7 +3698,7 @@
   }
 
   function toggleScreenSleep() {
-    if (ui.asleep) {
+    if (ui.asleep || ui.buttonSleep) {
       wakeDisplay();
       updateIdleTimer();
       return;
@@ -2929,22 +3708,41 @@
     ui.asleep = true;
     // Sleep requested with the fifth button: stay dark on touch/knob bumps
     // until the fifth button is pressed again (or a message wakes us when
-    // Wake on new message is enabled).
+    // Wake for messages allows it).
     ui.buttonSleep = true;
+    ui.lockedUnread = 0;
+    ui.lockPreviewText = '';
     setButtonSleepFlag(true);
     syncButtonSleep();
     apiPost('/api/display/sleep', { asleep: true }).catch(() => {});
   }
 
   function touchActivity() {
-    if (ui.asleep && ui.buttonSleep) return;
+    if (ui.buttonSleep) return;
     wakeDisplay();
     updateIdleTimer();
   }
 
-  function wakeForNewMessage() {
-    if (!ui.prefs || !ui.prefs.wake_on_message) return;
-    if (!ui.asleep && !ui.idle) return;
+  function wakeForNewMessage(m) {
+    if (!m || !shouldWakeForMessage(m)) return;
+    if (!ui.asleep && !ui.idle && !ui.buttonSleep) return;
+    if (ui.buttonSleep && ui.prefs && ui.prefs.wake_keep_locked) {
+      const wasAsleep = ui.asleep;
+      if (wasAsleep) {
+        ui.asleep = false;
+        ui.idle = false;
+        apiPost('/api/display/sleep', { asleep: false }).catch(() => {});
+      }
+      if (ui.idle) {
+        ui.idle = false;
+        apiPost('/api/display/idle', { idle: false }).catch(() => {});
+      }
+      ui.lockedUnread = (Number(ui.lockedUnread) || 0) + 1;
+      ui.lockPreviewText = `${shortLabel(m.from)}: ${previewText(m.text, 48)}`;
+      syncButtonSleep();
+      schedulePreviewOff();
+      return;
+    }
     wakeDisplay();
     updateIdleTimer();
   }
@@ -2992,9 +3790,11 @@
       applyPrefs(p, {});
       syncPrefsUI(p);
       if (ui.nodesFilterOpen) renderNodesFilterModal();
+      return p;
     } catch (e) {
       toast(e.message || 'Could not save preference');
       syncPrefsUI(ui.prefs);
+      return null;
     }
   }
 
@@ -3073,6 +3873,135 @@
       els.settingsHint.textContent = 'Tap a maintenance button once to confirm.';
       els.settingsHint.classList.remove('warn');
     }
+  }
+
+  function closeQuickRepliesModal() {
+    if (!ui.quickRepliesOpen) return;
+    if (ui.kb && ui.kb.target === 'field' && !ui.kb.el) closeKeyboard(false);
+    ui.quickRepliesOpen = false;
+    if (els.quickRepliesModal) {
+      els.quickRepliesModal.classList.add('hidden');
+      els.quickRepliesModal.innerHTML = '';
+    }
+  }
+
+  function openQuickRepliesModal() {
+    if (ui.kb) closeKeyboard(true);
+    ui.quickRepliesOpen = true;
+    renderQuickRepliesModal();
+  }
+
+  function renderQuickRepliesModal() {
+    if (!els.quickRepliesModal) return;
+    if (!ui.quickRepliesOpen) {
+      els.quickRepliesModal.classList.add('hidden');
+      els.quickRepliesModal.innerHTML = '';
+      return;
+    }
+    const list = (ui.prefs && ui.prefs.canned_messages) || [];
+    const rows = list.map((text, i) =>
+      `<div class="quick-reply-row"><span class="quick-reply-text">${esc(text)}</span>` +
+      `<button class="btn" type="button" data-quick-edit="${i}">Edit</button>` +
+      `<button class="btn danger" type="button" data-quick-del="${i}">Delete</button></div>`).join('');
+    els.quickRepliesModal.classList.remove('hidden');
+    els.quickRepliesModal.innerHTML = `<div class="modal-card">
+      <div class="modal-head">
+        <h3>Quick replies</h3>
+        <button class="btn" id="quickRepliesCloseBtn" type="button">Close</button>
+      </div>
+      <div class="setting-sub section-help">Short canned messages appear in the composer's Quick button and the conversation actions menu. Stored locally on this Car Thing.</div>
+      ${rows || '<div class="trend-empty">No quick replies yet.</div>'}
+      <div class="btn-row modal-actions">
+        <button class="btn primary" id="quickAddReplyBtn" type="button"${list.length >= 12 ? ' disabled' : ''}>Add quick reply</button>
+      </div>
+      <div class="hint">Up to 12 replies, each up to 120 characters. Tap a reply to edit it.</div>
+    </div>`;
+  }
+
+  function addOrEditQuickReply(index, initial) {
+    openFieldKeyboard(null, {
+      value: initial || '',
+      maxLen: 120,
+      layer: 'abc',
+      onDone: async (draft) => {
+        const text = String(draft || '').trim();
+        if (!text) return;
+        const list = ((ui.prefs && ui.prefs.canned_messages) || []).slice();
+        if (index === null || index === undefined) {
+          if (list.length >= 12) { toast('Up to 12 quick replies'); return; }
+          list.push(text);
+        } else if (list[index] !== undefined) {
+          list[index] = text;
+        }
+        await savePrefs({ canned_messages: list });
+        renderQuickRepliesModal();
+      },
+    });
+  }
+
+  /* ---------------- Meshtastic node actions ---------------- */
+
+  const NODE_ACTIONS = [
+    { action: 'reboot', label: 'Reboot node', confirm: 'Confirm reboot', toast: 'Reboot requested — node will restart' },
+    { action: 'shutdown', label: 'Shutdown node', confirm: 'Confirm shutdown', toast: 'Shutdown requested — node will power off' },
+    { action: 'reset_config', label: 'Reset config', confirm: 'Confirm reset config', toast: 'Config reset requested — node will restart' },
+    { action: 'reset_nodedb', label: 'Reset node DB', confirm: 'Confirm reset node DB', toast: 'Node DB reset requested' },
+    { action: 'factory_reset', label: 'Factory reset node', confirm: 'Confirm factory reset', toast: 'Factory reset requested — node will restart and clear pairing' },
+  ];
+
+  function nodeActionsCardHTML() {
+    const busy = !!ui.nodeActionBusy;
+    const btns = NODE_ACTIONS.map((a) => {
+      const armed = ui.nodeActionConfirm === a.action;
+      const cls = a.action === 'reboot' || a.action === 'reset_nodedb' ? 'btn' : 'btn danger';
+      return `<button class="${cls}${armed ? ' primary' : ''}" type="button" data-node-admin-action="${a.action}"${busy ? ' disabled' : ''}>${esc(armed ? a.confirm : a.label)}</button>`;
+    }).join('');
+    const hint = ui.nodeActionConfirm
+      ? `Tap “${esc((NODE_ACTIONS.find((a) => a.action === ui.nodeActionConfirm) || {}).confirm || 'Confirm')}” again to send this admin action.`
+      : 'Admin actions are sent to the connected node with confirmation. Reboot, reset config and factory reset can briefly drop Bluetooth; factory reset also clears the node\'s BLE pairing.';
+    return `<div class="card node-actions-card" id="nodeActionsCard">
+      <h3>Node actions</h3>
+      <div class="setting-sub section-help">One-shot admin commands for the connected Meshtastic node.</div>
+      <div class="btn-row modal-actions">${btns}</div>
+      <div class="hint${busy ? ' error' : ''}">${busy ? 'Sending admin action…' : hint}</div>
+    </div>`;
+  }
+
+  async function sendNodeAction(action) {
+    if (ui.nodeActionBusy) return;
+    const def = NODE_ACTIONS.find((a) => a.action === action);
+    if (!def) return;
+    ui.nodeActionBusy = true;
+    ui.nodeActionConfirm = '';
+    clearTimeout(ui.nodeActionTimer);
+    renderNodeSettings();
+    try {
+      await apiPost('/api/node/action', { action });
+      toast(def.toast, 4500);
+      ui.nodeSettingsKey = '';
+      setTimeout(() => { if (ui.tab === 'settings') refreshNodeSettings(true); }, 2500);
+    } catch (e) {
+      toast(e.message || 'Node action failed', 4500);
+    } finally {
+      ui.nodeActionBusy = false;
+      if (ui.tab === 'settings') renderNodeSettings();
+    }
+  }
+
+  function nodeActionTap(action) {
+    if (ui.nodeActionBusy) return;
+    if (ui.nodeActionConfirm !== action) {
+      ui.nodeActionConfirm = action;
+      clearTimeout(ui.nodeActionTimer);
+      ui.nodeActionTimer = setTimeout(() => {
+        ui.nodeActionConfirm = '';
+        if (ui.tab === 'settings') renderNodeSettings();
+      }, 4000);
+      renderNodeSettings();
+      return;
+    }
+    clearTimeout(ui.nodeActionTimer);
+    sendNodeAction(action);
   }
 
   function renderSettings() {
@@ -3235,7 +4164,12 @@
         `<span class="num-value editable" role="button" tabindex="0" title="Tap to type a value">${esc(String(val))}${unitHTML}</span>` +
         `<button class="btn step-btn num-btn" type="button" data-delta="1" aria-label="Increase">+</button></div>`;
     } else if (f.type === 'text') {
-      const maxLen = f.key === 'short_name' ? 4 : (f.key === 'long_name' ? 39 : 60);
+      const maxLens = {
+        short_name: 4, long_name: 39, wifi_ssid: 32, wifi_psk: 64, ntp_server: 64,
+        rsyslog_server: 64, address: 64, username: 64, password: 64, root: 32,
+        allow_input_source: 32, name: 20, ipv4_ip: 15, ipv4_gateway: 15, ipv4_subnet: 15, ipv4_dns: 15,
+      };
+      const maxLen = maxLens[f.key] || 80;
       const v = f.value === undefined || f.value === null ? '' : String(f.value);
       control = `<input class="text-input node-text node-input" type="text" readonly data-field-key="${esc(f.key)}" data-type="text" data-maxlen="${maxLen}" value="${esc(v)}">`;
     } else {
@@ -3277,7 +4211,7 @@
       <h3>Channels</h3>
       <div class="setting-sub section-help">Rename channels, set keys, toggle MQTT uplink/downlink, add secondary channels or delete them. Only share custom keys with nodes that should join the channel.</div>
       ${rows || '<div class="setting-sub">No channels reported.</div>'}
-      <div class="btn-row"><button class="btn primary" id="channelAddBtn" type="button"${chs.length >= maxCh ? ' disabled' : ''}>Add channel</button></div>
+      <div class="btn-row"><button class="btn primary" id="channelAddBtn" type="button"${chs.length >= maxCh ? ' disabled' : ''}>Add channel</button><button class="btn" id="channelShareBtn" type="button">Share QR</button></div>
     </div>`;
   }
 
@@ -3484,6 +4418,173 @@
     }
   }
 
+  /* ---------------- mesh links / topology ---------------- */
+
+  function topologyData() {
+    const reports = [];
+    const links = [];
+    const allNodes = new Set();
+    for (const n of state.nodes || []) {
+      if (!n || !Array.isArray(n.neighbors) || !n.neighbors.length) continue;
+      reports.push(n);
+      allNodes.add(n.num);
+      for (const nb of n.neighbors) {
+        if (!nb || !nb.node_id) continue;
+        const to = Number(nb.node_id);
+        allNodes.add(to);
+        links.push({ from: n.num, to, snr: Number(nb.snr) || 0, time: Number(n.neighbor_time) || 0 });
+      }
+    }
+    const degree = {};
+    links.forEach((l) => { degree[l.from] = (degree[l.from] || 0) + 1; degree[l.to] = (degree[l.to] || 0) + 1; });
+    let graphNodes = Array.from(allNodes).sort((a, b) => (degree[b] || 0) - (degree[a] || 0));
+    let truncated = false;
+    if (graphNodes.length > 14) { graphNodes = graphNodes.slice(0, 14); truncated = true; }
+    const allowed = new Set(graphNodes);
+    const graphLinks = links.filter((l) => allowed.has(l.from) && allowed.has(l.to));
+    return { reports, links, graphNodes, graphLinks, truncated };
+  }
+
+  function topologyGraphSVG(data) {
+    const nums = data.graphNodes;
+    if (!nums.length) return '';
+    const W = 720, H = 220, cx = W / 2, cy = H / 2 + 2, rx = 292, ry = 80;
+    const pos = {};
+    nums.forEach((num, i) => {
+      if (nums.length === 1) pos[num] = { x: cx, y: cy };
+      else {
+        const ang = -Math.PI / 2 + i * Math.PI * 2 / nums.length;
+        pos[num] = { x: cx + Math.cos(ang) * rx, y: cy + Math.sin(ang) * ry };
+      }
+    });
+    const selfNum = state.my_node_num;
+    const lines = data.graphLinks.map((l) => {
+      const a = pos[l.from], b = pos[l.to];
+      if (!a || !b) return '';
+      const strong = l.snr >= 3;
+      return `<line x1="${a.x.toFixed(1)}" y1="${a.y.toFixed(1)}" x2="${b.x.toFixed(1)}" y2="${b.y.toFixed(1)}" stroke="${strong ? 'var(--accent)' : 'var(--line-strong)'}" stroke-width="${strong ? 1.8 : 1.1}" stroke-opacity="${strong ? 0.75 : 0.8}" />`;
+    }).join('');
+    const dots = nums.map((num) => {
+      const p = pos[num];
+      const label = shortLabel(num);
+      const self = num === selfNum;
+      return `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${self ? 6 : 4.5}" fill="${self ? 'var(--accent)' : 'var(--panel-3)'}" stroke="var(--accent)" stroke-width="1.2" />` +
+        `<text x="${p.x.toFixed(1)}" y="${(p.y + (p.y < cy ? -11 : 16)).toFixed(1)}" text-anchor="middle" font-size="10" font-weight="700" fill="var(--text-soft)">${esc(label)}</text>`;
+    }).join('');
+    return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Mesh links topology">${lines}${dots}</svg>`;
+  }
+
+  function openTopology() {
+    ui.topologyOpen = true;
+    renderTopology();
+  }
+
+  function closeTopology() {
+    if (!ui.topologyOpen) return;
+    ui.topologyOpen = false;
+    if (els.topologyModal) {
+      els.topologyModal.classList.add('hidden');
+      els.topologyModal.innerHTML = '';
+    }
+  }
+
+  function renderTopology() {
+    if (!els.topologyModal) return;
+    if (!ui.topologyOpen) {
+      els.topologyModal.classList.add('hidden');
+      els.topologyModal.innerHTML = '';
+      return;
+    }
+    const data = topologyData();
+    let content = '';
+    if (!data.links.length) {
+      content = `<div class="search-empty">No neighbor info reports yet.<br>Enable the Neighbor Info module on a node (Settings → Modules) to share directly-heard neighbors.</div>`;
+    } else {
+      const list = data.links.slice().sort((a, b) => b.snr - a.snr).slice(0, 80).map((l) => {
+        const rep = nodeByNum(l.from), nb = nodeByNum(l.to);
+        const fromLabel = rep ? (rep.long_name || rep.short_name || `!${hexNum(l.from)}`) : `!${hexNum(l.from)}`;
+        const toLabel = nb ? (nb.long_name || nb.short_name || `!${hexNum(l.to)}`) : `!${hexNum(l.to)}`;
+        return `<div class="topology-link-row"><span class="topology-link-names">${esc(fromLabel)} → ${esc(toLabel)}</span>` +
+          `<span class="topology-link-snr">${esc(fmtSnr(l.snr))}</span>` +
+          `<span class="topology-link-time">${esc(l.time ? relTime(l.time) : '')}</span></div>`;
+      }).join('');
+      content = `<div class="topology-summary">${data.reports.length} report${data.reports.length === 1 ? '' : 's'} · ${data.links.length} direct link${data.links.length === 1 ? '' : 's'}${data.truncated ? ' · diagram shows the busiest 14 nodes' : ''}</div>` +
+        `<div class="topology-graph">${topologyGraphSVG(data)}</div>` +
+        `<div class="topology-list">${list}</div>`;
+    }
+    els.topologyModal.classList.remove('hidden');
+    els.topologyModal.innerHTML = `<div class="modal-card topology-card">
+      <div class="modal-head">
+        <h3>Mesh links</h3>
+        <button class="btn" id="topologyCloseBtn" type="button">Close</button>
+      </div>
+      ${content}
+    </div>`;
+  }
+
+  /* ---------------- channel share QR ---------------- */
+
+  function closeShareModal() {
+    ui.channelShare = null;
+    if (els.channelShareModal) {
+      els.channelShareModal.classList.add('hidden');
+      els.channelShareModal.innerHTML = '';
+    }
+  }
+
+  async function openShareModal() {
+    if (ui.kb) closeKeyboard(true);
+    ui.channelShare = { loading: true };
+    renderShareModal();
+    try {
+      const r = await fetch('/api/channel-share');
+      let data = {};
+      try { data = await r.json(); } catch (e) { data = {}; }
+      if (!r.ok) throw new Error(data.error || 'Could not create share code');
+      ui.channelShare = { loading: false, data };
+    } catch (e) {
+      ui.channelShare = { loading: false, error: e.message || 'Could not create share code' };
+    }
+    renderShareModal();
+  }
+
+  function renderShareModal() {
+    if (!els.channelShareModal) return;
+    const st = ui.channelShare;
+    if (!st) {
+      els.channelShareModal.classList.add('hidden');
+      els.channelShareModal.innerHTML = '';
+      return;
+    }
+    let body = '';
+    if (st.loading) {
+      body = '<div class="search-empty">Building channel share code…</div>';
+    } else if (st.error) {
+      body = `<div class="hint error">${esc(st.error)}</div>`;
+    } else {
+      const d = st.data || {};
+      const channels = (d.channels || []).join(', ') || 'Channels';
+      body = `<div class="share-body">
+          <div class="share-qr-wrap"><img class="share-qr" alt="Channel share QR code" src="data:image/png;base64,${esc(d.qr_png_base64 || '')}"></div>
+          <div class="share-info">
+            <div class="setting-title">Channels</div>
+            <div class="share-channels">${esc(channels)}</div>
+            <div class="share-url-label">Share link / text</div>
+            <div class="share-url" id="channelShareUrl">${esc(d.url || '')}</div>
+          </div>
+        </div>
+        <div class="hint">Scan this QR code with the Meshtastic app, or copy the link as text. The code includes the enabled channels and current LoRa config; share it only with people you trust to join the mesh.</div>`;
+    }
+    els.channelShareModal.classList.remove('hidden');
+    els.channelShareModal.innerHTML = `<div class="modal-card share-modal-card">
+      <div class="modal-head">
+        <h3>Share channels</h3>
+        <button class="btn" id="shareCloseBtn" type="button">Close</button>
+      </div>
+      ${body}
+    </div>`;
+  }
+
   function renderNodeSettings() {
     const host = els.nodeSettingsHost;
     if (!host) return;
@@ -3509,7 +4610,7 @@
       return;
     }
     const note = '<div class="banner warn-banner node-settings-note">Changes are sent to the node over Bluetooth admin messages. The node usually restarts to apply them, so the link may drop and MeshThing reconnects automatically.</div>';
-    host.innerHTML = note + sections.map(nodeSectionCardHTML).join('') + nodeChannelsCardHTML(ns);
+    host.innerHTML = note + nodeActionsCardHTML() + sections.map(nodeSectionCardHTML).join('') + nodeChannelsCardHTML(ns);
   }
 
   function refreshNodeSettings(force) {
@@ -3597,8 +4698,9 @@
       } else {
         renderNodeSettings();
       }
-      if (section === 'lora') {
-        toast('LoRa settings saved — the node may restart', 4000);
+      const rebootSections = ['lora', 'network', 'security', 'mqtt'];
+      if (rebootSections.indexOf(section) >= 0) {
+        toast(`${sec ? sec.title : 'Settings'} saved — the node may restart`, 4000);
         ui.nodeSettingsKey = '';
         setTimeout(() => { if (ui.tab === 'settings') refreshNodeSettings(true); }, 2500);
       } else if (section === 'bluetooth') {
@@ -3636,11 +4738,13 @@
       if (ui.knownMsgIds.has(k)) continue;
       ui.knownMsgIds.add(k);
       if (m.mine) continue;
-      wakeForNewMessage();
+      if (isSilentMessage(m)) continue;
+      wakeForNewMessage(m);
       if (m.reaction) continue;
       const key = m.direct ? `dm:${m.from}` : `ch:${m.channel}`;
       if (ui.tab === 'chats' && ui.thread === key) continue;
       ui.unread[key] = (Number(ui.unread[key]) || 0) + 1;
+      if (inQuietHours()) continue;
       const where = m.direct ? nodeLabel(m.from) : `# ${channelName(m.channel)}`;
       const preview = String(m.text || '').replace(/\s+/g, ' ').slice(0, 64);
       toast(`New message · ${where}: ${preview}`, 4000);
@@ -3667,6 +4771,7 @@
     }
     processIncoming(next);
     state = next;
+    sampleTelemetry();
     nodesCache = null;
     nodesCacheAt = 0;
     render();
@@ -3702,6 +4807,9 @@
   if (els.nodesFilterBtn) els.nodesFilterBtn.addEventListener('click', openNodesFilterModal);
   if (els.nodesMapBtn) els.nodesMapBtn.addEventListener('click', openMap);
   if (els.mapListBtn) els.mapListBtn.addEventListener('click', closeMap);
+  if (els.nodesTopologyBtn) els.nodesTopologyBtn.addEventListener('click', openTopology);
+  if (els.mapWaypointBtn) els.mapWaypointBtn.addEventListener('click', toggleWaypointDrop);
+  if (els.composerQuickBtn) els.composerQuickBtn.addEventListener('click', openQuickRepliesPicker);
   if (els.mapFitBtn) els.mapFitBtn.addEventListener('click', fitMap);
   if (els.mapZoomInBtn) els.mapZoomInBtn.addEventListener('click', () => zoomMap(1.4));
   if (els.mapZoomOutBtn) els.mapZoomOutBtn.addEventListener('click', () => zoomMap(1 / 1.4));
@@ -3739,7 +4847,17 @@
       if (drag.moved) showMapDetailNow();
       if (!drag.moved && e.type !== 'pointercancel') {
         const rect = els.mapCanvas.getBoundingClientRect();
-        const num = pickMapNode(e.clientX - rect.left, e.clientY - rect.top, 20);
+        const px = e.clientX - rect.left, py = e.clientY - rect.top;
+        if (ui.waypointDrop) {
+          const ll = mapScreenToLatLon(px, py);
+          ui.waypointDrop = false;
+          if (ui.mapOpen) renderMap();
+          if (ll) openWaypointComposer(ll.lat, ll.lon);
+          return;
+        }
+        const wp = pickMapWaypoint(px, py, 20);
+        if (wp) { openWaypointView(wp); return; }
+        const num = pickMapNode(px, py, 20);
         if (num) openNodeDetail(num);
       }
     };
@@ -3775,10 +4893,36 @@
   }
 
   els.threads.addEventListener('click', (e) => {
+    if (e.target.closest('#threadUnreadBtn')) {
+      ui.unreadOnly = !ui.unreadOnly;
+      render();
+      return;
+    }
+    if (e.target.closest('#threadSearchBtn')) { openSearch(); return; }
     const el = e.target.closest('.thread');
     if (!el) return;
     selectThread(Number(el.dataset.threadIdx));
   });
+  if (els.threadHead) {
+    els.threadHead.addEventListener('click', (e) => {
+      if (e.target.closest('#threadMenuBtn')) openThreadMenu();
+    });
+  }
+  if (els.searchOverlay) {
+    els.searchOverlay.addEventListener('click', (e) => {
+      if (e.target === els.searchOverlay || e.target.closest('#searchCloseBtn')) { closeSearch(); return; }
+      const r = e.target.closest('.search-result');
+      if (r) openSearchResult(r.dataset.threadKey, Number(r.dataset.msgId));
+    });
+    if (els.searchInput) {
+      els.searchInput.addEventListener('click', () => {
+        if (!ui.searchOpen) return;
+        if (!ui.kb || ui.kb.el !== els.searchInput) {
+          openFieldKeyboard(els.searchInput, { maxLen: 60, layer: 'abc', onDone: () => {} });
+        }
+      });
+    }
+  }
 
   els.messages.addEventListener('scroll', () => {
     ui.stickBottom = els.messages.scrollHeight - els.messages.scrollTop - els.messages.clientHeight < 48;
@@ -3835,6 +4979,12 @@
 
   if (els.nodeDetail) {
     els.nodeDetail.addEventListener('click', (e) => {
+      const link = e.target.closest('[data-node-num]');
+      if (link) {
+        const num = Number(link.dataset.nodeNum);
+        if (num) openNodeDetail(num);
+        return;
+      }
       const btn = e.target.closest('[data-node-action]');
       if (!btn) return;
       const n = ui.nodeDetail ? nodeByNum(ui.nodeDetail) : null;
@@ -3842,6 +4992,8 @@
       const act = btn.dataset.nodeAction;
       if (act === 'back') { closeNodeDetail(); return; }
       if (act === 'message') { openDm(n.num); return; }
+      if (act === 'favorite') { togglePrefList('favorite_nodes', n.num); return; }
+      if (act === 'ignore') { togglePrefList('ignored_nodes', n.num); return; }
       requestNodeTool(n.num, act);
     });
   }
@@ -3863,6 +5015,7 @@
     els.msgMenuOverlay.addEventListener('click', (e) => {
       if (e.target === els.msgMenuOverlay || e.target.closest('#msgMenuCloseBtn')) { closeMsgMenu(); return; }
       if (e.target.closest('#msgMenuReplyBtn')) { replyFromMsgMenu(); return; }
+      if (e.target.closest('#msgMenuResendBtn')) { resendFromMsgMenu(); return; }
       const rb = e.target.closest('[data-reaction-idx]');
       if (rb && ui.msgMenu) {
         const idx = parseInt(rb.dataset.reactionIdx, 10);
@@ -3980,10 +5133,15 @@
   togglePrefButton(els.prefAutoConnect, 'auto_connect');
   togglePrefButton(els.prefShowMetadata, 'show_metadata');
   togglePrefButton(els.prefCompactChat, 'compact_chat');
-  togglePrefButton(els.prefWakeOnMessage, 'wake_on_message');
+  togglePrefButton(els.prefWakeKeepLocked, 'wake_keep_locked');
+  togglePrefButton(els.prefQuietHours, 'quiet_hours_enabled');
+  if (els.prefQuickRepliesBtn) els.prefQuickRepliesBtn.addEventListener('click', openQuickRepliesModal);
 
   if (els.nodeSettingsHost) {
     els.nodeSettingsHost.addEventListener('click', (e) => {
+      const nodeAct = e.target.closest('[data-node-admin-action]');
+      if (nodeAct) { nodeActionTap(nodeAct.dataset.nodeAdminAction); return; }
+      if (e.target.closest('#channelShareBtn')) { openShareModal(); return; }
       const editCh = e.target.closest('[data-channel-edit]');
       if (editCh) {
         const idx = parseInt(editCh.dataset.channelEdit, 10);
@@ -4018,6 +5176,76 @@
     });
   }
 
+  if (els.quickRepliesModal) {
+    els.quickRepliesModal.addEventListener('click', (e) => {
+      if (e.target === els.quickRepliesModal || e.target.closest('#quickRepliesCloseBtn')) { closeQuickRepliesModal(); return; }
+      if (e.target.closest('#quickAddReplyBtn')) { addOrEditQuickReply(null, ''); return; }
+      const ed = e.target.closest('[data-quick-edit]');
+      if (ed) {
+        const idx = parseInt(ed.dataset.quickEdit, 10);
+        const list = (ui.prefs && ui.prefs.canned_messages) || [];
+        if (list[idx] !== undefined) addOrEditQuickReply(idx, list[idx]);
+        return;
+      }
+      const del = e.target.closest('[data-quick-del]');
+      if (del) {
+        const idx = parseInt(del.dataset.quickDel, 10);
+        const list = ((ui.prefs && ui.prefs.canned_messages) || []).slice();
+        if (list[idx] !== undefined) {
+          list.splice(idx, 1);
+          savePrefs({ canned_messages: list }).then(() => renderQuickRepliesModal());
+        }
+      }
+    });
+  }
+  if (els.topologyModal) {
+    els.topologyModal.addEventListener('click', (e) => {
+      if (e.target === els.topologyModal || e.target.closest('#topologyCloseBtn')) closeTopology();
+    });
+  }
+  if (els.waypointModal) {
+    els.waypointModal.addEventListener('click', (e) => {
+      if (e.target === els.waypointModal || e.target.closest('#waypointCloseBtn') || e.target.closest('#waypointCancelBtn')) {
+        closeWaypointModal();
+        return;
+      }
+      const m = ui.waypointModal;
+      if (!m || m.mode !== 'new' || m.busy) return;
+      if (e.target.closest('#waypointSendBtn')) { sendWaypointModal(); return; }
+      if (e.target.closest('#waypointNameInput')) {
+        openFieldKeyboard(null, {
+          value: m.name || '',
+          maxLen: 30,
+          layer: 'abc',
+          onDone: (draft) => {
+            const cur = ui.waypointModal;
+            if (!cur || cur.mode !== 'new') return;
+            cur.name = String(draft || '').trim() || 'Waypoint';
+            renderWaypointModal();
+          },
+        });
+        return;
+      }
+      if (e.target.closest('#waypointDescInput')) {
+        openFieldKeyboard(null, {
+          value: m.description || '',
+          maxLen: 100,
+          layer: 'abc',
+          onDone: (draft) => {
+            const cur = ui.waypointModal;
+            if (!cur || cur.mode !== 'new') return;
+            cur.description = String(draft || '').trim();
+            renderWaypointModal();
+          },
+        });
+      }
+    });
+  }
+  if (els.channelShareModal) {
+    els.channelShareModal.addEventListener('click', (e) => {
+      if (e.target === els.channelShareModal || e.target.closest('#shareCloseBtn')) closeShareModal();
+    });
+  }
   if (els.channelModal) {
     els.channelModal.addEventListener('click', (e) => {
       const m = ui.channelModal;
@@ -4122,6 +5350,8 @@
 
   /* ---------------- boot ---------------- */
 
+  loadDrafts();
+  ui.telemetry = loadTelemetryHistory();
   updateKnobSafeArea();
   const knobObserver = new MutationObserver(scheduleKnobAvoidance);
   knobObserver.observe(document.getElementById('app') || document.body, {

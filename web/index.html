@@ -34,6 +34,7 @@
             </div>
             <div class="composer">
               <div class="composer-box placeholder" id="composerBox">Message…</div>
+              <button class="btn quick-btn" id="composerQuickBtn" type="button" title="Quick replies" aria-label="Quick replies">Quick</button>
               <div class="char-count" id="charCount"></div>
               <button class="send-btn" id="sendBtn" type="button" title="Send">SEND</button>
             </div>
@@ -51,6 +52,7 @@
             <div class="nodes-tools">
               <button class="select-input picker-btn nodes-filter-btn" id="nodesFilterBtn" type="button" aria-label="Filter nodes">Filter</button>
               <button class="select-input picker-btn nodes-sort-btn" id="nodesSortBtn" type="button" aria-label="Sort nodes">Recent</button>
+              <button class="btn nodes-topology-btn" id="nodesTopologyBtn" type="button" aria-label="Mesh links">Links</button>
               <button class="btn nodes-map-btn" id="nodesMapBtn" type="button" aria-label="Open node map">Map</button>
             </div>
           </div>
@@ -63,6 +65,7 @@
               <button class="btn map-btn" id="mapZoomOutBtn" type="button" aria-label="Zoom out">−</button>
               <button class="btn map-btn" id="mapZoomInBtn" type="button" aria-label="Zoom in">+</button>
               <button class="btn map-btn" id="mapFitBtn" type="button">Fit</button>
+              <button class="btn map-btn" id="mapWaypointBtn" type="button" title="Drop a waypoint on the map">Drop</button>
               <button class="btn map-btn" id="mapListBtn" type="button">List</button>
             </div>
           </div>
@@ -153,8 +156,28 @@
               <button class="select-input picker-btn" id="prefSleepTimeout" type="button" aria-label="Sleep timeout">Off</button>
             </div>
             <div class="setting-row">
-              <div><div class="setting-title">Wake on new message</div><div class="setting-sub">Turn the screen on when a message arrives</div></div>
-              <button class="switch" id="prefWakeOnMessage" type="button" role="switch" aria-checked="true"><span class="knob"></span></button>
+              <div><div class="setting-title">Wake for messages</div><div class="setting-sub">All messages, DMs and favorites only, or never</div></div>
+              <button class="select-input picker-btn" id="prefWakeMode" type="button" aria-label="Wake for messages">All messages</button>
+            </div>
+            <div class="setting-row">
+              <div><div class="setting-title">Keep locked on message wake</div><div class="setting-sub">Light the screen but still require the fifth button to unlock</div></div>
+              <button class="switch" id="prefWakeKeepLocked" type="button" role="switch" aria-checked="false"><span class="knob"></span></button>
+            </div>
+            <div class="setting-row">
+              <div><div class="setting-title">Quiet hours</div><div class="setting-sub">Silence wake and toast popups during a daily window</div></div>
+              <button class="switch" id="prefQuietHours" type="button" role="switch" aria-checked="false"><span class="knob"></span></button>
+            </div>
+            <div class="setting-row">
+              <div><div class="setting-title">Quiet start</div><div class="setting-sub">Local time when quiet hours begin</div></div>
+              <button class="select-input picker-btn" id="prefQuietStart" type="button" aria-label="Quiet hours start">22:00</button>
+            </div>
+            <div class="setting-row">
+              <div><div class="setting-title">Quiet end</div><div class="setting-sub">Local time when quiet hours end</div></div>
+              <button class="select-input picker-btn" id="prefQuietEnd" type="button" aria-label="Quiet hours end">07:00</button>
+            </div>
+            <div class="setting-row">
+              <div><div class="setting-title">Quick replies</div><div class="setting-sub" id="prefQuickRepliesLabel">Canned messages for fast sending</div></div>
+              <button class="btn" id="prefQuickRepliesBtn" type="button">Edit</button>
             </div>
             <div class="setting-row">
               <div><div class="setting-title">Theme</div><div class="setting-sub">Interface color scheme</div></div>
@@ -258,12 +281,39 @@
         <div class="msg-menu-label">Tapback / React</div>
         <div class="msg-menu-reactions" id="msgMenuReactions"></div>
         <div class="msg-menu-actions">
+          <button class="btn hidden" id="msgMenuResendBtn" type="button">Resend</button>
           <button class="btn" id="msgMenuReplyBtn" type="button">Reply</button>
         </div>
       </div>
     </div>
 
+    <div class="modal hidden" id="quickRepliesModal"></div>
+    <div class="modal hidden" id="topologyModal"></div>
+    <div class="modal hidden" id="waypointModal"></div>
+    <div class="modal hidden" id="channelShareModal"></div>
+
+    <div class="search-overlay hidden" id="searchOverlay">
+      <div class="search-panel">
+        <div class="search-head">
+          <b>Search messages</b>
+          <button class="kb-close" id="searchCloseBtn" type="button">Close</button>
+        </div>
+        <input id="searchInput" class="search-input" type="text" readonly autocomplete="off"
+               autocorrect="off" autocapitalize="off" spellcheck="false" inputmode="none"
+               placeholder="Sender, channel, or text" aria-label="Search messages">
+        <div class="search-summary" id="searchSummary"></div>
+        <div class="search-results" id="searchResults"></div>
+      </div>
+    </div>
+
     <div class="toast hidden" id="toast"></div>
+  </div>
+  <div class="lock-banner" id="lockBanner">
+    <div class="lock-icon">🔒</div>
+    <div class="lock-copy">
+      <b>Screen locked</b>
+      <div id="lockBannerText">Press the fifth top button to unlock</div>
+    </div>
   </div>
   <script src="/world.js"></script>
   <script src="/predictive.js"></script>

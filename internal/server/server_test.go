@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -42,6 +43,13 @@ type fakeBackend struct {
 	clearHistory   int
 	forgetNode     int
 	reboot         int
+	lastThread     string
+	lastNodeAction string
+	lastWaypoint   mesh.SendWaypointRequest
+	shareInfo      mesh.ChannelShareInfo
+	shareErr       error
+	resendErr      error
+	lastResendID   uint32
 }
 
 func (f *fakeBackend) State() mesh.State {
@@ -523,6 +531,55 @@ func (f *fakeBackend) FactoryReset() error {
 	f.forgetNode++
 	f.clearHistory++
 	return nil
+}
+
+func (f *fakeBackend) RunNodeAction(_ context.Context, action string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.lastNodeAction = action
+	if action == "bogus" {
+		return fmt.Errorf("unknown node action %q", action)
+	}
+	return nil
+}
+
+func (f *fakeBackend) ClearThread(thread string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if thread == "" {
+		return fmt.Errorf("missing thread")
+	}
+	f.lastThread = thread
+	return nil
+}
+
+func (f *fakeBackend) ResendMessage(id uint32) (uint32, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.lastResendID = id
+	if f.resendErr != nil {
+		return 0, f.resendErr
+	}
+	return id + 1, nil
+}
+
+func (f *fakeBackend) SendWaypoint(req mesh.SendWaypointRequest) (uint32, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.lastWaypoint = req
+	if req.Name == "" {
+		return 0, fmt.Errorf("empty waypoint")
+	}
+	return 77, nil
+}
+
+func (f *fakeBackend) ShareChannels() (mesh.ChannelShareInfo, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.shareErr != nil {
+		return mesh.ChannelShareInfo{}, f.shareErr
+	}
+	return f.shareInfo, nil
 }
 
 func (f *fakeBackend) RequestNodeTool(nodeNum uint32, tool string) (uint32, error) {

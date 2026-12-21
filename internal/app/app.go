@@ -766,6 +766,39 @@ func (a *App) UpdatePrefs(patch PrefsPatch) (Prefs, error) {
 	if patch.NodesHideMqtt != nil {
 		next.NodesHideMqtt = *patch.NodesHideMqtt
 	}
+	if patch.FavoriteNodes != nil {
+		next.FavoriteNodes = append([]uint32(nil), (*patch.FavoriteNodes)...)
+	}
+	if patch.IgnoredNodes != nil {
+		next.IgnoredNodes = append([]uint32(nil), (*patch.IgnoredNodes)...)
+	}
+	if patch.MutedChannels != nil {
+		next.MutedChannels = append([]uint32(nil), (*patch.MutedChannels)...)
+	}
+	if patch.WakeMode != nil {
+		next.WakeMode = *patch.WakeMode
+	} else if patch.WakeOnMessage != nil {
+		if *patch.WakeOnMessage {
+			next.WakeMode = "all"
+		} else {
+			next.WakeMode = "none"
+		}
+	}
+	if patch.WakeKeepLocked != nil {
+		next.WakeKeepLocked = *patch.WakeKeepLocked
+	}
+	if patch.QuietHoursEnabled != nil {
+		next.QuietHoursEnabled = *patch.QuietHoursEnabled
+	}
+	if patch.QuietStartMin != nil {
+		next.QuietStartMin = *patch.QuietStartMin
+	}
+	if patch.QuietEndMin != nil {
+		next.QuietEndMin = *patch.QuietEndMin
+	}
+	if patch.CannedMessages != nil {
+		next.CannedMessages = append([]string(nil), (*patch.CannedMessages)...)
+	}
 	normalized, err := normalizePrefs(next, a.cfg.HistoryLimit)
 	if err != nil {
 		cur := a.prefs

@@ -249,3 +249,67 @@ func (a *App) UpdateNodeChannel(ctx context.Context, upd mesh.ChannelUpdate) (me
 	}
 	return info, err
 }
+
+// RunNodeAction sends a one-shot admin action (reboot, shutdown, resets) to
+// the connected node.
+func (a *App) RunNodeAction(ctx context.Context, action string) error {
+	a.mu.Lock()
+	client := a.client
+	a.mu.Unlock()
+	if client == nil {
+		return errors.New("not connected to a Meshtastic node")
+	}
+	err := client.RunNodeAction(ctx, action)
+	if err != nil {
+		a.log.Warn("node action failed", "action", action, "err", err)
+	}
+	return err
+}
+
+// ClearThread removes one channel or direct-message conversation from history.
+func (a *App) ClearThread(thread string) error {
+	a.mu.Lock()
+	client := a.client
+	a.mu.Unlock()
+	if client == nil {
+		return errors.New("not connected to a Meshtastic node")
+	}
+	return client.ClearThread(thread)
+}
+
+// ResendMessage retries a failed outgoing message.
+func (a *App) ResendMessage(id uint32) (uint32, error) {
+	a.mu.Lock()
+	client := a.client
+	a.mu.Unlock()
+	if client == nil {
+		return 0, errors.New("not connected to a Meshtastic node")
+	}
+	return client.ResendMessage(id)
+}
+
+// SendWaypoint broadcasts a waypoint on the mesh.
+func (a *App) SendWaypoint(req mesh.SendWaypointRequest) (uint32, error) {
+	a.mu.Lock()
+	client := a.client
+	a.mu.Unlock()
+	if client == nil {
+		return 0, errors.New("not connected to a Meshtastic node")
+	}
+	id, err := client.SendWaypoint(req)
+	if err != nil {
+		a.log.Warn("send waypoint failed", "err", err)
+	}
+	return id, err
+}
+
+// ShareChannels returns the Meshtastic channel share URL and channel names.
+func (a *App) ShareChannels() (mesh.ChannelShareInfo, error) {
+	a.mu.Lock()
+	client := a.client
+	a.mu.Unlock()
+	if client == nil {
+		return mesh.ChannelShareInfo{}, errors.New("not connected to a Meshtastic node")
+	}
+	return client.ShareChannels()
+}

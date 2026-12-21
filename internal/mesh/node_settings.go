@@ -314,7 +314,8 @@ func (c *Client) NodeSettings() NodeSettingsInfo {
 		info.Reason = "Connect to a Meshtastic node to view and edit its settings."
 		return info
 	}
-	hasAny := c.deviceCfg != nil || c.loraCfg != nil || c.positionCfg != nil || c.powerCfg != nil || c.displayCfg != nil || c.bluetoothCfg != nil || c.selfUser != nil
+	hasAny := c.deviceCfg != nil || c.loraCfg != nil || c.positionCfg != nil || c.powerCfg != nil || c.displayCfg != nil || c.bluetoothCfg != nil || c.networkCfg != nil || c.securityCfg != nil || c.selfUser != nil ||
+		c.mqttCfg != nil || c.telemetryCfg != nil || c.storeFwdCfg != nil || c.rangeTestCfg != nil || c.cannedCfg != nil || c.neighborCfg != nil || c.detectionCfg != nil || c.paxCfg != nil
 	if !hasAny {
 		info.Reason = "Waiting for the node to report its configuration…"
 		return info
@@ -409,6 +410,7 @@ func (c *Client) NodeSettings() NodeSettingsInfo {
 			},
 		})
 	}
+	info.Sections = append(info.Sections, c.nodeExtraSectionsLocked()...)
 	info.Channels = c.nodeChannelsLocked()
 	info.MaxChannels = maxChannels
 	return info
@@ -425,6 +427,9 @@ func (c *Client) UpdateNodeSettings(ctx context.Context, section string, values 
 			return c.NodeSettings(), err
 		}
 		return c.NodeSettings(), nil
+	}
+	if info, handled, err := c.UpdateNodeExtraSettings(ctx, section, values); handled {
+		return info, err
 	}
 
 	c.mu.Lock()

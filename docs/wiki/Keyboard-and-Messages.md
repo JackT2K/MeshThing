@@ -39,9 +39,15 @@ Above the on-screen keys, MeshThing shows up to three word suggestions.
 4. Incoming replies also show the quoted reference.
 5. To cancel a reply before sending, tap the **✕** in the reply preview.
 
+## Resend and per-thread drafts
+
+- If an outgoing message shows **failed** or **no ack**, press and hold it and choose **Resend**. The old failed bubble is replaced by the fresh send.
+- Each conversation keeps its own draft. Switching threads, tapping Chats, or reloading the UI restores that thread's draft on this device.
+- The conversation's **⋯** menu can clear the thread after confirmation, mark it read/unread, mute the channel, ignore the DM node, or send a quick reply.
+
 ## Knob controls in the message menu
 
-- Turn the rotary knob to move the highlight between reaction emojis and **Reply**.
+- Turn the rotary knob to move the highlight between reaction emojis, **Reply**, and (for failed messages) **Resend**.
 - Press the knob to choose the highlighted option.
 - Use the Back button to close the menu without changing anything.
 - In the keyboard, turning the knob walks the keys left-to-right and then onto the next row; pressing the knob types the highlighted key.

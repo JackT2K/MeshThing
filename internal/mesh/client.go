@@ -75,6 +75,7 @@ type Client struct {
 	channelCfg     map[int32]*pb.Channel
 	nodes          map[uint32]*Node
 	msgs           []Message
+	waypoints      map[uint32]*Waypoint
 	pending        map[uint32]*pendingAck
 	configID       uint32
 	lastConfigReq  time.Time
@@ -98,6 +99,16 @@ type Client struct {
 	displayCfg     *pb.Config_DisplayConfig
 	loraCfg        *pb.Config_LoRaConfig
 	bluetoothCfg   *pb.Config_BluetoothConfig
+	networkCfg     *pb.Config_NetworkConfig
+	securityCfg    *pb.Config_SecurityConfig
+	mqttCfg        *pb.ModuleConfig_MQTTConfig
+	telemetryCfg   *pb.ModuleConfig_TelemetryConfig
+	storeFwdCfg    *pb.ModuleConfig_StoreForwardConfig
+	rangeTestCfg   *pb.ModuleConfig_RangeTestConfig
+	cannedCfg      *pb.ModuleConfig_CannedMessageConfig
+	neighborCfg    *pb.ModuleConfig_NeighborInfoConfig
+	detectionCfg   *pb.ModuleConfig_DetectionSensorConfig
+	paxCfg         *pb.ModuleConfig_PaxcounterConfig
 	selfUser       *pb.User
 	pendingAdmin   map[uint32]chan adminReply
 	adminPasskey   []byte
@@ -366,7 +377,9 @@ func (c *Client) handleFromRadio(fr *pb.FromRadio) {
 			nodeTime = int64(*p.RxTime)
 		}
 		c.handlePacketLocked(v.Packet)
-	case *pb.FromRadio_QueueStatus, *pb.FromRadio_LogRecord, *pb.FromRadio_ModuleConfig,
+	case *pb.FromRadio_ModuleConfig:
+		c.applyModuleConfigLocked(v.ModuleConfig)
+	case *pb.FromRadio_QueueStatus, *pb.FromRadio_LogRecord,
 		*pb.FromRadio_Metadata, *pb.FromRadio_DeviceuiConfig, *pb.FromRadio_Rebooted,
 		*pb.FromRadio_MqttClientProxyMessage, *pb.FromRadio_XmodemPacket:
 		// Not needed by this client.
@@ -601,6 +614,14 @@ func (c *Client) applyConfigLocked(cfg *pb.Config) {
 		if v.Bluetooth != nil {
 			c.bluetoothCfg = proto.Clone(v.Bluetooth).(*pb.Config_BluetoothConfig)
 		}
+	case *pb.Config_Network:
+		if v.Network != nil {
+			c.networkCfg = proto.Clone(v.Network).(*pb.Config_NetworkConfig)
+		}
+	case *pb.Config_Security:
+		if v.Security != nil {
+			c.securityCfg = proto.Clone(v.Security).(*pb.Config_SecurityConfig)
+		}
 	}
 	if l := cfg.GetLora(); l != nil {
 		if l.HopLimit > 0 {
@@ -625,6 +646,46 @@ func cleanEnum(name, prefix string) string {
 		return ""
 	}
 	return name
+}
+
+func (c *Client) applyModuleConfigLocked(mc *pb.ModuleConfig) {
+	if mc == nil {
+		return
+	}
+	switch v := mc.PayloadVariant.(type) {
+	case *pb.ModuleConfig_Mqtt:
+		if v.Mqtt != nil {
+			c.mqttCfg = proto.Clone(v.Mqtt).(*pb.ModuleConfig_MQTTConfig)
+		}
+	case *pb.ModuleConfig_Telemetry:
+		if v.Telemetry != nil {
+			c.telemetryCfg = proto.Clone(v.Telemetry).(*pb.ModuleConfig_TelemetryConfig)
+		}
+	case *pb.ModuleConfig_StoreForward:
+		if v.StoreForward != nil {
+			c.storeFwdCfg = proto.Clone(v.StoreForward).(*pb.ModuleConfig_StoreForwardConfig)
+		}
+	case *pb.ModuleConfig_RangeTest:
+		if v.RangeTest != nil {
+			c.rangeTestCfg = proto.Clone(v.RangeTest).(*pb.ModuleConfig_RangeTestConfig)
+		}
+	case *pb.ModuleConfig_CannedMessage:
+		if v.CannedMessage != nil {
+			c.cannedCfg = proto.Clone(v.CannedMessage).(*pb.ModuleConfig_CannedMessageConfig)
+		}
+	case *pb.ModuleConfig_NeighborInfo:
+		if v.NeighborInfo != nil {
+			c.neighborCfg = proto.Clone(v.NeighborInfo).(*pb.ModuleConfig_NeighborInfoConfig)
+		}
+	case *pb.ModuleConfig_DetectionSensor:
+		if v.DetectionSensor != nil {
+			c.detectionCfg = proto.Clone(v.DetectionSensor).(*pb.ModuleConfig_DetectionSensorConfig)
+		}
+	case *pb.ModuleConfig_Paxcounter:
+		if v.Paxcounter != nil {
+			c.paxCfg = proto.Clone(v.Paxcounter).(*pb.ModuleConfig_PaxcounterConfig)
+		}
+	}
 }
 
 func (c *Client) handlePacketLocked(p *pb.MeshPacket) {
@@ -713,6 +774,64 @@ func (c *Client) handlePacketLocked(p *pb.MeshPacket) {
 		}
 		node.Traceroute = tr
 		node.LastHeard = uint32(now.Unix())
+	case pb.PortNum_NEIGHBORINFO_APP:
+		var ni pb.NeighborInfo
+		if err := proto.Unmarshal(dec.Payload, &ni); err != nil || from == 0 {
+			return
+		}
+		node := c.ensureNodeLocked(from)
+		neighbors := make([]Neighbor, 0, len(ni.GetNeighbors()))
+		for _, nb := range ni.GetNeighbors() {
+			if nb == nil || nb.NodeId == 0 {
+				continue
+			}
+			neighbors = append(neighbors, Neighbor{NodeID: nb.NodeId, Snr: nb.Snr})
+		}
+		sort.Slice(neighbors, func(i, j int) bool { return neighbors[i].NodeID < neighbors[j].NodeID })
+		node.Neighbors = neighbors
+		ts := now.Unix()
+		if p.RxTime != nil && *p.RxTime > 1_600_000_000 {
+			ts = int64(*p.RxTime)
+		}
+		node.NeighborTime = ts
+		node.LastHeard = uint32(now.Unix())
+		c.changed()
+	case pb.PortNum_WAYPOINT_APP:
+		var wp pb.Waypoint
+		if err := proto.Unmarshal(dec.Payload, &wp); err != nil || from == 0 {
+			return
+		}
+		if wp.GetLatitudeI() == 0 && wp.GetLongitudeI() == 0 {
+			return
+		}
+		ts := now.Unix()
+		if p.RxTime != nil && *p.RxTime > 1_600_000_000 {
+			ts = int64(*p.RxTime)
+		}
+		entry := &Waypoint{
+			ID:          wp.GetId(),
+			From:        from,
+			Name:        wp.GetName(),
+			Description: wp.GetDescription(),
+			Icon:        wp.GetIcon(),
+			Latitude:    float64(wp.GetLatitudeI()) * 1e-7,
+			Longitude:   float64(wp.GetLongitudeI()) * 1e-7,
+			Expire:      int64(wp.GetExpire()),
+			LockedTo:    wp.GetLockedTo(),
+			Time:        ts,
+			Mine:        from == c.myNum,
+		}
+		if entry.ID == 0 {
+			entry.ID = p.Id
+		}
+		if c.waypoints == nil {
+			c.waypoints = map[uint32]*Waypoint{}
+		}
+		c.waypoints[entry.ID] = entry
+		if node := c.nodes[from]; node != nil {
+			node.LastHeard = uint32(now.Unix())
+		}
+		c.changed()
 	case pb.PortNum_ADMIN_APP:
 		c.handleAdminLocked(p, dec, now)
 	}
@@ -1143,5 +1262,20 @@ func (c *Client) Snapshot() State {
 	})
 	st.Nodes = nodes
 	st.Messages = append([]Message(nil), c.msgs...)
+	waypoints := make([]Waypoint, 0, len(c.waypoints))
+	for _, wp := range c.waypoints {
+		if wp == nil {
+			continue
+		}
+		cp := *wp
+		waypoints = append(waypoints, cp)
+	}
+	sort.SliceStable(waypoints, func(i, j int) bool {
+		if waypoints[i].Time != waypoints[j].Time {
+			return waypoints[i].Time > waypoints[j].Time
+		}
+		return waypoints[i].ID < waypoints[j].ID
+	})
+	st.Waypoints = waypoints
 	return st
 }

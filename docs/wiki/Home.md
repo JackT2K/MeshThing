@@ -8,8 +8,8 @@ These pages are a practical **how-to guide**: what MeshThing can do and how to u
 
 1. [Flash MeshThing onto your Car Thing](Flashing.md)
 2. [Connect the Car Thing to your Meshtastic radio](Connecting-Bluetooth.md)
-3. [Using MeshThing: tabs, controls, and features](Using-MeshThing.md)
-4. [Keyboard, emoji, reactions, and replies](Keyboard-and-Messages.md)
+3. [Using MeshThing: tabs, controls, and features](Using-MeshThing.md) — chats, search, quick replies, favorites/muting, wake rules, node trends/neighbors/links, waypoints, node admin, and channel sharing
+4. [Keyboard, emoji, reactions, replies, resend, and drafts](Keyboard-and-Messages.md)
 5. [Tips and troubleshooting](Tips-and-Troubleshooting.md)
 
 ## What it looks like

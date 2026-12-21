@@ -16,7 +16,10 @@
 ## Screen and controls
 
 - **Screen is dim:** tap the screen or turn the knob to wake it, or change **Screen timeout** in Settings.
-- **Screen is off:** tap the screen, turn the knob, press a preset button, or press the **fifth top button**. If it was put to sleep with the fifth button, touch, knob, and preset buttons are ignored to prevent pocket bumps — press the **fifth button** again to wake it, or receive a message while **Wake on new message** is on.
+- **Screen is off:** tap the screen, turn the knob, press a preset button, or press the **fifth top button**. If it was put to sleep with the fifth button, touch, knob, and preset buttons are ignored to prevent pocket bumps — press the **fifth button** again to wake it, or receive a message allowed by **Settings → Wake for messages** (All messages / DMs & favorites only / Never). Check **Quiet hours** and **Keep locked on message wake** if messages do not wake or unlock the screen as expected.
+- **Mesh links is empty:** enable the Neighbor Info module on a node (Settings → Module Config) and wait for its next broadcast.
+- **No waypoint markers:** waypoints come from other nodes via the Waypoint app; use **Map → Drop** to send one from MeshThing.
+- **Node settings missing sections:** some firmware builds omit optional config or module sections; only what the connected node reports is shown.
 - **Fifth button does nothing:** make sure the device is running the current image; the fifth button is mapped to sleep/wake, while the first four preset buttons switch tabs.
 - **Knob feels backwards:** turn on **Knob direction → Reversed** in Settings.
 

@@ -28,6 +28,38 @@ type TracerouteResult struct {
 	SnrBack    []int32  `json:"snr_back,omitempty"`
 }
 
+// Neighbor is one link from a NeighborInfo report (SNR in dB).
+type Neighbor struct {
+	NodeID uint32  `json:"node_id"`
+	Snr    float32 `json:"snr"`
+}
+
+// Waypoint is a shared location from the WAYPOINT_APP port.
+type Waypoint struct {
+	ID          uint32  `json:"id"`
+	From        uint32  `json:"from,omitempty"`
+	Name        string  `json:"name"`
+	Description string  `json:"description,omitempty"`
+	Icon        uint32  `json:"icon,omitempty"`
+	Latitude    float64 `json:"latitude"`
+	Longitude   float64 `json:"longitude"`
+	Expire      int64   `json:"expire,omitempty"`
+	LockedTo    uint32  `json:"locked_to,omitempty"`
+	Time        int64   `json:"time,omitempty"`
+	Mine        bool    `json:"mine,omitempty"`
+}
+
+// SendWaypointRequest is the payload accepted by POST /api/waypoint.
+type SendWaypointRequest struct {
+	Name        string  `json:"name"`
+	Description string  `json:"description,omitempty"`
+	Latitude    float64 `json:"latitude"`
+	Longitude   float64 `json:"longitude"`
+	Icon        uint32  `json:"icon,omitempty"`
+	Expire      int64   `json:"expire,omitempty"`
+	Channel     uint32  `json:"channel,omitempty"`
+}
+
 // Node is a known mesh participant.
 type Node struct {
 	Num                uint32            `json:"num"`
@@ -60,6 +92,8 @@ type Node struct {
 	AirPm100           *uint32           `json:"air_pm100,omitempty"`
 	TelemetryTime      int64             `json:"telemetry_time,omitempty"`
 	Traceroute         *TracerouteResult `json:"traceroute,omitempty"`
+	Neighbors          []Neighbor        `json:"neighbors,omitempty"`
+	NeighborTime       int64             `json:"neighbor_time,omitempty"`
 	ViaMqtt            bool              `json:"via_mqtt,omitempty"`
 	IsFavorite         bool              `json:"is_favorite,omitempty"`
 	IsSelf             bool              `json:"is_self,omitempty"`
@@ -86,21 +120,22 @@ type Message struct {
 
 // State is the complete snapshot consumed by the web UI.
 type State struct {
-	Mode            string    `json:"mode"`
-	Link            string    `json:"link"`
-	LinkError       string    `json:"link_error,omitempty"`
-	TargetAddr      string    `json:"target_addr,omitempty"`
-	BTName          string    `json:"bt_name,omitempty"`
-	MyNodeNum       uint32    `json:"my_node_num"`
-	Firmware        string    `json:"firmware,omitempty"`
-	Region          string    `json:"region,omitempty"`
-	ModemPreset     string    `json:"modem_preset,omitempty"`
-	HopLimit        uint32    `json:"hop_limit"`
-	Role            string    `json:"role,omitempty"`
-	Channels        []Channel `json:"channels"`
-	Nodes           []Node    `json:"nodes"`
-	Messages        []Message `json:"messages"`
-	MaxMessageBytes int       `json:"max_message_bytes"`
+	Mode            string     `json:"mode"`
+	Link            string     `json:"link"`
+	LinkError       string     `json:"link_error,omitempty"`
+	TargetAddr      string     `json:"target_addr,omitempty"`
+	BTName          string     `json:"bt_name,omitempty"`
+	MyNodeNum       uint32     `json:"my_node_num"`
+	Firmware        string     `json:"firmware,omitempty"`
+	Region          string     `json:"region,omitempty"`
+	ModemPreset     string     `json:"modem_preset,omitempty"`
+	HopLimit        uint32     `json:"hop_limit"`
+	Role            string     `json:"role,omitempty"`
+	Channels        []Channel  `json:"channels"`
+	Nodes           []Node     `json:"nodes"`
+	Messages        []Message  `json:"messages"`
+	Waypoints       []Waypoint `json:"waypoints,omitempty"`
+	MaxMessageBytes int        `json:"max_message_bytes"`
 }
 
 // SendRequest is the payload accepted by POST /api/send.
