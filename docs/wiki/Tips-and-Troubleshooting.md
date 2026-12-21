@@ -22,6 +22,7 @@
 - **Node settings missing sections:** some firmware builds omit optional config or module sections; only what the connected node reports is shown.
 - **Fifth button does nothing:** make sure the device is running the current image; the fifth button is mapped to sleep/wake, while the first four preset buttons switch tabs.
 - **Knob feels backwards:** turn on **Knob direction → Reversed** in Settings.
+- **Small mystery:** five quick taps on the top-left **MESHTHING** wordmark might wake something up.
 
 ## Messages and map
 
