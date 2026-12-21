@@ -10,16 +10,16 @@ MeshThing is designed for the Car Thing's touchscreen, rotary knob, and physical
 | Rotary knob | Turn to move through lists, scroll, walk keyboard keys, and zoom the map. Press to select, type, or open. |
 | Back button (below the knob) | Go back one step, close menus/keyboard, or leave node detail/map. |
 | Top preset buttons 1–4 | Jump directly to **Chats**, **Nodes**, **Radio**, and **Settings**. |
-| Fifth top button (far right) | Instantly turn the screen off or wake it. |
-| Touch or knob input | Wakes a dimmed or sleeping screen and restarts the inactivity timers. |
+| Fifth top button (far right) | Turn the screen off; when asleep this way, press it again to wake. Touch, knob, and preset buttons are ignored so pocket bumps keep it dark. |
+| Touch or knob input | Wakes a dimmed screen or a timeout-sleeping screen and restarts the inactivity timers. Does not wake sleep started with the fifth button. |
 
 ## Screen sleep and wake
 
 - **Screen timeout** dims the screen after inactivity; touching or turning the knob wakes it fully.
-- **Sleep** turns the display completely off after the chosen time (Off, 30 seconds–1 hour).
-- The **fifth top button** toggles sleep/wake immediately.
+- **Sleep** turns the display completely off after the chosen time (Off, 30 seconds–1 hour). Timeout sleep wakes on touch, knob, preset buttons, or the fifth button.
+- Pressing the **fifth top button** while awake turns the screen off in a pocket-safe locked sleep: touch, knob, and preset buttons are ignored so accidental bumps keep it dark. Press the **fifth top button** again to wake it.
+- With **Wake on new message** on, a new incoming message also wakes a locked screen, and normal touch control resumes. Turn it off to stay dark until the fifth button is pressed.
 - While the screen is off, Bluetooth and message reception stay active.
-- With **Wake on new message** on, a new incoming message wakes the screen; turn it off to stay dark until you touch the device.
 
 ## Chats
 

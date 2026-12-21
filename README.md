@@ -323,7 +323,7 @@ Default mapping (editable with `--input-map`):
 | Knob press / `Enter` | `select` — open composer, send DM, connect to highlighted node, press key |
 | Back button / `Esc` | `back` — close keyboard, leave a tab |
 | Preset 1–4 (`1`–`4`) | Chats / Nodes / Radio / Settings |
-| Fifth top button (`KEY_M`) | `sleep` — toggle screen sleep/wake immediately (BLE stays connected) |
+| Fifth top button (`KEY_M`) | `sleep` — turn the screen off; when slept this way, the fifth button (or a new message while **Wake on new message** is on) wakes it. Touch, knob, and preset buttons are ignored so pocket bumps keep it dark. |
 | Right arrow | open composer (Chats) |
 
 Because the exact evdev codes emitted by each Car Thing image/device tree can
@@ -448,7 +448,10 @@ composer, and the on-screen QWERTY/numeric keyboard.
     backlight and wakes on any touch/knob input), **Sleep** (off, 30 s–1 h;
     turns the display off after inactivity and restores brightness on touch,
     knob input, or—when **Wake on new message** is enabled—a new incoming
-    message), **Theme** (Forest, Ocean, Ember, Violet, Daylight; recolors the
+    message). Pressing the fifth top button to sleep uses a pocket-safe lock:
+    touch, knob, and preset buttons are ignored until that button is pressed
+    again, or a message wakes it while **Wake on new message** is on. **Theme**
+    (Forest, Ocean, Ember, Violet, Daylight; recolors the
     UI and map), 12/24-hour clock, manual UTC offset, knob/arrow direction
     (normal/reversed), normal/large text size, message history limit
     (250–5000, trims RAM+disk), auto-connect on boot, show/hide message

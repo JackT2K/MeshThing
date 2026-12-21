@@ -126,6 +126,7 @@
     picker: null,
     idle: false,
     asleep: false,
+    buttonSleep: false,
     idleTimer: null,
     sleepTimer: null,
     nodeSettings: null,
@@ -2162,6 +2163,8 @@
   function action(act) {
     if (!act) return;
     if (act === 'sleep') { toggleScreenSleep(); return; }
+    // Button-sleep is touch-locked: ignore knob, presets and back until awake.
+    if (ui.asleep && ui.buttonSleep) return;
     touchActivity();
     if (ui.prefs && ui.prefs.knob_reverse) {
       if (act === 'up') act = 'down';
@@ -2853,6 +2856,21 @@
     ui.sleepTimer = null;
   }
 
+  function readButtonSleepFlag() {
+    try { return sessionStorage.getItem('mtButtonAsleep') === '1'; } catch { return false; }
+  }
+
+  function setButtonSleepFlag(on) {
+    try {
+      if (on) sessionStorage.setItem('mtButtonAsleep', '1');
+      else sessionStorage.removeItem('mtButtonAsleep');
+    } catch {}
+  }
+
+  function syncButtonSleep() {
+    document.body.classList.toggle('button-asleep', !!(ui.asleep && ui.buttonSleep));
+  }
+
   function updateIdleTimer() {
     clearPowerTimers();
     if (ui.asleep) return;
@@ -2876,6 +2894,9 @@
     if (ui.asleep) return;
     ui.asleep = true;
     ui.idle = false;
+    ui.buttonSleep = false;
+    setButtonSleepFlag(false);
+    syncButtonSleep();
     apiPost('/api/display/sleep', { asleep: true }).catch(() => {});
   }
 
@@ -2883,6 +2904,9 @@
     let changed = false;
     if (ui.asleep) {
       ui.asleep = false;
+      ui.buttonSleep = false;
+      setButtonSleepFlag(false);
+      syncButtonSleep();
       apiPost('/api/display/sleep', { asleep: false }).catch(() => {});
       changed = true;
     }
@@ -2903,10 +2927,17 @@
     clearPowerTimers();
     ui.idle = false;
     ui.asleep = true;
+    // Sleep requested with the fifth button: stay dark on touch/knob bumps
+    // until the fifth button is pressed again (or a message wakes us when
+    // Wake on new message is enabled).
+    ui.buttonSleep = true;
+    setButtonSleepFlag(true);
+    syncButtonSleep();
     apiPost('/api/display/sleep', { asleep: true }).catch(() => {});
   }
 
   function touchActivity() {
+    if (ui.asleep && ui.buttonSleep) return;
     wakeDisplay();
     updateIdleTimer();
   }
@@ -4112,6 +4143,8 @@
         clearPowerTimers();
         ui.asleep = true;
         ui.idle = false;
+        ui.buttonSleep = readButtonSleepFlag();
+        syncButtonSleep();
       } else if (info.idle) {
         ui.idle = true;
         if (ui.sleepTimer === null) updateIdleTimer();

@@ -518,6 +518,9 @@ code {
   overflow: hidden;
 }
 
+/* Fifth-button sleep is locked against touch/knob/pocket bumps. */
+body.button-asleep #app { pointer-events: none; }
+
 /* ---------- top bar ---------- */
 .topbar {
   flex: none;
