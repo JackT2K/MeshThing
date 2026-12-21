@@ -1971,6 +1971,7 @@
     // disappear when the filtered node count crosses an arbitrary limit.
     if (!mapDetailSuppressed && markers.length) {
       ctx.font = '600 10px "DejaVu Sans", sans-serif';
+      ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
       for (let i = 0; i < markers.length; i++) {
         const mk = markers[i];
@@ -2015,6 +2016,7 @@
     }
     if (!mapDetailSuppressed && wpMarkers.length) {
       ctx.font = '700 10px "DejaVu Sans", sans-serif';
+      ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
       for (let i = 0; i < wpMarkers.length; i++) {
         const mk = wpMarkers[i];
