@@ -8,6 +8,7 @@ The Nodes tab **Map** button opens a fully offline map stored on the Car Thing. 
 - [Map markers and labels](#map-markers-and-labels)
 - [Estimated coverage blobs](#estimated-coverage-blobs)
 - [Waypoints](#waypoints)
+- [Waypoint list and visibility](#waypoint-list-and-visibility)
 - [Panning, zooming and smoothness](#panning-zooming-and-smoothness)
 
 ## Opening the map
@@ -54,7 +55,9 @@ Shared **waypoints** appear as diamond markers with their names. Tap a waypoint 
 - **Delete** asks for a second tap, then broadcasts a Meshtastic deletion (`expire=1`) on the waypoint's channel so other nodes remove it too.
 - **Waypoints** in the map toolbar toggles waypoint markers on and off.
 
-![Waypoint details over the map](../screenshots/waypoint.png)
+| Waypoint details | Waypoint list |
+| --- | --- |
+| ![Waypoint details over the map](../screenshots/waypoint.png) | ![Waypoint list](../screenshots/waypoint-list.png) |
 
 To send a waypoint:
 
@@ -66,9 +69,19 @@ To send a waypoint:
 
 The Drop button stays highlighted while placement mode is active; close the map or tap Drop again to cancel.
 
-| Waypoint channel picker | Drop waypoint dialog |
-| --- | --- |
-| ![Waypoint channel picker](../screenshots/waypoint-channel.png) | ![Drop waypoint dialog](../screenshots/waypoint-drop.png) |
+| Waypoint channel picker | Expires picker | Drop waypoint dialog |
+| --- | --- | --- |
+| ![Waypoint channel picker](../screenshots/waypoint-channel.png) | ![Waypoint expiry picker](../screenshots/waypoint-expiry.png) | ![Drop waypoint dialog](../screenshots/waypoint-drop.png) |
+
+## Waypoint list and visibility
+
+- **WP List** shows every active waypoint with its channel, description, expiry, and distance/bearing from the connected node. Each row has a **Hide/Show** button.
+- Tapping a row closes the list and centers the map on that waypoint; hidden waypoints are shown automatically when you jump to them.
+- **Hide** is stored locally on the Car Thing and removes the waypoint only from this device's map. The map's **Hidden N** button restores hidden waypoints.
+- **Waypoints** in the map toolbar toggles all waypoint markers off and on without changing the list.
+- **Delete** in the waypoint details panel asks for a second tap, then broadcasts a Meshtastic deletion (`expire=1`) on the waypoint's channel so other nodes remove it too.
+
+![Waypoint list, hide/show, map centering, and marker toggle](../screenshots/waypoint-list.gif)
 
 ## Panning, zooming and smoothness
 

@@ -86,13 +86,19 @@ Screenshots and animations use the built-in themes (**Forest**, **Ocean**, **Emb
 
 **Waypoints on the offline map** (received waypoints appear as diamonds; tap one for description, distance/heading from the connected node, expiry, Hide or Delete; **WP List** opens a scrollable waypoint list that centers the map when a row is tapped; use the **Waypoints** toolbar button to show/hide markers and **Hidden** to restore locally hidden ones; Drop places a new one with channel and expiry options):
 
-![Waypoint details](docs/screenshots/waypoint.png)
-
-**Dropping a waypoint on a specific channel** (custom channel picker defaults to Primary):
-
-| Waypoint channel picker | Drop waypoint dialog |
+| Waypoint details | Waypoint list |
 | --- | --- |
-| ![Waypoint channel picker](docs/screenshots/waypoint-channel.png) | ![Drop waypoint dialog](docs/screenshots/waypoint-drop.png) |
+| ![Waypoint details](docs/screenshots/waypoint.png) | ![Waypoint list](docs/screenshots/waypoint-list.png) |
+
+**Dropping a waypoint on a specific channel with an expiry** (custom pickers default to Primary and 7 days):
+
+| Waypoint channel picker | Expires picker | Drop waypoint dialog |
+| --- | --- | --- |
+| ![Waypoint channel picker](docs/screenshots/waypoint-channel.png) | ![Waypoint expiry picker](docs/screenshots/waypoint-expiry.png) | ![Drop waypoint dialog](docs/screenshots/waypoint-drop.png) |
+
+**Waypoint list and map visibility:** open **WP List**, hide one waypoint locally, tap a row to center the map on it, restore hidden waypoints, then toggle **Waypoints** markers off and back on.
+
+![Waypoint list and map visibility](docs/screenshots/waypoint-list.gif)
 
 **Node actions and local module configuration** (each is its own Settings sub-page):
 
@@ -718,18 +724,18 @@ It listens on `127.0.0.1` by default; do not expose it to untrusted networks
 ## Prebuilt custom image (Thing Labs 8.9.2 base)
 
 A ready-to-flash image is attached to the
-[v1.10.0 release](https://github.com/JackT2K/MeshThing/releases/tag/v1.10.0):
+[v1.10.1 release](https://github.com/JackT2K/MeshThing/releases/tag/v1.10.1):
 
-- [MeshThing-CarThing-ThingLabs-8.9.2.zip](https://github.com/JackT2K/MeshThing/releases/download/v1.10.0/MeshThing-CarThing-ThingLabs-8.9.2.zip)
-- [SHA-256 checksum](https://github.com/JackT2K/MeshThing/releases/download/v1.10.0/MeshThing-CarThing-ThingLabs-8.9.2.zip.sha256)
+- [MeshThing-CarThing-ThingLabs-8.9.2.zip](https://github.com/JackT2K/MeshThing/releases/download/v1.10.1/MeshThing-CarThing-ThingLabs-8.9.2.zip)
+- [SHA-256 checksum](https://github.com/JackT2K/MeshThing/releases/download/v1.10.1/MeshThing-CarThing-ThingLabs-8.9.2.zip.sha256)
 
-**v1.10.0 brings the new Settings experience and node administration tools:**
-Settings is split into category sub-pages with a sticky search that filters
-live across every page, and settings added since v1.9.2 include remote node
-administration over encrypted mesh messages, Security admin-key slots with a
-guided setup-admin radio wizard, and local node config backup/restore with a
-saved-backups list. Images, GIFs and the wiki were refreshed for the new
-Settings UI. The previous
+**v1.10.1 brings major waypoint improvements:** fixed tapping the map to drop
+a waypoint at the correct longitude, added waypoint expiry choices, local
+Hide/Hidden restore, confirmed Delete broadcast, map Waypoints visibility
+toggle, a scrollable **WP List** with tap-to-center map navigation, and
+distance/heading details from the connected node. README, Wiki, screenshots
+and GIFs were refreshed for the new waypoint UI. The previous
+[v1.10.0 release](https://github.com/JackT2K/MeshThing/releases/tag/v1.10.0),
 [v1.9.2 release](https://github.com/JackT2K/MeshThing/releases/tag/v1.9.2)
 and [v1.9.1 release](https://github.com/JackT2K/MeshThing/releases/tag/v1.9.1)
 remain available for rollback.
