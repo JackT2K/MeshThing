@@ -2558,7 +2558,7 @@
     const scale = Math.min(cw / 2, ch) * ui.mapCam.zoom;
     const wx = ui.mapCam.cx + (px - cw / 2) / scale;
     const wy = ui.mapCam.cy + (py - ch / 2) / scale;
-    let lon = wx * 360 - 180;
+    let lon = wx * 180 - 180;
     lon = ((lon + 180) % 360 + 360) % 360 - 180;
     const lat = clamp(90 - wy * 180, -90, 90);
     return { lat: Math.round(lat * 1e5) / 1e5, lon: Math.round(lon * 1e5) / 1e5 };
