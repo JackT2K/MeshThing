@@ -614,6 +614,18 @@ func (f *fakeBackend) RunRemoteNodeAction(ctx context.Context, nodeNum uint32, a
 	return nil
 }
 
+func (f *fakeBackend) AdminSetupInfo() (app.AdminSetupInfo, error) {
+	return app.AdminSetupInfo{}, nil
+}
+
+func (f *fakeBackend) AdminSetupScan(ctx context.Context, timeout time.Duration) ([]transport.DeviceInfo, error) {
+	return nil, nil
+}
+
+func (f *fakeBackend) SetupAdminOnNode(ctx context.Context, targetAddr, targetPIN string) (app.AdminSetupResult, error) {
+	return app.AdminSetupResult{}, nil
+}
+
 func (f *fakeBackend) RequestNodeTool(nodeNum uint32, tool string) (uint32, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

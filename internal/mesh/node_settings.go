@@ -2,6 +2,7 @@ package mesh
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"sort"
@@ -22,16 +23,17 @@ type SettingOption struct {
 
 // NodeSettingField describes one editable Meshtastic node setting.
 type NodeSettingField struct {
-	Key     string          `json:"key"`
-	Label   string          `json:"label"`
-	Type    string          `json:"type"` // toggle, select, number, text
-	Value   any             `json:"value"`
-	Options []SettingOption `json:"options,omitempty"`
-	Min     *int            `json:"min,omitempty"`
-	Max     *int            `json:"max,omitempty"`
-	Step    int             `json:"step,omitempty"`
-	Unit    string          `json:"unit,omitempty"`
-	Help    string          `json:"help,omitempty"`
+	Key      string          `json:"key"`
+	Label    string          `json:"label"`
+	Type     string          `json:"type"` // toggle, select, number, text
+	Value    any             `json:"value"`
+	Options  []SettingOption `json:"options,omitempty"`
+	Min      *int            `json:"min,omitempty"`
+	Max      *int            `json:"max,omitempty"`
+	Step     int             `json:"step,omitempty"`
+	Unit     string          `json:"unit,omitempty"`
+	Help     string          `json:"help,omitempty"`
+	ReadOnly bool            `json:"readonly,omitempty"`
 }
 
 // NodeSettingSection groups related settings. The section ID is also the key
@@ -120,6 +122,10 @@ func numberField(key, label string, val, min, max, step int, unit, help string) 
 
 func textField(key, label, val, help string) NodeSettingField {
 	return NodeSettingField{Key: key, Label: label, Type: "text", Value: val, Help: help}
+}
+
+func readonlyField(key, label, val, help string) NodeSettingField {
+	return NodeSettingField{Key: key, Label: label, Type: "text", Value: val, Help: help, ReadOnly: true}
 }
 
 // sendAdmin sends an ADMIN_APP packet to the local node. When wantReply is
@@ -314,6 +320,16 @@ func (c *Client) handleAdminLocked(pkt *pb.MeshPacket, dec *pb.Data, now time.Ti
 		default:
 		}
 	}
+}
+
+// SecurityPublicKey returns this radio's public key as base64, if generated.
+func (c *Client) SecurityPublicKey() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.securityCfg == nil || len(c.securityCfg.GetPublicKey()) == 0 {
+		return ""
+	}
+	return base64.StdEncoding.EncodeToString(c.securityCfg.GetPublicKey())
 }
 
 // NodeSettings returns the current Meshtastic node settings and the form schema.

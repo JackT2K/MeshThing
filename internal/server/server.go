@@ -30,6 +30,9 @@ type Backend interface {
 	Connect(address, pin string) error
 	Disconnect() error
 	Scan(ctx context.Context, timeout time.Duration) ([]transport.DeviceInfo, error)
+	AdminSetupInfo() (app.AdminSetupInfo, error)
+	AdminSetupScan(ctx context.Context, timeout time.Duration) ([]transport.DeviceInfo, error)
+	SetupAdminOnNode(ctx context.Context, targetAddr, targetPIN string) (app.AdminSetupResult, error)
 	Settings() app.SettingsInfo
 	UpdateDisplay(req display.UpdateRequest) (app.SettingsInfo, error)
 	ClearHistory() error
@@ -89,6 +92,9 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/connect", s.handleConnect)
 	s.mux.HandleFunc("POST /api/disconnect", s.handleDisconnect)
 	s.mux.HandleFunc("GET /api/scan", s.handleScan)
+	s.mux.HandleFunc("GET /api/admin-setup/info", s.handleAdminSetupInfo)
+	s.mux.HandleFunc("POST /api/admin-setup/scan", s.handleAdminSetupScan)
+	s.mux.HandleFunc("POST /api/admin-setup/run", s.handleAdminSetupRun)
 	s.mux.HandleFunc("GET /api/settings", s.handleSettings)
 	s.mux.HandleFunc("POST /api/settings", s.handleUpdateSettings)
 	s.mux.HandleFunc("POST /api/display/idle", s.handleDisplayIdle)
@@ -190,6 +196,45 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"id": id})
+}
+
+func (s *Server) handleAdminSetupInfo(w http.ResponseWriter, r *http.Request) {
+	info, err := s.backend.AdminSetupInfo()
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, info)
+}
+
+func (s *Server) handleAdminSetupScan(w http.ResponseWriter, r *http.Request) {
+	devices, err := s.backend.AdminSetupScan(r.Context(), 6*time.Second)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"devices": devices})
+}
+
+func (s *Server) handleAdminSetupRun(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Address string `json:"address"`
+		Pin     string `json:"pin"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("invalid JSON: %w", err))
+		return
+	}
+	res, err := s.backend.SetupAdminOnNode(r.Context(), req.Address, req.Pin)
+	if err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, mesh.ErrNotReady) {
+			status = http.StatusServiceUnavailable
+		}
+		writeErr(w, status, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
 }
 
 func (s *Server) handleConnect(w http.ResponseWriter, r *http.Request) {

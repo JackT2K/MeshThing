@@ -62,7 +62,9 @@ Screenshots and animations use the built-in themes (**Forest**, **Ocean**, **Emb
 
 ![Mesh links topology](docs/screenshots/topology.png)
 
-**Remote node management:** remote nodes have a **Remote admin** button in Node Details. It can send PKI-encrypted admin actions (reboot, shutdown, reset config, reset node DB, factory reset) and read/edit remote configuration one section at a time over LoRa (identity, LoRa, device, position, power, display, Bluetooth, security and local modules). Only the selected section is fetched to keep mesh traffic low; changes are sent with a session passkey and may restart the remote node. The remote node must list the connected radio's public key in its **Security → Admin keys**.
+**Remote node management:** remote nodes have a **Remote admin** button in Node Details. It can send PKI-encrypted admin actions (reboot, shutdown, reset config, reset node DB, factory reset) and read/edit remote configuration one section at a time over LoRa (identity, LoRa, device, position, power, display, Bluetooth, security and local modules). Only the selected section is fetched to keep mesh traffic low; changes are sent with a session passkey and may restart the remote node. The remote node must list the connected radio's public key in its **Security → Admin keys**. Security settings now show the node's own public key and three editable **Admin key** slots (base64, 32 bytes).
+
+**Setup admin wizard:** Radio → **Setup admin on another node…** walks through authorizing the current radio on a second BLE node: it captures the current radio's public key, can temporarily disconnect and scan nearby BLE nodes, connects to the target with its PIN, adds the public key to the target's Security admin keys (if not already present), and automatically reconnects the original radio. If anything fails, the original radio is still restored.
 
 **Waypoints on the offline map** (received waypoints appear as diamonds; tap one for description, distance/bearing, and expiry, or use Drop to place one):
 

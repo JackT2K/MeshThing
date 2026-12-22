@@ -56,7 +56,7 @@
     lockBanner: $('lockBanner'), lockBannerText: $('lockBannerText'),
     quickRepliesModal: $('quickRepliesModal'), topologyModal: $('topologyModal'),
     waypointModal: $('waypointModal'), channelDetailModal: $('channelDetailModal'),
-    channelShareModal: $('channelShareModal'), infoModal: $('infoModal'), storageModal: $('storageModal'), remoteAdminModal: $('remoteAdminModal'),
+    channelShareModal: $('channelShareModal'), infoModal: $('infoModal'), storageModal: $('storageModal'), remoteAdminModal: $('remoteAdminModal'), adminSetupModal: $('adminSetupModal'), adminSetupStartBtn: $('adminSetupStartBtn'),
     searchOverlay: $('searchOverlay'), searchInput: $('searchInput'),
     searchSummary: $('searchSummary'), searchResults: $('searchResults'), searchCloseBtn: $('searchCloseBtn'),
     gameOverlay: $('gameOverlay'), gameCanvas: $('gameCanvas'), gameBest: $('gameBest'),
@@ -165,6 +165,7 @@
     nodeActionTimer: null,
     nodeActionBusy: false,
     remoteAdmin: null,
+    adminSetup: null,
     channelModal: null,
     infoModal: null,
     storageModalOpen: false,
@@ -936,6 +937,7 @@
     guardTap();
     if (ui.infoModal) closeInfoModal();
     if (ui.remoteAdmin) closeRemoteAdmin();
+    if (ui.adminSetup && !ui.adminSetup.running) closeAdminSetup();
     if (ui.storageModalOpen) closeStorageModal();
     if (ui.picker) closePicker();
     if (ui.channelModal) closeChannelModal();
@@ -3591,6 +3593,15 @@
     if (act === 'sleep') { toggleScreenSleep(); return; }
     // Button-sleep is touch-locked: ignore knob, presets and back until unlocked.
     if (ui.buttonSleep) return;
+    if (ui.adminSetup) {
+      if (!ui.adminSetup.running) {
+        if (act === 'back' || act === 'left') closeAdminSetup();
+        else if (act === 'up' || act === 'down') {
+          if (els.adminSetupModal) els.adminSetupModal.scrollTop += act === 'down' ? 70 : -70;
+        }
+      }
+      return;
+    }
     if (ui.remoteAdmin) {
       if (act === 'back' || act === 'left') closeRemoteAdmin();
       else if (act === 'up' || act === 'down') {
@@ -5658,7 +5669,9 @@
   function nodeFieldHTML(f) {
     const help = f.help ? `<div class="setting-sub">${esc(f.help)}</div>` : '';
     let control = '';
-    if (f.type === 'toggle') {
+    if (f.readonly) {
+      control = `<div class="node-readonly">${esc(f.value === undefined || f.value === null ? '' : String(f.value))}</div>`;
+    } else if (f.type === 'toggle') {
       control = `<button class="switch node-switch ${f.value ? 'on' : ''}" type="button" role="switch" aria-checked="${f.value ? 'true' : 'false'}" data-field-key="${esc(f.key)}" data-type="toggle"><span class="knob"></span></button>`;
     } else if (f.type === 'select') {
       const cur = Number(f.value);
@@ -5684,6 +5697,7 @@
         short_name: 4, long_name: 39, wifi_ssid: 32, wifi_psk: 64, ntp_server: 64,
         rsyslog_server: 64, address: 64, username: 64, password: 64, root: 32,
         allow_input_source: 32, name: 20, ipv4_ip: 15, ipv4_gateway: 15, ipv4_subnet: 15, ipv4_dns: 15,
+        admin_key_1: 64, admin_key_2: 64, admin_key_3: 64,
       };
       const maxLen = maxLens[f.key] || 80;
       const v = f.value === undefined || f.value === null ? '' : String(f.value);
@@ -6538,6 +6552,203 @@
     }
   }
 
+  /* ---------------- setup admin wizard ---------------- */
+
+  function openAdminSetup() {
+    guardTap();
+    if (ui.kb) closeKeyboard(true);
+    if (ui.picker) closePicker();
+    ui.adminSetup = {
+      info: null,
+      loadingInfo: true,
+      error: '',
+      devices: null,
+      scanned: false,
+      scanning: false,
+      targetAddr: '',
+      targetPin: '123456',
+      running: false,
+      result: null,
+      reconnected: false,
+    };
+    renderAdminSetupModal();
+    if (els.adminSetupModal) els.adminSetupModal.scrollTop = 0;
+    fetch('/api/admin-setup/info')
+      .then((r) => r.json().then((d) => ({ ok: r.ok, d })))
+      .then(({ ok, d }) => {
+        const m = ui.adminSetup;
+        if (!m) return;
+        m.loadingInfo = false;
+        if (!ok) throw new Error((d && d.error) || 'Could not read current radio');
+        m.info = d;
+        renderAdminSetupModal();
+      })
+      .catch((e) => {
+        const m = ui.adminSetup;
+        if (!m) return;
+        m.loadingInfo = false;
+        m.error = e.message || 'Could not read current radio';
+        renderAdminSetupModal();
+      });
+  }
+
+  function closeAdminSetup() {
+    guardTap();
+    if (!ui.adminSetup || ui.adminSetup.running) return;
+    ui.adminSetup = null;
+    if (els.adminSetupModal) {
+      els.adminSetupModal.classList.add('hidden');
+      els.adminSetupModal.innerHTML = '';
+    }
+  }
+
+  function renderAdminSetupModal() {
+    if (!els.adminSetupModal) return;
+    const m = ui.adminSetup;
+    if (!m) {
+      els.adminSetupModal.classList.add('hidden');
+      els.adminSetupModal.innerHTML = '';
+      return;
+    }
+    let body = '';
+    if (m.result) {
+      const r = m.result;
+      const statusCls = r.added || r.already ? '' : ' error';
+      body = `<div class="banner${statusCls}">${esc(r.message || (r.already ? 'Admin key already present.' : 'Admin key added.'))}</div>
+        <div class="setting-row"><div class="node-field-label"><div class="setting-title">Target node</div><div class="setting-sub">${esc(r.target_name || '')}</div></div><div class="node-readonly">${esc(r.target_address || '')}</div></div>
+        <div class="setting-row"><div class="node-field-label"><div class="setting-title">Original radio</div><div class="setting-sub">${m.reconnected ? 'Reconnected' : 'Reconnecting…'}</div></div><div class="node-readonly">${esc(r.original_address || '')}</div></div>
+        <div class="setting-row"><div class="node-field-label"><div class="setting-title">Admin public key</div><div class="setting-sub">Authorized on the target node</div></div><div class="node-readonly">${esc(r.public_key || '')}</div></div>
+        <div class="hint">${esc((r.added ? 'Added' : (r.already ? 'Already present' : 'Not added')) + ' · ' + (r.target_name || r.target_address || 'target'))}</div>`;
+    } else if (m.running) {
+      body = `<div class="admin-setup-progress">
+          <div class="setting-title">Running setup walkthrough…</div>
+          <div class="setting-sub">1. Disconnect current radio<br>2. Connect to the target node over Bluetooth<br>3. Read and update its Security admin keys<br>4. Reconnect the original radio</div>
+          <div class="hint">This can take a minute or two over Bluetooth LE. Keep the target node powered and nearby.</div>
+        </div>`;
+    } else if (m.loadingInfo) {
+      body = '<div class="remote-loading">Reading current radio address and public key…</div>';
+    } else {
+      const info = m.info || {};
+      const devList = Array.isArray(m.devices) ? m.devices.map((d, i) =>
+        `<button class="btn scan-device-btn" type="button" data-setup-device="${i}"><span class="sname">${esc(d.name || 'Meshtastic node')}</span><span class="saddr">${esc(d.address || '')}</span>${d.rssi !== undefined ? `<span class="rssi">${esc(String(d.rssi))} dBm</span>` : ''}</button>`).join('') : '';
+      body = `
+        ${m.error ? `<div class="banner error">${esc(m.error)}</div>` : ''}
+        <div class="setting-row"><div class="node-field-label"><div class="setting-title">Current radio</div><div class="setting-sub">${esc(info.long_name || info.short_name || 'Connected node')}</div></div><div class="node-readonly">${esc(info.address || '')}</div></div>
+        <div class="setting-row"><div class="node-field-label"><div class="setting-title">Admin public key</div><div class="setting-sub">This key will be added to the target node</div></div><div class="node-readonly">${esc(info.public_key || '')}</div></div>
+        <div class="setting-row"><div class="node-field-label"><div class="setting-title">Target node address</div><div class="setting-sub">Bluetooth LE address of the other node</div></div><input class="text-input node-input admin-setup-input" id="adminSetupAddrInput" type="text" readonly value="${esc(m.targetAddr || '')}" placeholder="AA:BB:CC:DD:EE:FF"></div>
+        <div class="setting-row"><div class="node-field-label"><div class="setting-title">Target PIN</div><div class="setting-sub">Meshtastic pairing PIN (default 123456)</div></div><input class="text-input node-input admin-setup-input" id="adminSetupPinInput" type="text" readonly value="${esc(m.targetPin || '')}"></div>
+        <div class="btn-row modal-actions">
+          <button class="btn" id="adminSetupScanBtn" type="button"${m.scanning ? ' disabled' : ''}>${m.scanning ? 'Scanning…' : 'Scan nearby nodes'}</button>
+          <button class="btn primary" id="adminSetupRunBtn" type="button"${(!m.targetAddr || m.scanning || m.loadingInfo) ? ' disabled' : ''}>Start setup</button>
+        </div>
+        ${m.scanning ? '<div class="hint">Temporarily disconnecting the current radio to scan; it will reconnect automatically afterward.</div>' : ''}
+        ${devList ? `<div class="admin-setup-devices"><div class="filter-label">Nearby BLE nodes</div>${devList}</div>` : (m.scanned && !m.scanning ? '<div class="setting-sub">No nearby Bluetooth nodes found.</div>' : '')}
+        <div class="hint">The walkthrough disconnects the current radio, pairs to the target node, adds this radio's public key to the target's Security admin keys, then reconnects the original radio. The target node must be nearby over Bluetooth LE.</div>`;
+    }
+    els.adminSetupModal.innerHTML = `<div class="modal-card remote-admin-card">
+      <div class="modal-head">
+        <h3>Setup admin on another node</h3>
+        <button class="btn" id="adminSetupCloseBtn" type="button"${m.running ? ' disabled' : ''}>Close</button>
+      </div>
+      ${body}
+    </div>`;
+    els.adminSetupModal.classList.remove('hidden');
+  }
+
+  async function scanAdminSetupTargets() {
+    const m = ui.adminSetup;
+    if (!m || m.scanning || m.running) return;
+    m.scanning = true;
+    m.error = '';
+    m.devices = null;
+    m.scanned = false;
+    renderAdminSetupModal();
+    try {
+      const res = await fetch('/api/admin-setup/scan', { method: 'POST' });
+      const data = await res.json().catch(() => ({}));
+      if (ui.adminSetup !== m) return;
+      if (!res.ok) throw new Error(data.error || `Scan failed (${res.status})`);
+      const all = Array.isArray(data.devices) ? data.devices : [];
+      const meshDevs = all.filter((d) => d && d.meshtastic);
+      m.devices = meshDevs.length ? meshDevs : all;
+      m.scanned = true;
+      if (m.devices.length && !m.targetAddr) m.targetAddr = normalizeMac(m.devices[0].address || '');
+    } catch (e) {
+      if (ui.adminSetup !== m) return;
+      m.error = e.message || 'Scan failed';
+    } finally {
+      if (ui.adminSetup === m) {
+        m.scanning = false;
+        renderAdminSetupModal();
+      }
+    }
+  }
+
+  async function pollAdminSetupReconnect(m, originalAddr) {
+    for (let i = 0; i < 90; i++) {
+      if (ui.adminSetup !== m) return;
+      try {
+        const st = await fetch('/api/state').then((r) => r.json());
+        if (st && st.link === 'ready' && String(st.target_addr || '').toUpperCase() === String(originalAddr || '').toUpperCase()) {
+          m.reconnected = true;
+          m.result.message = 'Admin key saved on target node. Reconnected to the original radio.';
+          renderAdminSetupModal();
+          toast('Admin setup complete — original radio reconnected', 4500);
+          return;
+        }
+      } catch (e) { /* keep polling */ }
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+    if (ui.adminSetup === m) {
+      m.error = 'Original radio did not come back online yet — check the Radio tab.';
+      renderAdminSetupModal();
+    }
+  }
+
+  async function runAdminSetup() {
+    const m = ui.adminSetup;
+    if (!m || m.running) return;
+    const addr = normalizeMac(m.targetAddr || '');
+    const pin = String(m.targetPin || '').trim() || '123456';
+    if (!/^[0-9A-F]{2}(:[0-9A-F]{2}){5}$/.test(addr)) {
+      m.error = 'Enter a target Bluetooth address or scan for a nearby node.';
+      renderAdminSetupModal();
+      return;
+    }
+    if (addr === String((m.info && m.info.address) || '').toUpperCase()) {
+      m.error = 'Target node is the currently connected radio.';
+      renderAdminSetupModal();
+      return;
+    }
+    m.targetAddr = addr;
+    m.targetPin = pin;
+    m.running = true;
+    m.error = '';
+    renderAdminSetupModal();
+    try {
+      const res = await fetch('/api/admin-setup/run', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ address: addr, pin }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `Setup failed (${res.status})`);
+      if (ui.adminSetup !== m) return;
+      m.result = data;
+      m.running = false;
+      m.reconnected = false;
+      renderAdminSetupModal();
+      toast(data.message || 'Admin key saved — reconnecting original radio', 4500);
+      pollAdminSetupReconnect(m, data.original_address);
+    } catch (e) {
+      if (ui.adminSetup !== m) return;
+      m.running = false;
+      m.error = e.message || 'Admin setup failed';
+      renderAdminSetupModal();
+      toast(m.error, 5000);
+    }
+  }
+
   /* ---------------- remote node management ---------------- */
 
   const REMOTE_SETTING_SECTIONS = [
@@ -7195,6 +7406,7 @@
   });
 
   els.scanBtn.addEventListener('click', () => { ui.autoScanned = true; startScan(); });
+  if (els.adminSetupStartBtn) els.adminSetupStartBtn.addEventListener('click', openAdminSetup);
   els.connectBtn.addEventListener('click', () => doConnect(ui.addrInput, ui.pinInput));
   els.disconnectBtn.addEventListener('click', doDisconnect);
 
@@ -7267,6 +7479,55 @@
       if (e.target === els.storageModal || (e.target.closest && e.target.closest('#storageCloseBtn'))) closeStorageModal();
     });
   }
+  if (els.adminSetupModal) {
+    els.adminSetupModal.addEventListener('click', (e) => {
+      if (e.target === els.adminSetupModal || e.target.closest('#adminSetupCloseBtn')) { closeAdminSetup(); return; }
+      const m = ui.adminSetup;
+      if (!m || m.running) return;
+      if (e.target.closest('#adminSetupScanBtn')) { scanAdminSetupTargets(); return; }
+      if (e.target.closest('#adminSetupRunBtn')) { runAdminSetup(); return; }
+      const devBtn = e.target.closest('[data-setup-device]');
+      if (devBtn) {
+        const idx = Number(devBtn.dataset.setupDevice);
+        const d = m.devices && m.devices[idx];
+        if (d) {
+          m.targetAddr = normalizeMac(d.address || '');
+          m.error = '';
+          renderAdminSetupModal();
+        }
+        return;
+      }
+      if (e.target.closest('#adminSetupAddrInput')) {
+        openFieldKeyboard(null, {
+          value: m.targetAddr || '',
+          maxLen: 17,
+          layer: 'abc',
+          onDone: (draft) => {
+            const cur = ui.adminSetup;
+            if (!cur) return;
+            cur.targetAddr = normalizeMac(draft || '');
+            renderAdminSetupModal();
+          },
+        });
+        return;
+      }
+      if (e.target.closest('#adminSetupPinInput')) {
+        openFieldKeyboard(null, {
+          value: m.targetPin || '',
+          maxLen: 6,
+          numeric: true,
+          layer: 'num',
+          onDone: (draft) => {
+            const cur = ui.adminSetup;
+            if (!cur) return;
+            cur.targetPin = String(draft || '').replace(/\D/g, '').slice(0, 6) || '123456';
+            renderAdminSetupModal();
+          },
+        });
+        return;
+      }
+    });
+  }
   if (els.remoteAdminModal) {
     els.remoteAdminModal.addEventListener('click', (e) => {
       if (e.target === els.remoteAdminModal || e.target.closest('#remoteAdminCloseBtn')) { closeRemoteAdmin(); return; }
@@ -7301,7 +7562,7 @@
       const nv = e.target.closest('.num-value');
       if (nv) { openNumberStepper(nv.closest('.num-stepper')); return; }
       const ti = e.target.closest('.node-text');
-      if (ti) { openFieldKeyboard(ti, { maxLen: parseInt(ti.dataset.maxlen, 10) || 60 }); return; }
+      if (ti && !ti.readOnly) { openFieldKeyboard(ti, { maxLen: parseInt(ti.dataset.maxlen, 10) || 60 }); return; }
       const saveBtn = e.target.closest('.node-save-btn');
       if (saveBtn) { saveRemoteNodeSection(saveBtn); return; }
     });
@@ -7358,7 +7619,7 @@
       const nv = e.target.closest('.num-value');
       if (nv) { openNumberStepper(nv.closest('.num-stepper')); return; }
       const ti = e.target.closest('.node-text');
-      if (ti) { openFieldKeyboard(ti, { maxLen: parseInt(ti.dataset.maxlen, 10) || 60 }); return; }
+      if (ti && !ti.readOnly) { openFieldKeyboard(ti, { maxLen: parseInt(ti.dataset.maxlen, 10) || 60 }); return; }
       const saveBtn = e.target.closest('.node-save-btn');
       if (saveBtn) { saveNodeSection(saveBtn); return; }
     });

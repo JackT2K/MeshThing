@@ -2,6 +2,7 @@ package mesh
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"net"
@@ -34,10 +35,27 @@ func parseIPv4Field(key, s string) (uint32, error) {
 func (c *Client) nodeExtraSectionsLocked() []NodeSettingSection {
 	var out []NodeSettingSection
 	if sec := c.securityCfg; sec != nil {
+		adminKey := func(i int) string {
+			keys := sec.GetAdminKey()
+			if i < len(keys) && len(keys[i]) > 0 {
+				return base64.StdEncoding.EncodeToString(keys[i])
+			}
+			return ""
+		}
+		pubKey := ""
+		if len(sec.GetPublicKey()) > 0 {
+			pubKey = base64.StdEncoding.EncodeToString(sec.GetPublicKey())
+		} else {
+			pubKey = "Not generated yet"
+		}
 		out = append(out, NodeSettingSection{
 			ID: "security", Title: "Security", Group: "Meshtastic node", Reboot: true,
-			Help: "Security and signing policy. Managed mode requires at least one admin key; this form keeps existing keys unchanged.",
+			Help: "Security, signing policy and remote-admin permissions. Admin keys authorize other controllers' public keys to manage this node over the mesh; managed mode requires at least one admin key.",
 			Fields: []NodeSettingField{
+				readonlyField("public_key", "This node's public key", pubKey, "Public key of this radio (base64). Add it to another node's admin keys so this radio can administer that node remotely."),
+				textField("admin_key_1", "Admin key 1", adminKey(0), "Public key authorized to administer this node (base64, 32 bytes). Leave blank for none."),
+				textField("admin_key_2", "Admin key 2", adminKey(1), "Second public key authorized to administer this node (optional, base64, 32 bytes)."),
+				textField("admin_key_3", "Admin key 3", adminKey(2), "Third public key authorized to administer this node (optional, base64, 32 bytes)."),
 				toggleField("is_managed", "Managed device", sec.GetIsManaged(), "Settings are changed by a mesh administrator using an admin key. Needs at least one admin key."),
 				selectField("packet_signature_policy", "Packet signature policy", int32(sec.GetPacketSignaturePolicy()), enumOptions(pb.Config_SecurityConfig_PacketSignaturePolicy_name, false), "How strictly the node signs and verifies mesh packets."),
 				toggleField("serial_enabled", "Serial console", sec.GetSerialEnabled(), "Serial Console over the Stream API."),
@@ -250,6 +268,54 @@ func applySecurityValues(v *pb.Config_SecurityConfig, values map[string]any) err
 		return err
 	} else if ok {
 		v.AdminChannelEnabled = b
+	}
+	adminKeyFields := []string{"admin_key_1", "admin_key_2", "admin_key_3"}
+	anyKey := false
+	for _, k := range adminKeyFields {
+		if _, ok := values[k]; ok {
+			anyKey = true
+			break
+		}
+	}
+	if anyKey {
+		slots := make([][]byte, 3)
+		for i, k := range v.AdminKey {
+			if i >= len(slots) {
+				break
+			}
+			slots[i] = append([]byte(nil), k...)
+		}
+		for i, k := range adminKeyFields {
+			raw, ok := values[k]
+			if !ok {
+				continue
+			}
+			s, ok := raw.(string)
+			if !ok {
+				return fmt.Errorf("%s must be a base64 string", k)
+			}
+			s = strings.TrimSpace(s)
+			if s == "" {
+				slots[i] = nil
+				continue
+			}
+			s = strings.TrimPrefix(s, "base64:")
+			key, err := base64.StdEncoding.DecodeString(s)
+			if err != nil {
+				return fmt.Errorf("%s must be valid base64", k)
+			}
+			if len(key) != 32 {
+				return fmt.Errorf("%s must decode to a 32-byte public key", k)
+			}
+			slots[i] = key
+		}
+		out := make([][]byte, 0, 3)
+		for _, key := range slots {
+			if len(key) > 0 {
+				out = append(out, key)
+			}
+		}
+		v.AdminKey = out
 	}
 	return nil
 }

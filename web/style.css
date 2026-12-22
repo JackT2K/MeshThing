@@ -1200,6 +1200,22 @@ button.info-btn:active { background: var(--accent); color: var(--accent-ink); }
 .storage-mini-bar > div { height: 100%; border-radius: 999px; background: var(--accent); }
 .storage-part-sub { font-size: 10px; color: var(--muted-2); }
 .remote-admin-card { max-width: 620px; }
+.node-readonly {
+  flex: 0 1 240px;
+  max-width: 52%;
+  margin-left: 12px;
+  padding: 7px 9px;
+  border: 1px solid var(--line-mid);
+  border-radius: 8px;
+  background: var(--input-bg);
+  color: var(--text-soft);
+  font-family: ui-monospace, "DejaVu Sans Mono", monospace;
+  font-size: 10px;
+  line-height: 1.35;
+  word-break: break-all;
+  user-select: text;
+  -webkit-user-select: text;
+}
 .remote-admin-intro { margin: 2px 0 10px; line-height: 1.45; }
 .remote-admin-card .card { margin-bottom: 10px; background: var(--panel); }
 .remote-admin-card .node-actions-card .btn-row { margin-top: 2px; }
@@ -1208,6 +1224,21 @@ button.info-btn:active { background: var(--accent); color: var(--accent-ink); }
 .remote-section-btn { flex: none; width: 220px; max-width: 52%; }
 .remote-loading { padding: 10px 0; color: var(--muted); font-size: 11.5px; }
 .remote-section-host .node-settings-card { border: none; padding: 6px 0 0; background: transparent; }
+.admin-setup-input { flex: none; width: 220px; max-width: 48%; margin-left: 12px; cursor: pointer; }
+.admin-setup-progress { padding: 8px 0 4px; line-height: 1.5; }
+.admin-setup-devices { margin-top: 8px; }
+.admin-setup-devices .filter-label { margin-bottom: 4px; }
+.scan-device-btn {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  margin-bottom: 6px;
+  text-align: left;
+  min-height: 34px;
+}
+.scan-device-btn .sname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scan-device-btn .saddr { margin-left: 8px; color: var(--muted); font-family: ui-monospace, "DejaVu Sans Mono", monospace; font-size: 10.5px; }
+.scan-device-btn .rssi { margin-left: 8px; color: var(--muted-2); font-size: 10.5px; }
 
 /* ---------- settings ---------- */
 .settings {

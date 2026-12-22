@@ -2,6 +2,7 @@ package mesh
 
 import (
 	"context"
+	"encoding/base64"
 	"testing"
 	"time"
 
@@ -139,5 +140,37 @@ func TestRemoteNodeSettingsReadUpdateAction(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for remote action")
+	}
+}
+
+func TestSecurityAdminKeyFields(t *testing.T) {
+	origKey := make([]byte, 32)
+	for i := range origKey {
+		origKey[i] = byte(i + 1)
+	}
+	newKey := make([]byte, 32)
+	for i := range newKey {
+		newKey[i] = byte(200 - i)
+	}
+	sec := &pb.Config_SecurityConfig{
+		PublicKey: append([]byte(nil), origKey...),
+		AdminKey:  [][]byte{append([]byte(nil), origKey...)},
+	}
+	err := applySecurityValues(sec, map[string]any{
+		"admin_key_1": "base64:" + base64.StdEncoding.EncodeToString(newKey),
+		"admin_key_2": "",
+		"admin_key_3": "",
+	})
+	if err != nil {
+		t.Fatalf("applySecurityValues: %v", err)
+	}
+	if len(sec.AdminKey) != 1 || len(sec.AdminKey[0]) != 32 || sec.AdminKey[0][0] != newKey[0] || sec.AdminKey[0][31] != newKey[31] {
+		t.Fatalf("admin keys = %+v", sec.AdminKey)
+	}
+	if err := applySecurityValues(sec, map[string]any{"admin_key_1": "not-base64"}); err == nil {
+		t.Fatal("invalid base64 admin key should be rejected")
+	}
+	if err := applySecurityValues(sec, map[string]any{"admin_key_1": base64.StdEncoding.EncodeToString([]byte{1, 2, 3})}); err == nil {
+		t.Fatal("short admin key should be rejected")
 	}
 }
