@@ -602,6 +602,18 @@ func (f *fakeBackend) ShareChannel(index int32) (mesh.ChannelShareInfo, error) {
 	return info, nil
 }
 
+func (f *fakeBackend) RemoteNodeSettings(ctx context.Context, nodeNum uint32, section string, force bool) (mesh.NodeSettingsInfo, error) {
+	return mesh.NodeSettingsInfo{Available: true, NodeNum: nodeNum}, nil
+}
+
+func (f *fakeBackend) UpdateRemoteNodeSettings(ctx context.Context, nodeNum uint32, section string, values map[string]any) (mesh.NodeSettingsInfo, error) {
+	return mesh.NodeSettingsInfo{Available: true, NodeNum: nodeNum}, nil
+}
+
+func (f *fakeBackend) RunRemoteNodeAction(ctx context.Context, nodeNum uint32, action string) error {
+	return nil
+}
+
 func (f *fakeBackend) RequestNodeTool(nodeNum uint32, tool string) (uint32, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

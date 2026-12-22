@@ -111,6 +111,8 @@ type Client struct {
 	paxCfg         *pb.ModuleConfig_PaxcounterConfig
 	selfUser       *pb.User
 	pendingAdmin   map[uint32]chan adminReply
+	remotePasskeys map[uint32]adminSession
+	remoteStates   map[uint32]*remoteNodeState
 	adminPasskey   []byte
 	adminPasskeyAt time.Time
 }
@@ -148,22 +150,24 @@ func New(tr transport.Transport, opts Options) *Client {
 	}
 	historyPath := strings.TrimSpace(opts.HistoryPath)
 	c := &Client{
-		tr:           tr,
-		recv:         tr.Recv(),
-		opts:         opts,
-		now:          opts.Now,
-		link:         "configuring",
-		channels:     map[int32]Channel{},
-		channelCfg:   map[int32]*pb.Channel{},
-		nodes:        map[uint32]*Node{},
-		pending:      map[uint32]*pendingAck{},
-		pendingAdmin: map[uint32]chan adminReply{},
-		rng:          rand.New(rand.NewSource(time.Now().UnixNano())),
-		hopLimit:     3,
-		msgLimit:     limit,
-		historyPath:  historyPath,
-		historyLimit: limit,
-		runDone:      make(chan struct{}),
+		tr:             tr,
+		recv:           tr.Recv(),
+		opts:           opts,
+		now:            opts.Now,
+		link:           "configuring",
+		channels:       map[int32]Channel{},
+		channelCfg:     map[int32]*pb.Channel{},
+		nodes:          map[uint32]*Node{},
+		pending:        map[uint32]*pendingAck{},
+		pendingAdmin:   map[uint32]chan adminReply{},
+		remotePasskeys: map[uint32]adminSession{},
+		remoteStates:   map[uint32]*remoteNodeState{},
+		rng:            rand.New(rand.NewSource(time.Now().UnixNano())),
+		hopLimit:       3,
+		msgLimit:       limit,
+		historyPath:    historyPath,
+		historyLimit:   limit,
+		runDone:        make(chan struct{}),
 	}
 	if historyPath != "" {
 		c.historyDirty = make(chan struct{}, 1)

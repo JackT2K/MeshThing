@@ -56,7 +56,7 @@
     lockBanner: $('lockBanner'), lockBannerText: $('lockBannerText'),
     quickRepliesModal: $('quickRepliesModal'), topologyModal: $('topologyModal'),
     waypointModal: $('waypointModal'), channelDetailModal: $('channelDetailModal'),
-    channelShareModal: $('channelShareModal'), infoModal: $('infoModal'), storageModal: $('storageModal'),
+    channelShareModal: $('channelShareModal'), infoModal: $('infoModal'), storageModal: $('storageModal'), remoteAdminModal: $('remoteAdminModal'),
     searchOverlay: $('searchOverlay'), searchInput: $('searchInput'),
     searchSummary: $('searchSummary'), searchResults: $('searchResults'), searchCloseBtn: $('searchCloseBtn'),
     gameOverlay: $('gameOverlay'), gameCanvas: $('gameCanvas'), gameBest: $('gameBest'),
@@ -164,6 +164,7 @@
     nodeActionConfirm: '',
     nodeActionTimer: null,
     nodeActionBusy: false,
+    remoteAdmin: null,
     channelModal: null,
     infoModal: null,
     storageModalOpen: false,
@@ -934,6 +935,7 @@
     if (!tab || tab === ui.tab) return;
     guardTap();
     if (ui.infoModal) closeInfoModal();
+    if (ui.remoteAdmin) closeRemoteAdmin();
     if (ui.storageModalOpen) closeStorageModal();
     if (ui.picker) closePicker();
     if (ui.channelModal) closeChannelModal();
@@ -2928,6 +2930,7 @@
           <button class="btn" data-node-action="environment" type="button">Environment</button>
           <button class="btn" data-node-action="air" type="button">Air quality</button>
           <button class="btn" data-node-action="traceroute" type="button">Traceroute</button>
+          <button class="btn" data-node-action="remote_admin" type="button" title="Manage this remote node over the mesh with encrypted admin messages">Remote admin</button>
         </div>`;
     } else if (hasMapPos) {
       body += `<div class="btn-row node-flags-row"><button class="btn primary" data-node-action="map" type="button">View on map</button></div>`;
@@ -3588,6 +3591,13 @@
     if (act === 'sleep') { toggleScreenSleep(); return; }
     // Button-sleep is touch-locked: ignore knob, presets and back until unlocked.
     if (ui.buttonSleep) return;
+    if (ui.remoteAdmin) {
+      if (act === 'back' || act === 'left') closeRemoteAdmin();
+      else if (act === 'up' || act === 'down') {
+        if (els.remoteAdminModal) els.remoteAdminModal.scrollTop += act === 'down' ? 70 : -70;
+      }
+      return;
+    }
     if (ui.storageModalOpen) {
       if (act === 'back' || act === 'left') closeStorageModal();
       else if (act === 'up' || act === 'down') {
@@ -5826,7 +5836,7 @@
     const card = btn.closest('.node-settings-card');
     const section = card ? card.dataset.section : '';
     const key = btn.dataset.fieldKey;
-    const ns = ui.nodeSettings;
+    const ns = btn.closest('#remoteAdminModal') ? (ui.remoteAdmin && ui.remoteAdmin.info) : ui.nodeSettings;
     let field = null;
     if (ns && ns.sections) {
       for (let i = 0; i < ns.sections.length; i++) {
@@ -6476,6 +6486,7 @@
 
   async function saveNodeSection(btn) {
     if (!btn || btn.disabled) return;
+    if (btn.closest('#remoteAdminModal')) { saveRemoteNodeSection(btn); return; }
     const card = btn.closest('.node-settings-card');
     if (!card) return;
     const section = card.dataset.section;
@@ -6524,6 +6535,233 @@
       btn.textContent = oldText;
       if (status) { status.textContent = e.message || 'Save failed'; status.classList.add('error'); }
       toast(e.message || 'Could not save node settings', 4500);
+    }
+  }
+
+  /* ---------------- remote node management ---------------- */
+
+  const REMOTE_SETTING_SECTIONS = [
+    ['owner', 'Node identity'], ['lora', 'LoRa radio'], ['device', 'Device'],
+    ['position', 'Position'], ['power', 'Power'], ['display', 'Node display'],
+    ['bluetooth', 'Node Bluetooth'], ['security', 'Security'],
+    ['telemetry', 'Telemetry module'], ['store_forward', 'Store & Forward'],
+    ['range_test', 'Range Test'], ['canned_message', 'Canned Messages'],
+    ['neighbor_info', 'Neighbor Info'], ['detection_sensor', 'Detection Sensor'],
+    ['paxcounter', 'Pax Counter'],
+  ];
+
+  const REMOTE_ACTION_LABELS = {
+    reboot: ['Reboot node', 'Confirm reboot', 'Remote reboot requested — node will restart'],
+    shutdown: ['Shutdown node', 'Confirm shutdown', 'Remote shutdown requested — node will power off'],
+    reset_config: ['Reset config', 'Confirm reset config', 'Remote config reset requested — node will restart'],
+    reset_nodedb: ['Reset node DB', 'Confirm reset node DB', 'Remote node DB reset requested'],
+    factory_reset: ['Factory reset node', 'Confirm factory reset', 'Remote factory reset requested — node will restart'],
+  };
+
+  function remoteSectionLabel(id) {
+    for (let i = 0; i < REMOTE_SETTING_SECTIONS.length; i++) {
+      if (REMOTE_SETTING_SECTIONS[i][0] === id) return REMOTE_SETTING_SECTIONS[i][1];
+    }
+    return id || 'Choose a section…';
+  }
+
+  function openRemoteAdmin(num) {
+    guardTap();
+    if (ui.kb) closeKeyboard(true);
+    if (ui.picker) closePicker();
+    ui.remoteAdmin = {
+      nodeNum: num,
+      section: '',
+      loading: false,
+      info: null,
+      error: '',
+      actionConfirm: '',
+      actionBusy: false,
+      actionTimer: 0,
+      actionMsg: '',
+    };
+    renderRemoteAdminModal();
+    if (els.remoteAdminModal) els.remoteAdminModal.scrollTop = 0;
+  }
+
+  function closeRemoteAdmin() {
+    guardTap();
+    if (!ui.remoteAdmin) return;
+    if (ui.remoteAdmin.actionTimer) clearTimeout(ui.remoteAdmin.actionTimer);
+    ui.remoteAdmin = null;
+    if (els.remoteAdminModal) {
+      els.remoteAdminModal.classList.add('hidden');
+      els.remoteAdminModal.innerHTML = '';
+    }
+  }
+
+  function renderRemoteAdminModal() {
+    if (!els.remoteAdminModal) return;
+    const m = ui.remoteAdmin;
+    if (!m) {
+      els.remoteAdminModal.classList.add('hidden');
+      els.remoteAdminModal.innerHTML = '';
+      return;
+    }
+    const n = nodeByNum(m.nodeNum);
+    const label = n ? (n.long_name || n.short_name || nodeLabel(m.nodeNum)) : nodeLabel(m.nodeNum);
+    const actionBtns = NODE_ACTIONS.map((a) => {
+      const def = REMOTE_ACTION_LABELS[a.action] || [a.label, a.confirm, a.toast];
+      const armed = m.actionConfirm === a.action;
+      const cls = a.action === 'reboot' || a.action === 'reset_nodedb' ? 'btn' : 'btn danger';
+      return `<button class="${cls}${armed ? ' primary' : ''}" type="button" data-remote-admin-action="${a.action}"${m.actionBusy ? ' disabled' : ''}>${esc(armed ? def[1] : def[0])}</button>`;
+    }).join('');
+    const actionHint = m.actionBusy
+      ? 'Sending remote admin command over the mesh…'
+      : (m.actionConfirm
+        ? `Tap “${esc((REMOTE_ACTION_LABELS[m.actionConfirm] || ['', 'Confirm'])[1])}” again to send this remote admin action.`
+        : 'Remote actions are sent over LoRa with PKI encryption. The remote node must list the connected radio’s public key in its Security admin keys.');
+    let sectionBody = '';
+    if (m.loading) {
+      sectionBody = `<div class="remote-loading">Reading ${esc(remoteSectionLabel(m.section))} from ${esc(shortLabel(m.nodeNum))} over the mesh…</div>`;
+    } else if (m.error) {
+      sectionBody = `<div class="banner error">${esc(m.error)}</div>`;
+    } else if (m.section && m.info) {
+      const sec = (m.info.sections || []).find((x) => x.id === m.section);
+      if (sec) {
+        sectionBody = `<div class="remote-section-host">${nodeSectionCardHTML(sec)}</div>`;
+      } else {
+        sectionBody = `<div class="banner warn-banner">The remote node did not report ${esc(remoteSectionLabel(m.section))} settings.</div>`;
+      }
+    } else {
+      sectionBody = '<div class="setting-sub">Choose a configuration section to read it from the remote node. Only the selected section is fetched, to keep LoRa traffic low.</div>';
+    }
+    els.remoteAdminModal.innerHTML = `<div class="modal-card remote-admin-card">
+      <div class="modal-head">
+        <h3>Remote admin · ${esc(label)}</h3>
+        <button class="btn" id="remoteAdminCloseBtn" type="button">Close</button>
+      </div>
+      <div class="setting-sub remote-admin-intro">Manage <b>${esc(shortLabel(m.nodeNum))}</b> over the mesh. The remote node must list the connected radio’s public key under <b>Security → Admin keys</b>; remote saves and actions may briefly restart that node and drop it from the mesh.</div>
+      <div class="card node-actions-card" id="remoteActionsCard">
+        <h3>Remote node actions</h3>
+        <div class="btn-row modal-actions">${actionBtns}</div>
+        <div class="hint${m.actionMsg && /error|fail|denied|unauthorized|timed out|not authorized/i.test(m.actionMsg) ? ' error' : ''}">${esc(m.actionMsg || actionHint)}</div>
+      </div>
+      <div class="card">
+        <h3>Remote settings</h3>
+        <div class="remote-section-picker-row">
+          <div class="setting-sub">Read and edit one configuration section at a time over LoRa.</div>
+          <button class="select-input picker-btn remote-section-btn" id="remoteSectionBtn" type="button"${m.loading ? ' disabled' : ''}><span class="waypoint-channel-label">${esc(m.section ? remoteSectionLabel(m.section) : 'Choose a section…')}</span></button>
+        </div>
+        ${sectionBody}
+      </div>
+    </div>`;
+    els.remoteAdminModal.classList.remove('hidden');
+  }
+
+  async function loadRemoteSection(section, force) {
+    const m = ui.remoteAdmin;
+    if (!m || !section) return;
+    m.section = section;
+    m.loading = true;
+    m.error = '';
+    m.info = null;
+    renderRemoteAdminModal();
+    try {
+      const url = `/api/remote-node-settings?node_num=${encodeURIComponent(m.nodeNum)}&section=${encodeURIComponent(section)}${force ? '&force=1' : ''}`;
+      const res = await fetch(url);
+      let data = null;
+      try { data = await res.json(); } catch (e) { data = null; }
+      if (ui.remoteAdmin !== m) return;
+      if (!res.ok) throw new Error((data && data.error) || `HTTP ${res.status}`);
+      m.info = data;
+    } catch (e) {
+      if (ui.remoteAdmin !== m) return;
+      m.error = e.message || 'Could not read remote settings';
+    } finally {
+      if (ui.remoteAdmin === m) {
+        m.loading = false;
+        renderRemoteAdminModal();
+      }
+    }
+  }
+
+  function remoteActionTap(action) {
+    const m = ui.remoteAdmin;
+    if (!m || m.actionBusy) return;
+    if (m.actionConfirm !== action) {
+      m.actionConfirm = action;
+      if (m.actionTimer) clearTimeout(m.actionTimer);
+      m.actionTimer = setTimeout(() => {
+        if (ui.remoteAdmin && ui.remoteAdmin.actionConfirm === action) {
+          ui.remoteAdmin.actionConfirm = '';
+          ui.remoteAdmin.actionTimer = 0;
+          renderRemoteAdminModal();
+        }
+      }, 4000);
+      renderRemoteAdminModal();
+      return;
+    }
+    if (m.actionTimer) { clearTimeout(m.actionTimer); m.actionTimer = 0; }
+    m.actionConfirm = '';
+    sendRemoteNodeAction(action);
+  }
+
+  async function sendRemoteNodeAction(action) {
+    const m = ui.remoteAdmin;
+    if (!m || m.actionBusy) return;
+    const def = REMOTE_ACTION_LABELS[action] || ['Action', 'Confirm', 'Remote action sent'];
+    m.actionBusy = true;
+    m.actionMsg = 'Sending remote admin command over the mesh…';
+    renderRemoteAdminModal();
+    try {
+      await apiPost('/api/remote-node/action', { node_num: m.nodeNum, action });
+      if (ui.remoteAdmin !== m) return;
+      m.actionMsg = def[2];
+      toast(def[2], 4500);
+    } catch (e) {
+      if (ui.remoteAdmin !== m) return;
+      m.actionMsg = e.message || 'Remote action failed';
+      toast(m.actionMsg, 4500);
+    } finally {
+      if (ui.remoteAdmin === m) {
+        m.actionBusy = false;
+        renderRemoteAdminModal();
+      }
+    }
+  }
+
+  async function saveRemoteNodeSection(btn) {
+    const m = ui.remoteAdmin;
+    if (!m || btn.disabled) return;
+    const card = btn.closest('.node-settings-card');
+    if (!card) return;
+    const section = card.dataset.section || m.section;
+    const values = {};
+    card.querySelectorAll('[data-field-key]').forEach((el) => {
+      const key = el.dataset.fieldKey;
+      const type = el.dataset.type;
+      if (!key) return;
+      if (type === 'toggle') values[key] = el.getAttribute('aria-checked') === 'true';
+      else if (type === 'select') values[key] = parseInt(el.dataset.value, 10);
+      else if (type === 'number') values[key] = parseInt(el.dataset.value, 10);
+      else if (type === 'text') values[key] = el.value;
+    });
+    const status = card.querySelector('.node-save-status');
+    const oldText = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = 'Saving over mesh…';
+    if (status) { status.textContent = ''; status.classList.remove('error'); }
+    try {
+      const info = await apiPost('/api/remote-node-settings', { node_num: m.nodeNum, section, values });
+      if (ui.remoteAdmin !== m) return;
+      m.info = info;
+      m.error = '';
+      renderRemoteAdminModal();
+      const rebootSections = ['lora', 'security', 'bluetooth'];
+      if (rebootSections.indexOf(section) >= 0) toast(`${remoteSectionLabel(section)} saved — remote node may restart`, 4500);
+      else toast('Remote settings saved', 3500);
+    } catch (e) {
+      if (ui.remoteAdmin !== m) return;
+      btn.disabled = false;
+      btn.textContent = oldText;
+      if (status) { status.textContent = e.message || 'Save failed'; status.classList.add('error'); }
+      toast(e.message || 'Could not save remote settings', 5000);
     }
   }
 
@@ -6893,6 +7131,7 @@
       if (act === 'favorite') { togglePrefList('favorite_nodes', n.num); return; }
       if (act === 'ignore') { togglePrefList('ignored_nodes', n.num); return; }
       if (act === 'map') { viewNodeOnMap(n); return; }
+      if (act === 'remote_admin') { openRemoteAdmin(n.num); return; }
       requestNodeTool(n.num, act);
     });
   }
@@ -7028,6 +7267,46 @@
       if (e.target === els.storageModal || (e.target.closest && e.target.closest('#storageCloseBtn'))) closeStorageModal();
     });
   }
+  if (els.remoteAdminModal) {
+    els.remoteAdminModal.addEventListener('click', (e) => {
+      if (e.target === els.remoteAdminModal || e.target.closest('#remoteAdminCloseBtn')) { closeRemoteAdmin(); return; }
+      const m = ui.remoteAdmin;
+      if (!m) return;
+      const remoteAct = e.target.closest('[data-remote-admin-action]');
+      if (remoteAct) { remoteActionTap(remoteAct.dataset.remoteAdminAction); return; }
+      if (e.target.closest('#remoteSectionBtn')) {
+        if (m.loading) return;
+        openPicker(`Remote settings · ${shortLabel(m.nodeNum)}`, REMOTE_SETTING_SECTIONS.map(([id, label]) => ({ value: id, label })), m.section || '', (val) => {
+          const cur = ui.remoteAdmin;
+          if (!cur) return;
+          loadRemoteSection(String(val), false);
+        });
+        return;
+      }
+      const pickerBtn = e.target.closest('.node-input.picker-btn');
+      if (pickerBtn) { openNodeFieldPicker(pickerBtn); return; }
+      const sw = e.target.closest('.node-switch');
+      if (sw) { setSwitch(sw, sw.getAttribute('aria-checked') !== 'true'); applyNodeDependencies(sw.closest('.node-settings-card')); return; }
+      const nb = e.target.closest('.num-btn');
+      if (nb) {
+        const c = nb.closest('.num-stepper');
+        if (c) {
+          const cur = parseInt(c.dataset.value, 10) || 0;
+          const step = parseInt(c.dataset.step, 10) || 1;
+          const delta = parseInt(nb.dataset.delta, 10) || 0;
+          updateNumberStepper(c, cur + delta * step);
+        }
+        return;
+      }
+      const nv = e.target.closest('.num-value');
+      if (nv) { openNumberStepper(nv.closest('.num-stepper')); return; }
+      const ti = e.target.closest('.node-text');
+      if (ti) { openFieldKeyboard(ti, { maxLen: parseInt(ti.dataset.maxlen, 10) || 60 }); return; }
+      const saveBtn = e.target.closest('.node-save-btn');
+      if (saveBtn) { saveRemoteNodeSection(saveBtn); return; }
+    });
+  }
+
   els.forgetNodeBtn.addEventListener('click', () => maintenanceTap('forget_node'));
   els.clearHistoryBtn.addEventListener('click', () => maintenanceTap('clear_history'));
   if (els.restartBtBtn) els.restartBtBtn.addEventListener('click', () => maintenanceTap('restart_bluetooth'));

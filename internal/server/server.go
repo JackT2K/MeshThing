@@ -41,6 +41,9 @@ type Backend interface {
 	SetSleep(asleep bool) app.SettingsInfo
 	NodeSettings() mesh.NodeSettingsInfo
 	UpdateNodeSettings(ctx context.Context, section string, values map[string]any) (mesh.NodeSettingsInfo, error)
+	RemoteNodeSettings(ctx context.Context, nodeNum uint32, section string, force bool) (mesh.NodeSettingsInfo, error)
+	UpdateRemoteNodeSettings(ctx context.Context, nodeNum uint32, section string, values map[string]any) (mesh.NodeSettingsInfo, error)
+	RunRemoteNodeAction(ctx context.Context, nodeNum uint32, action string) error
 	UpdateNodeChannel(ctx context.Context, upd mesh.ChannelUpdate) (mesh.NodeSettingsInfo, error)
 	RequestNodeTool(nodeNum uint32, tool string) (uint32, error)
 	RunNodeAction(ctx context.Context, action string) error
@@ -94,6 +97,9 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/prefs", s.handleUpdatePrefs)
 	s.mux.HandleFunc("GET /api/node-settings", s.handleNodeSettings)
 	s.mux.HandleFunc("POST /api/node-settings", s.handleUpdateNodeSettings)
+	s.mux.HandleFunc("GET /api/remote-node-settings", s.handleRemoteNodeSettings)
+	s.mux.HandleFunc("POST /api/remote-node-settings", s.handleUpdateRemoteNodeSettings)
+	s.mux.HandleFunc("POST /api/remote-node/action", s.handleRemoteNodeAction)
 	s.mux.HandleFunc("POST /api/node/tool", s.handleNodeTool)
 	s.mux.HandleFunc("POST /api/node/action", s.handleNodeAction)
 	s.mux.HandleFunc("POST /api/node-channels", s.handleUpdateNodeChannel)
@@ -317,6 +323,77 @@ func (s *Server) handleUpdateNodeSettings(w http.ResponseWriter, r *http.Request
 		return
 	}
 	writeJSON(w, http.StatusOK, info)
+}
+
+func (s *Server) handleRemoteNodeSettings(w http.ResponseWriter, r *http.Request) {
+	raw := strings.TrimSpace(r.URL.Query().Get("node_num"))
+	n, err := strconv.ParseUint(raw, 10, 32)
+	if err != nil || n == 0 {
+		writeErr(w, http.StatusBadRequest, errors.New("missing or invalid node_num"))
+		return
+	}
+	force := r.URL.Query().Get("force") == "1" || r.URL.Query().Get("force") == "true"
+	section := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("section")))
+	info, err := s.backend.RemoteNodeSettings(r.Context(), uint32(n), section, force)
+	if err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, mesh.ErrNotReady) {
+			status = http.StatusServiceUnavailable
+		}
+		writeErr(w, status, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, info)
+}
+
+func (s *Server) handleUpdateRemoteNodeSettings(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		NodeNum uint32         `json:"node_num"`
+		Section string         `json:"section"`
+		Values  map[string]any `json:"values"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("invalid JSON: %w", err))
+		return
+	}
+	if req.NodeNum == 0 || strings.TrimSpace(req.Section) == "" {
+		writeErr(w, http.StatusBadRequest, errors.New("node_num and section are required"))
+		return
+	}
+	info, err := s.backend.UpdateRemoteNodeSettings(r.Context(), req.NodeNum, req.Section, req.Values)
+	if err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, mesh.ErrNotReady) {
+			status = http.StatusServiceUnavailable
+		}
+		writeErr(w, status, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, info)
+}
+
+func (s *Server) handleRemoteNodeAction(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		NodeNum uint32 `json:"node_num"`
+		Action  string `json:"action"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("invalid JSON: %w", err))
+		return
+	}
+	if req.NodeNum == 0 || strings.TrimSpace(req.Action) == "" {
+		writeErr(w, http.StatusBadRequest, errors.New("node_num and action are required"))
+		return
+	}
+	if err := s.backend.RunRemoteNodeAction(r.Context(), req.NodeNum, req.Action); err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, mesh.ErrNotReady) {
+			status = http.StatusServiceUnavailable
+		}
+		writeErr(w, status, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 func (s *Server) handleUpdateNodeChannel(w http.ResponseWriter, r *http.Request) {

@@ -62,6 +62,8 @@ Screenshots and animations use the built-in themes (**Forest**, **Ocean**, **Emb
 
 ![Mesh links topology](docs/screenshots/topology.png)
 
+**Remote node management:** remote nodes have a **Remote admin** button in Node Details. It can send PKI-encrypted admin actions (reboot, shutdown, reset config, reset node DB, factory reset) and read/edit remote configuration one section at a time over LoRa (identity, LoRa, device, position, power, display, Bluetooth, security and local modules). Only the selected section is fetched to keep mesh traffic low; changes are sent with a session passkey and may restart the remote node. The remote node must list the connected radio's public key in its **Security → Admin keys**.
+
 **Waypoints on the offline map** (received waypoints appear as diamonds; tap one for description, distance/bearing, and expiry, or use Drop to place one):
 
 ![Waypoint details](docs/screenshots/waypoint.png)

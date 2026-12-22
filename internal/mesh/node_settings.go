@@ -62,6 +62,11 @@ type adminReply struct {
 	errCode int32
 }
 
+type adminSession struct {
+	passkey []byte
+	at      time.Time
+}
+
 // errAdminNoAck means a set command was sent but the node disconnected or did
 // not acknowledge it (for example because it restarted to apply the change).
 var errAdminNoAck = errors.New("no acknowledgement from node")
@@ -289,8 +294,15 @@ func (c *Client) handleAdminLocked(pkt *pb.MeshPacket, dec *pb.Data, now time.Ti
 		return
 	}
 	if len(am.SessionPasskey) > 0 {
-		c.adminPasskey = append([]byte(nil), am.SessionPasskey...)
-		c.adminPasskeyAt = now
+		if pkt.From != 0 && pkt.From != c.myNum {
+			if c.remotePasskeys == nil {
+				c.remotePasskeys = map[uint32]adminSession{}
+			}
+			c.remotePasskeys[pkt.From] = adminSession{passkey: append([]byte(nil), am.SessionPasskey...), at: now}
+		} else {
+			c.adminPasskey = append([]byte(nil), am.SessionPasskey...)
+			c.adminPasskeyAt = now
+		}
 	}
 	reqID := dec.RequestId
 	if reqID == 0 {

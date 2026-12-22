@@ -1199,6 +1199,15 @@ button.info-btn:active { background: var(--accent); color: var(--accent-ink); }
 .storage-mini-bar { height: 5px; margin: 5px 0 3px; overflow: hidden; border-radius: 999px; background: var(--range-track); }
 .storage-mini-bar > div { height: 100%; border-radius: 999px; background: var(--accent); }
 .storage-part-sub { font-size: 10px; color: var(--muted-2); }
+.remote-admin-card { max-width: 620px; }
+.remote-admin-intro { margin: 2px 0 10px; line-height: 1.45; }
+.remote-admin-card .card { margin-bottom: 10px; background: var(--panel); }
+.remote-admin-card .node-actions-card .btn-row { margin-top: 2px; }
+.remote-section-picker-row { display: flex; align-items: center; justify-content: space-between; margin: 2px 0 10px; }
+.remote-section-picker-row .setting-sub { flex: 1; min-width: 0; padding-right: 10px; line-height: 1.4; }
+.remote-section-btn { flex: none; width: 220px; max-width: 52%; }
+.remote-loading { padding: 10px 0; color: var(--muted); font-size: 11.5px; }
+.remote-section-host .node-settings-card { border: none; padding: 6px 0 0; background: transparent; }
 
 /* ---------- settings ---------- */
 .settings {

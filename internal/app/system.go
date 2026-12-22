@@ -147,6 +147,51 @@ func (a *App) UpdateNodeSettings(ctx context.Context, section string, values map
 	return info, err
 }
 
+// RemoteNodeSettings fetches a remote node's admin configuration over the mesh.
+func (a *App) RemoteNodeSettings(ctx context.Context, nodeNum uint32, section string, force bool) (mesh.NodeSettingsInfo, error) {
+	a.mu.Lock()
+	client := a.client
+	a.mu.Unlock()
+	if client == nil {
+		return mesh.NodeSettingsInfo{Reason: "Not connected to a Meshtastic node."}, errors.New("not connected to a Meshtastic node")
+	}
+	info, err := client.RemoteNodeSettings(ctx, nodeNum, section, force)
+	if err != nil {
+		a.log.Warn("remote node settings fetch failed", "node", nodeNum, "err", err)
+	}
+	return info, err
+}
+
+// UpdateRemoteNodeSettings writes one settings section on a remote node.
+func (a *App) UpdateRemoteNodeSettings(ctx context.Context, nodeNum uint32, section string, values map[string]any) (mesh.NodeSettingsInfo, error) {
+	a.mu.Lock()
+	client := a.client
+	a.mu.Unlock()
+	if client == nil {
+		return mesh.NodeSettingsInfo{Reason: "Not connected to a Meshtastic node."}, errors.New("not connected to a Meshtastic node")
+	}
+	info, err := client.UpdateRemoteNodeSettings(ctx, nodeNum, section, values)
+	if err != nil {
+		a.log.Warn("remote node settings update failed", "node", nodeNum, "section", section, "err", err)
+	}
+	return info, err
+}
+
+// RunRemoteNodeAction sends a one-shot admin action to a remote node.
+func (a *App) RunRemoteNodeAction(ctx context.Context, nodeNum uint32, action string) error {
+	a.mu.Lock()
+	client := a.client
+	a.mu.Unlock()
+	if client == nil {
+		return errors.New("not connected to a Meshtastic node")
+	}
+	err := client.RunRemoteNodeAction(ctx, nodeNum, action)
+	if err != nil {
+		a.log.Warn("remote node action failed", "node", nodeNum, "action", action, "err", err)
+	}
+	return err
+}
+
 // RestartBluetooth power-cycles the local BlueZ adapter with the same LE
 // settings MeshThing needs (LE enabled, Secure Connections off for passkey
 // pairing), then reconnects to the saved node.
