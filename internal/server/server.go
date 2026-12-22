@@ -30,6 +30,10 @@ type Backend interface {
 	Connect(address, pin string) error
 	Disconnect() error
 	Scan(ctx context.Context, timeout time.Duration) ([]transport.DeviceInfo, error)
+	ListNodeBackups() ([]app.NodeBackupMeta, error)
+	CreateNodeBackup() (app.NodeBackupMeta, error)
+	ApplyNodeBackup(ctx context.Context, id string) error
+	DeleteNodeBackup(id string) error
 	AdminSetupInfo() (app.AdminSetupInfo, error)
 	AdminSetupScan(ctx context.Context, timeout time.Duration) ([]transport.DeviceInfo, error)
 	SetupAdminOnNode(ctx context.Context, targetAddr, targetPIN string) (app.AdminSetupResult, error)
@@ -92,6 +96,10 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/connect", s.handleConnect)
 	s.mux.HandleFunc("POST /api/disconnect", s.handleDisconnect)
 	s.mux.HandleFunc("GET /api/scan", s.handleScan)
+	s.mux.HandleFunc("GET /api/node-backups", s.handleNodeBackups)
+	s.mux.HandleFunc("POST /api/node-backups", s.handleCreateNodeBackup)
+	s.mux.HandleFunc("POST /api/node-backups/apply", s.handleApplyNodeBackup)
+	s.mux.HandleFunc("POST /api/node-backups/delete", s.handleDeleteNodeBackup)
 	s.mux.HandleFunc("GET /api/admin-setup/info", s.handleAdminSetupInfo)
 	s.mux.HandleFunc("POST /api/admin-setup/scan", s.handleAdminSetupScan)
 	s.mux.HandleFunc("POST /api/admin-setup/run", s.handleAdminSetupRun)
@@ -196,6 +204,62 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"id": id})
+}
+
+func (s *Server) handleNodeBackups(w http.ResponseWriter, r *http.Request) {
+	list, err := s.backend.ListNodeBackups()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"backups": list})
+}
+
+func (s *Server) handleCreateNodeBackup(w http.ResponseWriter, r *http.Request) {
+	meta, err := s.backend.CreateNodeBackup()
+	if err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, mesh.ErrNotReady) {
+			status = http.StatusServiceUnavailable
+		}
+		writeErr(w, status, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, meta)
+}
+
+func (s *Server) handleApplyNodeBackup(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ID string `json:"id"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("invalid JSON: %w", err))
+		return
+	}
+	if err := s.backend.ApplyNodeBackup(r.Context(), strings.TrimSpace(req.ID)); err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, mesh.ErrNotReady) {
+			status = http.StatusServiceUnavailable
+		}
+		writeErr(w, status, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleDeleteNodeBackup(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ID string `json:"id"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("invalid JSON: %w", err))
+		return
+	}
+	if err := s.backend.DeleteNodeBackup(strings.TrimSpace(req.ID)); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 func (s *Server) handleAdminSetupInfo(w http.ResponseWriter, r *http.Request) {

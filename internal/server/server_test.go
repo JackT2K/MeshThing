@@ -614,6 +614,22 @@ func (f *fakeBackend) RunRemoteNodeAction(ctx context.Context, nodeNum uint32, a
 	return nil
 }
 
+func (f *fakeBackend) ListNodeBackups() ([]app.NodeBackupMeta, error) {
+	return nil, nil
+}
+
+func (f *fakeBackend) CreateNodeBackup() (app.NodeBackupMeta, error) {
+	return app.NodeBackupMeta{ID: "backup-test"}, nil
+}
+
+func (f *fakeBackend) ApplyNodeBackup(ctx context.Context, id string) error {
+	return nil
+}
+
+func (f *fakeBackend) DeleteNodeBackup(id string) error {
+	return nil
+}
+
 func (f *fakeBackend) AdminSetupInfo() (app.AdminSetupInfo, error) {
 	return app.AdminSetupInfo{}, nil
 }

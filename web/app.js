@@ -56,7 +56,7 @@
     lockBanner: $('lockBanner'), lockBannerText: $('lockBannerText'),
     quickRepliesModal: $('quickRepliesModal'), topologyModal: $('topologyModal'),
     waypointModal: $('waypointModal'), channelDetailModal: $('channelDetailModal'),
-    channelShareModal: $('channelShareModal'), infoModal: $('infoModal'), storageModal: $('storageModal'), remoteAdminModal: $('remoteAdminModal'), adminSetupModal: $('adminSetupModal'), adminSetupStartBtn: $('adminSetupStartBtn'),
+    channelShareModal: $('channelShareModal'), infoModal: $('infoModal'), storageModal: $('storageModal'), remoteAdminModal: $('remoteAdminModal'), adminSetupModal: $('adminSetupModal'), adminSetupStartBtn: $('adminSetupStartBtn'), nodeBackupModal: $('nodeBackupModal'), backupCreateBtn: $('backupCreateBtn'), backupRestoreBtn: $('backupRestoreBtn'), backupStatus: $('backupStatus'),
     searchOverlay: $('searchOverlay'), searchInput: $('searchInput'),
     searchSummary: $('searchSummary'), searchResults: $('searchResults'), searchCloseBtn: $('searchCloseBtn'),
     gameOverlay: $('gameOverlay'), gameCanvas: $('gameCanvas'), gameBest: $('gameBest'),
@@ -166,6 +166,13 @@
     nodeActionBusy: false,
     remoteAdmin: null,
     adminSetup: null,
+    nodeBackups: null,
+    backupModalOpen: false,
+    backupBusy: false,
+    backupConfirmId: '',
+    backupDeleteId: '',
+    backupError: '',
+    backupTimer: 0,
     channelModal: null,
     infoModal: null,
     storageModalOpen: false,
@@ -709,6 +716,16 @@
         ['Share QR', 'Shows a locally generated QR code and share link for one channel so another device can join it.'],
       ],
     },
+    'local-backup': {
+      title: 'Node config backup',
+      intro: 'Local backups of the connected node configuration, stored only on this Car Thing.',
+      rows: [
+        ['Back up node config', 'Reads the connected radio\'s owner names, editable settings and enabled channels and saves them as a JSON backup on the Car Thing. The radio\'s private key is not copied.'],
+        ['Restore backup', 'Opens the backup list. Restoring a backup overwrites the connected node\'s settings and channels and normally restarts it; the radio may drop and reconnect.'],
+        ['What is included', 'Owner names, LoRa/device/position/power/display/Bluetooth/security settings, local modules and enabled channels. Backups contain channel encryption keys and admin public keys, so treat them as sensitive.'],
+        ['Delete backup', 'Removes the selected backup file from the Car Thing after a second confirmation tap.'],
+      ],
+    },
   };
 
   function getSectionInfo(id) {
@@ -938,6 +955,7 @@
     if (ui.infoModal) closeInfoModal();
     if (ui.remoteAdmin) closeRemoteAdmin();
     if (ui.adminSetup && !ui.adminSetup.running) closeAdminSetup();
+    if (ui.backupModalOpen) closeNodeBackupModal();
     if (ui.storageModalOpen) closeStorageModal();
     if (ui.picker) closePicker();
     if (ui.channelModal) closeChannelModal();
@@ -949,7 +967,7 @@
     ui.tab = tab;
     render();
     if (tab === 'radio') maybeAutoScan();
-    if (tab === 'settings') { startSettingsPolling(); refreshNodeSettings(true); }
+    if (tab === 'settings') { startSettingsPolling(); refreshNodeSettings(true); refreshNodeBackups(); }
   }
 
   function maybeAutoScan() {
@@ -3593,6 +3611,13 @@
     if (act === 'sleep') { toggleScreenSleep(); return; }
     // Button-sleep is touch-locked: ignore knob, presets and back until unlocked.
     if (ui.buttonSleep) return;
+    if (ui.backupModalOpen) {
+      if (act === 'back' || act === 'left') closeNodeBackupModal();
+      else if (act === 'up' || act === 'down') {
+        if (els.nodeBackupModal) els.nodeBackupModal.scrollTop += act === 'down' ? 70 : -70;
+      }
+      return;
+    }
     if (ui.adminSetup) {
       if (!ui.adminSetup.running) {
         if (act === 'back' || act === 'left') closeAdminSetup();
@@ -6552,6 +6577,187 @@
     }
   }
 
+  /* ---------------- node config backup & restore ---------------- */
+
+  function backupDateLabel(ts) {
+    const d = new Date((Number(ts) || 0) * 1000);
+    if (!isFinite(d.getTime())) return '—';
+    const two = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`;
+  }
+
+  function updateBackupStatus() {
+    if (!els.backupStatus) return;
+    const list = Array.isArray(ui.nodeBackups) ? ui.nodeBackups : null;
+    if (!list) {
+      els.backupStatus.textContent = 'Checking stored backups…';
+    } else if (!list.length) {
+      els.backupStatus.textContent = 'No backups yet.';
+    } else {
+      const latest = list[0];
+      els.backupStatus.textContent = `${list.length} backup${list.length === 1 ? '' : 's'} stored · latest ${backupDateLabel(latest.created_at)} (${latest.long_name || latest.short_name || 'node'})`;
+    }
+    if (els.backupCreateBtn) els.backupCreateBtn.disabled = ui.backupBusy || state.link !== 'ready';
+    if (els.backupRestoreBtn) els.backupRestoreBtn.disabled = ui.backupBusy;
+  }
+
+  async function refreshNodeBackups() {
+    try {
+      const res = await fetch('/api/node-backups');
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      ui.nodeBackups = Array.isArray(data.backups) ? data.backups : [];
+    } catch (e) {
+      ui.nodeBackups = null;
+      if (els.backupStatus) els.backupStatus.textContent = e.message || 'Could not list backups';
+    }
+    updateBackupStatus();
+    if (ui.backupModalOpen) renderNodeBackupModal();
+  }
+
+  async function createNodeBackup() {
+    if (ui.backupBusy) return;
+    ui.backupBusy = true;
+    updateBackupStatus();
+    try {
+      const meta = await apiPost('/api/node-backups', {});
+      toast('Node config backed up', 3000);
+      await refreshNodeBackups();
+    } catch (e) {
+      toast(e.message || 'Backup failed', 4500);
+    } finally {
+      ui.backupBusy = false;
+      updateBackupStatus();
+    }
+  }
+
+  function openNodeBackupModal() {
+    guardTap();
+    if (ui.kb) closeKeyboard(true);
+    if (ui.picker) closePicker();
+    ui.backupModalOpen = true;
+    ui.backupError = '';
+    ui.backupConfirmId = '';
+    ui.backupDeleteId = '';
+    renderNodeBackupModal();
+    if (els.nodeBackupModal) els.nodeBackupModal.scrollTop = 0;
+    refreshNodeBackups();
+  }
+
+  function closeNodeBackupModal() {
+    guardTap();
+    if (ui.backupTimer) { clearTimeout(ui.backupTimer); ui.backupTimer = 0; }
+    ui.backupModalOpen = false;
+    ui.backupConfirmId = '';
+    ui.backupDeleteId = '';
+    ui.backupError = '';
+    renderNodeBackupModal();
+  }
+
+  function renderNodeBackupModal() {
+    if (!els.nodeBackupModal) return;
+    if (!ui.backupModalOpen) {
+      els.nodeBackupModal.classList.add('hidden');
+      els.nodeBackupModal.innerHTML = '';
+      return;
+    }
+    const list = Array.isArray(ui.nodeBackups) ? ui.nodeBackups : null;
+    let rows = '';
+    if (list === null) {
+      rows = '<div class="remote-loading">Loading backups…</div>';
+    } else if (!list.length) {
+      rows = '<div class="setting-sub">No backups yet. Close this popup and tap <b>Back up node config</b> first.</div>';
+    } else {
+      rows = list.map((b) => {
+        const confirming = ui.backupConfirmId === b.id;
+        const deleting = ui.backupDeleteId === b.id;
+        return `<div class="backup-row">
+          <div class="backup-row-info">
+            <div class="backup-row-title">${esc(b.long_name || b.short_name || 'Node config')} ${b.short_name ? `<span class="muted">(${esc(b.short_name)})</span>` : ''}</div>
+            <div class="backup-row-sub">${esc(backupDateLabel(b.created_at))} · ${Number(b.sections) || 0} sections · ${Number(b.channels) || 0} channels · ${esc(fmtBytes(b.size_bytes))}</div>
+          </div>
+          <div class="backup-row-actions">
+            <button class="btn${confirming ? ' primary' : ''}" type="button" data-backup-restore="${esc(b.id)}"${ui.backupBusy ? ' disabled' : ''}>${confirming ? 'Confirm restore' : 'Restore'}</button>
+            <button class="btn danger${deleting ? ' confirming' : ''}" type="button" data-backup-delete="${esc(b.id)}"${ui.backupBusy ? ' disabled' : ''}>${deleting ? 'Confirm delete' : 'Delete'}</button>
+          </div>
+        </div>`;
+      }).join('');
+    }
+    els.nodeBackupModal.innerHTML = `<div class="modal-card remote-admin-card">
+      <div class="modal-head">
+        <h3>Node config backups</h3>
+        <button class="btn" id="backupModalCloseBtn" type="button"${ui.backupBusy ? ' disabled' : ''}>Close</button>
+      </div>
+      <div class="setting-sub remote-admin-intro">Restoring overwrites the connected radio's settings and channels and normally restarts it. Backups contain channel encryption keys and admin public keys.</div>
+      ${ui.backupError ? `<div class="banner error">${esc(ui.backupError)}</div>` : ''}
+      <div class="backup-list">${rows}</div>
+      <div class="hint">Tap Restore twice to confirm. The radio may disconnect briefly while it restarts.</div>
+    </div>`;
+    els.nodeBackupModal.classList.remove('hidden');
+  }
+
+  async function confirmBackupRestore(id) {
+    const m = ui;
+    if (!id || ui.backupBusy) return;
+    if (ui.backupConfirmId !== id) {
+      ui.backupConfirmId = id;
+      ui.backupDeleteId = '';
+      if (ui.backupTimer) clearTimeout(ui.backupTimer);
+      ui.backupTimer = setTimeout(() => {
+        if (ui.backupConfirmId === id) { ui.backupConfirmId = ''; ui.backupTimer = 0; renderNodeBackupModal(); }
+      }, 4500);
+      renderNodeBackupModal();
+      return;
+    }
+    if (ui.backupTimer) { clearTimeout(ui.backupTimer); ui.backupTimer = 0; }
+    ui.backupConfirmId = '';
+    ui.backupBusy = true;
+    ui.backupError = '';
+    renderNodeBackupModal();
+    try {
+      await apiPost('/api/node-backups/apply', { id });
+      ui.backupBusy = false;
+      closeNodeBackupModal();
+      toast('Backup applied — node may restart', 4500);
+      setTimeout(() => { if (ui.tab === 'settings') { refreshSettings(); refreshNodeSettings(true); refreshNodeBackups(); } }, 2500);
+    } catch (e) {
+      ui.backupBusy = false;
+      ui.backupError = e.message || 'Could not apply backup';
+      renderNodeBackupModal();
+      toast(ui.backupError, 5000);
+    }
+  }
+
+  async function confirmBackupDelete(id) {
+    if (!id || ui.backupBusy) return;
+    if (ui.backupDeleteId !== id) {
+      ui.backupDeleteId = id;
+      ui.backupConfirmId = '';
+      if (ui.backupTimer) clearTimeout(ui.backupTimer);
+      ui.backupTimer = setTimeout(() => {
+        if (ui.backupDeleteId === id) { ui.backupDeleteId = ''; ui.backupTimer = 0; renderNodeBackupModal(); }
+      }, 4500);
+      renderNodeBackupModal();
+      return;
+    }
+    if (ui.backupTimer) { clearTimeout(ui.backupTimer); ui.backupTimer = 0; }
+    ui.backupDeleteId = '';
+    ui.backupBusy = true;
+    ui.backupError = '';
+    renderNodeBackupModal();
+    try {
+      await apiPost('/api/node-backups/delete', { id });
+      toast('Backup deleted', 2500);
+      await refreshNodeBackups();
+    } catch (e) {
+      ui.backupError = e.message || 'Could not delete backup';
+      toast(ui.backupError, 4500);
+    } finally {
+      ui.backupBusy = false;
+      renderNodeBackupModal();
+    }
+  }
+
   /* ---------------- setup admin wizard ---------------- */
 
   function openAdminSetup() {
@@ -7407,6 +7613,8 @@
 
   els.scanBtn.addEventListener('click', () => { ui.autoScanned = true; startScan(); });
   if (els.adminSetupStartBtn) els.adminSetupStartBtn.addEventListener('click', openAdminSetup);
+  if (els.backupCreateBtn) els.backupCreateBtn.addEventListener('click', createNodeBackup);
+  if (els.backupRestoreBtn) els.backupRestoreBtn.addEventListener('click', openNodeBackupModal);
   els.connectBtn.addEventListener('click', () => doConnect(ui.addrInput, ui.pinInput));
   els.disconnectBtn.addEventListener('click', doDisconnect);
 
@@ -7477,6 +7685,15 @@
   if (els.storageModal) {
     els.storageModal.addEventListener('click', (e) => {
       if (e.target === els.storageModal || (e.target.closest && e.target.closest('#storageCloseBtn'))) closeStorageModal();
+    });
+  }
+  if (els.nodeBackupModal) {
+    els.nodeBackupModal.addEventListener('click', (e) => {
+      if (e.target === els.nodeBackupModal || e.target.closest('#backupModalCloseBtn')) { closeNodeBackupModal(); return; }
+      const restore = e.target.closest('[data-backup-restore]');
+      if (restore) { confirmBackupRestore(restore.dataset.backupRestore); return; }
+      const del = e.target.closest('[data-backup-delete]');
+      if (del) { confirmBackupDelete(del.dataset.backupDelete); return; }
     });
   }
   if (els.adminSetupModal) {

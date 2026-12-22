@@ -232,6 +232,15 @@
             </div>
             <div class="hint" id="settingsHint">Tap a maintenance button once to confirm.</div>
           </div>
+          <div class="card" id="settingsBackupCard">
+            <h3>Node config backup <button class="info-btn" type="button" data-info-section="local-backup" aria-label="About Node config backup">i</button></h3>
+            <div class="setting-sub section-help">Save the connected radio's owner, settings and channels on this Car Thing, then restore them later or onto a replacement radio. Backups include channel and admin keys.</div>
+            <div class="btn-row">
+              <button class="btn primary" id="backupCreateBtn" type="button">Back up node config</button>
+              <button class="btn" id="backupRestoreBtn" type="button">Restore backup…</button>
+            </div>
+            <div class="hint" id="backupStatus">No backups yet.</div>
+          </div>
           <div id="nodeSettingsHost"></div>
         </div>
       </section>
@@ -299,6 +308,7 @@
     <div class="modal hidden" id="storageModal"></div>
     <div class="modal hidden" id="remoteAdminModal"></div>
     <div class="modal hidden" id="adminSetupModal"></div>
+    <div class="modal hidden" id="nodeBackupModal"></div>
 
     <div class="search-overlay hidden" id="searchOverlay">
       <div class="search-panel">

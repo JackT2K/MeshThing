@@ -66,6 +66,8 @@ Screenshots and animations use the built-in themes (**Forest**, **Ocean**, **Emb
 
 **Setup admin wizard:** Radio → **Setup admin on another node…** walks through authorizing the current radio on a second BLE node: it captures the current radio's public key, can temporarily disconnect and scan nearby BLE nodes, connects to the target with its PIN, adds the public key to the target's Security admin keys (if not already present), and automatically reconnects the original radio. If anything fails, the original radio is still restored.
 
+**Node config backup:** Settings → **Node config backup** saves the connected radio's owner names, editable settings and enabled channels to a local JSON backup on the Car Thing (mode 0600, under `node-backups/` beside the other MeshThing state). **Restore backup…** lists saved backups with date, node, section/channel counts and size; restoring uses an admin edit transaction to write all sections/channels before one reboot, and requires a two-tap confirmation. Backups contain channel encryption keys and admin public keys (not the radio's private key), so treat them as sensitive; restoring overwrites the connected node's config and channels.
+
 **Waypoints on the offline map** (received waypoints appear as diamonds; tap one for description, distance/bearing, and expiry, or use Drop to place one):
 
 ![Waypoint details](docs/screenshots/waypoint.png)
