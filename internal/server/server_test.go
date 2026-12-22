@@ -37,20 +37,21 @@ type fakeBackend struct {
 	scanTO     time.Duration
 	disconnect int
 
-	settings       app.SettingsInfo
-	displayErr     error
-	lastDisplayReq display.UpdateRequest
-	clearHistory   int
-	forgetNode     int
-	reboot         int
-	lastThread     string
-	lastNodeAction string
-	lastWaypoint   mesh.SendWaypointRequest
-	shareInfo      mesh.ChannelShareInfo
-	shareErr       error
-	lastShareIndex int32
-	resendErr      error
-	lastResendID   uint32
+	settings           app.SettingsInfo
+	displayErr         error
+	lastDisplayReq     display.UpdateRequest
+	clearHistory       int
+	forgetNode         int
+	reboot             int
+	lastThread         string
+	lastNodeAction     string
+	lastWaypoint       mesh.SendWaypointRequest
+	lastDeleteWaypoint mesh.DeleteWaypointRequest
+	shareInfo          mesh.ChannelShareInfo
+	shareErr           error
+	lastShareIndex     int32
+	resendErr          error
+	lastResendID       uint32
 }
 
 func (f *fakeBackend) State() mesh.State {
@@ -572,6 +573,16 @@ func (f *fakeBackend) SendWaypoint(req mesh.SendWaypointRequest) (uint32, error)
 		return 0, fmt.Errorf("empty waypoint")
 	}
 	return 77, nil
+}
+
+func (f *fakeBackend) DeleteWaypoint(req mesh.DeleteWaypointRequest) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.lastDeleteWaypoint = req
+	if req.ID == 0 {
+		return fmt.Errorf("empty waypoint id")
+	}
+	return nil
 }
 
 func (f *fakeBackend) ShareChannels() (mesh.ChannelShareInfo, error) {

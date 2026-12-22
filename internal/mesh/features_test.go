@@ -87,6 +87,61 @@ func TestNeighborInfoAndWaypointPackets(t *testing.T) {
 	if pkt2 == nil || pkt2.GetChannel() != 1 || pkt2.GetTo() != BroadcastAddr || pkt2.GetDecoded().GetPortnum() != pb.PortNum_WAYPOINT_APP {
 		t.Fatalf("channel 1 waypoint packet = %+v", pkt2)
 	}
+	waitFor(t, 2*time.Second, func() bool {
+		st := h.c.Snapshot()
+		for _, w := range st.Waypoints {
+			if w.ID == id2 && w.Channel == 1 && w.Mine && w.Name == "Ops Pin" {
+				return true
+			}
+		}
+		return false
+	})
+	// Delete sends the firmware-compatible expire=1 broadcast and removes the local entry.
+	if err := h.c.DeleteWaypoint(DeleteWaypointRequest{ID: id, Channel: 0}); err != nil {
+		t.Fatalf("DeleteWaypoint: %v", err)
+	}
+	delPkt := h.next().GetPacket()
+	if delPkt == nil || delPkt.GetChannel() != 0 || delPkt.GetTo() != BroadcastAddr ||
+		delPkt.GetDecoded().GetPortnum() != pb.PortNum_WAYPOINT_APP {
+		t.Fatalf("delete waypoint packet = %+v", delPkt)
+	}
+	var delWP pb.Waypoint
+	if err := proto.Unmarshal(delPkt.GetDecoded().GetPayload(), &delWP); err != nil {
+		t.Fatalf("unmarshal delete waypoint: %v", err)
+	}
+	if delWP.GetId() != id || delWP.GetExpire() != 1 {
+		t.Fatalf("delete waypoint payload = %+v", &delWP)
+	}
+	waitFor(t, 2*time.Second, func() bool {
+		for _, w := range h.c.Snapshot().Waypoints {
+			if w.ID == id {
+				return false
+			}
+		}
+		return true
+	})
+	// Incoming firmware-style deletion removes a remote waypoint.
+	h.tr.recv <- &pb.FromRadio{PayloadVariant: &pb.FromRadio_Packet{Packet: &pb.MeshPacket{
+		From: testAliceNum, To: BroadcastAddr, Id: 9503, RxTime: &rx,
+		PayloadVariant: &pb.MeshPacket_Decoded{Decoded: &pb.Data{
+			Portnum: pb.PortNum_WAYPOINT_APP,
+			Payload: mustProto(&pb.Waypoint{Id: 7001, Expire: 1, Name: "Camp Cache"}),
+		}},
+	}}}
+	waitFor(t, 2*time.Second, func() bool {
+		for _, w := range h.c.Snapshot().Waypoints {
+			if w.ID == 7001 {
+				return false
+			}
+		}
+		return true
+	})
+	if err := h.c.DeleteWaypoint(DeleteWaypointRequest{}); err == nil {
+		t.Error("DeleteWaypoint with empty id should fail")
+	}
+	if err := h.c.DeleteWaypoint(DeleteWaypointRequest{ID: id2, Channel: 9}); err == nil {
+		t.Error("DeleteWaypoint with unknown channel should fail")
+	}
 	for _, bad := range []SendWaypointRequest{
 		{Name: "bad", Latitude: 91, Longitude: 0},
 		{Name: "bad", Latitude: 0, Longitude: 181},

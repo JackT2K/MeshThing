@@ -17,6 +17,7 @@
     mapTitle: $('mapTitle'), mapZoomOutBtn: $('mapZoomOutBtn'), mapZoomInBtn: $('mapZoomInBtn'),
     mapFitBtn: $('mapFitBtn'), mapListBtn: $('mapListBtn'), mapFoot: $('mapFoot'),
     mapCoverageBtn: $('mapCoverageBtn'), mapCoverageLegend: $('mapCoverageLegend'),
+    mapWaypointsBtn: $('mapWaypointsBtn'), mapHiddenWaypointsBtn: $('mapHiddenWaypointsBtn'),
     radioConnStatus: $('radioConnStatus'), radioBleControls: $('radioBleControls'), radioMockNote: $('radioMockNote'),
     radioNodeInfo: $('radioNodeInfo'), addrInput: $('addrInput'), pinInput: $('pinInput'),
     scanBtn: $('scanBtn'), connectBtn: $('connectBtn'), disconnectBtn: $('disconnectBtn'),
@@ -160,6 +161,7 @@
     waypointModal: null,
     waypointDrop: false,
     waypointDraft: null,
+    showWaypoints: (() => { try { return localStorage.getItem('meshthing.showWaypoints') !== '0'; } catch (e) { return true; } })(),
     channelShare: null,
     channelDetail: null,
     channelDetailTimer: null,
@@ -2385,8 +2387,10 @@
     }
 
     // Waypoint markers (diamonds) drawn above node labels.
+    const allWps = allActiveWaypoints();
+    const hiddenWps = allWps.filter(isWaypointHidden);
+    const wps = ui.showWaypoints === false ? [] : allWps.filter((w) => !isWaypointHidden(w));
     ui.mapWpHits = [];
-    const wps = activeWaypoints();
     const wpMarkers = [];
     for (let i = 0; i < wps.length; i++) {
       const wp = wps[i];
@@ -2429,6 +2433,15 @@
     }
 
     if (els.mapWaypointBtn) els.mapWaypointBtn.classList.toggle('active', !!ui.waypointDrop);
+    if (els.mapWaypointsBtn) {
+      const on = ui.showWaypoints !== false;
+      els.mapWaypointsBtn.classList.toggle('active', on);
+      els.mapWaypointsBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    }
+    if (els.mapHiddenWaypointsBtn) {
+      els.mapHiddenWaypointsBtn.classList.toggle('hidden', hiddenWps.length === 0);
+      els.mapHiddenWaypointsBtn.textContent = hiddenWps.length ? `Hidden ${hiddenWps.length}` : 'Hidden';
+    }
     if (els.mapCoverageBtn) {
       const on = mapCoverageEnabled();
       els.mapCoverageBtn.classList.toggle('active', on);
@@ -2537,13 +2550,94 @@
 
   /* ---------------- waypoints & map helpers ---------------- */
 
-  function activeWaypoints() {
+  const WAYPOINT_NEVER_EXPIRE = 0x7FFFFFFF;
+  const WAYPOINT_EXPIRY_OPTIONS = [
+    { key: 'never', label: 'Never', seconds: 0 },
+    { key: '1h', label: '1 hour', seconds: 3600 },
+    { key: '8h', label: '8 hours', seconds: 8 * 3600 },
+    { key: '1d', label: '1 day', seconds: 86400 },
+    { key: '3d', label: '3 days', seconds: 3 * 86400 },
+    { key: '7d', label: '7 days', seconds: 7 * 86400 },
+    { key: '30d', label: '30 days', seconds: 30 * 86400 },
+  ];
+  const HIDDEN_WAYPOINTS_KEY = 'meshthing.hiddenWaypoints.v1';
+  const hiddenWaypointIds = (() => {
+    try {
+      const raw = JSON.parse(localStorage.getItem(HIDDEN_WAYPOINTS_KEY) || '[]');
+      return new Set((Array.isArray(raw) ? raw : []).map((v) => String(v)));
+    } catch (e) {
+      return new Set();
+    }
+  })();
+
+  function saveHiddenWaypoints() {
+    try { localStorage.setItem(HIDDEN_WAYPOINTS_KEY, JSON.stringify(Array.from(hiddenWaypointIds))); } catch (e) { /* ignore */ }
+  }
+
+  function isWaypointHidden(wp) {
+    return !!wp && hiddenWaypointIds.has(String(wp.id));
+  }
+
+  function waypointExpiryIsNever(expire) {
+    const e = Number(expire) || 0;
+    return e === 0 || e >= WAYPOINT_NEVER_EXPIRE;
+  }
+
+  function waypointExpiryText(wp) {
+    return waypointExpiryIsNever(wp && wp.expire) ? 'Never expires' : `Expires ${fmtTime(wp.expire)}`;
+  }
+
+  function waypointExpiryOption(key) {
+    return WAYPOINT_EXPIRY_OPTIONS.find((o) => o.key === key) || WAYPOINT_EXPIRY_OPTIONS.find((o) => o.key === '7d');
+  }
+
+  function waypointDefaultExpiryKey() {
+    try {
+      const key = localStorage.getItem('meshthing.waypointExpiryKey') || '7d';
+      return WAYPOINT_EXPIRY_OPTIONS.some((o) => o.key === key) ? key : '7d';
+    } catch (e) { return '7d'; }
+  }
+
+  function allActiveWaypoints() {
     const now = Math.floor(Date.now() / 1000);
     return ((state && state.waypoints) || []).filter((w) => {
       if (!w || !Number.isFinite(Number(w.latitude)) || !Number.isFinite(Number(w.longitude))) return false;
-      if (Number(w.expire) > 0 && Number(w.expire) < now) return false;
+      if (Number(w.expire) > 0 && !waypointExpiryIsNever(w.expire) && Number(w.expire) < now) return false;
       return true;
     });
+  }
+
+  function activeWaypoints() {
+    return allActiveWaypoints().filter((w) => !isWaypointHidden(w));
+  }
+
+  function visibleWaypoints() {
+    return ui.showWaypoints === false ? [] : activeWaypoints();
+  }
+
+  function toggleWaypointsDisplay() {
+    ui.showWaypoints = ui.showWaypoints === false;
+    try { localStorage.setItem('meshthing.showWaypoints', ui.showWaypoints ? '1' : '0'); } catch (e) { /* ignore */ }
+    if (ui.mapOpen) renderMap();
+    toast(ui.showWaypoints ? 'Waypoints shown' : 'Waypoints hidden', 1800);
+  }
+
+  function unhideAllWaypoints() {
+    if (!hiddenWaypointIds.size) return;
+    hiddenWaypointIds.clear();
+    saveHiddenWaypoints();
+    if (ui.mapOpen) renderMap();
+    toast('Hidden waypoints shown', 1800);
+  }
+
+  function hideWaypoint(wp) {
+    if (!wp) return;
+    hiddenWaypointIds.add(String(wp.id));
+    saveHiddenWaypoints();
+    ui.waypointModal = null;
+    renderWaypointModal();
+    if (ui.mapOpen) renderMap();
+    toast('Waypoint hidden on this Car Thing', 2200);
   }
 
   function waypointIconText(wp) {
@@ -2579,7 +2673,7 @@
     guardTap();
     if (!wp) return;
     if (ui.kb) closeKeyboard(true);
-    ui.waypointModal = { mode: 'view', wp };
+    ui.waypointModal = { mode: 'view', wp, busy: false, error: '', confirmDelete: false };
     renderWaypointModal();
   }
 
@@ -2604,7 +2698,7 @@
     for (let i = 0; i < chs.length; i++) {
       if (chs[i].primary || Number(chs[i].index) === 0) { channel = Number(chs[i].index); break; }
     }
-    ui.waypointModal = { mode: 'new', lat, lon, name: 'Waypoint', description: '', channel, busy: false, error: '' };
+    ui.waypointModal = { mode: 'new', lat, lon, name: 'Waypoint', description: '', channel, expireKey: waypointDefaultExpiryKey(), busy: false, error: '' };
     renderWaypointModal();
   }
 
@@ -2633,15 +2727,21 @@
       const selfN = selfNode();
       const from = nodeCoords(selfN), to = { lat: Number(wp.latitude), lon: Number(wp.longitude) };
       const rel = distanceBearingText(from, to);
-      const expire = Number(wp.expire) > 0 ? `Expires ${fmtTime(wp.expire)}` : 'No expiry';
+      const expire = waypointExpiryText(wp);
+      const busy = !!m.busy;
       inner = `<div class="modal-head">
           <h3>Waypoint</h3>
-          <button class="btn" id="waypointCloseBtn" type="button">Close</button>
+          <button class="btn" id="waypointCloseBtn" type="button"${busy ? ' disabled' : ''}>Close</button>
         </div>
         <div class="setting-title"><span class="emoji-glyph">${esc(waypointIconText(wp))}</span> ${esc(wp.name || 'Waypoint')}</div>
         ${wp.description ? `<div class="waypoint-desc">${esc(wp.description)}</div>` : ''}
         <div class="waypoint-coords">${Number(wp.latitude).toFixed(5)}, ${Number(wp.longitude).toFixed(5)}${rel ? ` · ${esc(rel)} from Car Thing` : ''}</div>
-        <div class="hint">Shared by ${esc(wp.from ? nodeLabel(wp.from) : 'mesh node')} · ${esc(wp.time ? fmtTime(wp.time) : '')}${wp.time ? ` · ${esc(relTime(wp.time))}` : ''} · ${esc(expire)}</div>`;
+        <div class="hint">Shared by ${esc(wp.from ? nodeLabel(wp.from) : 'mesh node')} · ${esc(wp.time ? fmtTime(wp.time) : '')}${wp.time ? ` · ${esc(relTime(wp.time))}` : ''} · ${esc(expire)}</div>
+        <div class="btn-row modal-actions">
+          <button class="btn" id="waypointHideBtn" type="button"${busy ? ' disabled' : ''}>Hide</button>
+          <button class="btn danger" id="waypointDeleteBtn" type="button"${busy ? ' disabled' : ''}>${busy ? 'Deleting…' : (m.confirmDelete ? 'Confirm delete' : 'Delete')}</button>
+        </div>
+        <div class="hint${m.error ? ' error' : ''}">${esc(m.error || (m.confirmDelete ? "Tap Confirm delete to broadcast removal on this waypoint's channel." : 'Hide removes it only on this Car Thing. Delete broadcasts removal to the mesh.'))}</div>`;
     } else {
       const busy = !!m.busy;
       const chs = waypointChannels();
@@ -2651,6 +2751,7 @@
       }
       if (!curCh) curCh = chs[0];
       const chLabel = waypointChannelLabel(curCh);
+      const exp = waypointExpiryOption(m.expireKey);
       inner = `<div class="modal-head">
           <h3>Drop waypoint</h3>
           <button class="btn" id="waypointCancelBtn" type="button"${busy ? ' disabled' : ''}>Cancel</button>
@@ -2669,10 +2770,14 @@
           <div class="node-field-label"><div class="setting-title">Channel</div><div class="setting-sub">Broadcast this waypoint on a specific channel</div></div>
           <button class="select-input picker-btn waypoint-channel-btn" id="waypointChannelBtn" type="button"${busy ? ' disabled' : ''}><span class="waypoint-channel-label">${esc(chLabel)}</span></button>
         </div>
+        <div class="setting-row">
+          <div class="node-field-label"><div class="setting-title">Expires</div><div class="setting-sub">Auto-remove after this duration</div></div>
+          <button class="select-input picker-btn waypoint-channel-btn" id="waypointExpireBtn" type="button"${busy ? ' disabled' : ''}><span class="waypoint-channel-label">${esc(exp.label)}</span></button>
+        </div>
         <div class="btn-row modal-actions">
           <button class="btn primary" id="waypointSendBtn" type="button"${busy ? ' disabled' : ''}>${busy ? 'Sending…' : 'Send waypoint'}</button>
         </div>
-        <div class="hint${m.error ? ' error' : ''}" id="waypointError">${esc(m.error || `Broadcast on ${chLabel}. Nearby mesh nodes on that channel can see it on their maps.`)}</div>`;
+        <div class="hint${m.error ? ' error' : ''}" id="waypointError">${esc(m.error || `Broadcast on ${chLabel}, expires ${exp.label.toLowerCase()}. Nearby mesh nodes on that channel can see it on their maps.`)}</div>`;
     }
     els.waypointModal.classList.remove('hidden');
     els.waypointModal.innerHTML = `<div class="modal-card">${inner}</div>`;
@@ -2684,6 +2789,8 @@
     m.busy = true;
     m.error = '';
     renderWaypointModal();
+    const expiry = waypointExpiryOption(m.expireKey);
+    const expire = expiry.seconds > 0 ? Math.floor(Date.now() / 1000) + expiry.seconds : WAYPOINT_NEVER_EXPIRE;
     try {
       await apiPost('/api/waypoint', {
         name: String(m.name || '').trim() || 'Waypoint',
@@ -2691,6 +2798,7 @@
         latitude: Number(m.lat),
         longitude: Number(m.lon),
         channel: Number(m.channel) || 0,
+        expire,
       });
       ui.waypointModal = null;
       renderWaypointModal();
@@ -2700,6 +2808,41 @@
       const cur = ui.waypointModal || m;
       cur.busy = false;
       cur.error = e.message || 'Could not send waypoint';
+      ui.waypointModal = cur;
+      renderWaypointModal();
+      toast(cur.error, 4000);
+    }
+  }
+
+  async function deleteWaypointModal() {
+    const m = ui.waypointModal;
+    if (!m || m.mode !== 'view' || m.busy) return;
+    if (!m.confirmDelete) {
+      m.confirmDelete = true;
+      m.error = '';
+      renderWaypointModal();
+      return;
+    }
+    m.busy = true;
+    m.error = '';
+    renderWaypointModal();
+    try {
+      await apiPost('/api/waypoint/delete', {
+        id: Number(m.wp.id),
+        channel: Number(m.wp.channel) || 0,
+      });
+      hiddenWaypointIds.delete(String(m.wp.id));
+      saveHiddenWaypoints();
+      ui.waypointModal = null;
+      renderWaypointModal();
+      toast('Waypoint deleted');
+      if (ui.mapOpen) renderMap();
+      fetch('/api/state').then((r) => (r.ok ? r.json() : null)).then((st) => { if (st) applyState(st); }).catch(() => {});
+    } catch (e) {
+      const cur = ui.waypointModal || m;
+      cur.busy = false;
+      cur.confirmDelete = false;
+      cur.error = e.message || 'Could not delete waypoint';
       ui.waypointModal = cur;
       renderWaypointModal();
       toast(cur.error, 4000);
@@ -7618,6 +7761,8 @@
   if (els.mapListBtn) els.mapListBtn.addEventListener('click', closeMap);
   if (els.nodesTopologyBtn) els.nodesTopologyBtn.addEventListener('click', openTopology);
   if (els.mapCoverageBtn) els.mapCoverageBtn.addEventListener('click', toggleMapCoverage);
+  if (els.mapWaypointsBtn) els.mapWaypointsBtn.addEventListener('click', toggleWaypointsDisplay);
+  if (els.mapHiddenWaypointsBtn) els.mapHiddenWaypointsBtn.addEventListener('click', unhideAllWaypoints);
   if (els.mapWaypointBtn) els.mapWaypointBtn.addEventListener('click', toggleWaypointDrop);
   if (els.composerQuickBtn) els.composerQuickBtn.addEventListener('click', openQuickRepliesPicker);
   if (els.mapFitBtn) els.mapFitBtn.addEventListener('click', fitMap);
@@ -8150,13 +8295,31 @@
         return;
       }
       const m = ui.waypointModal;
-      if (!m || m.mode !== 'new' || m.busy) return;
+      if (!m) return;
+      if (m.mode === 'view') {
+        if (m.busy) return;
+        if (e.target.closest('#waypointDeleteBtn')) { deleteWaypointModal(); return; }
+        if (e.target.closest('#waypointHideBtn')) { hideWaypoint(m.wp); return; }
+        return;
+      }
+      if (m.mode !== 'new' || m.busy) return;
       if (e.target.closest('#waypointSendBtn')) { sendWaypointModal(); return; }
       if (e.target.closest('#waypointChannelBtn')) {
         openPicker('Waypoint channel', waypointChannels().map((ch) => ({ value: Number(ch.index), label: waypointChannelLabel(ch) })), Number(m.channel || 0), (val) => {
           const cur = ui.waypointModal;
           if (!cur || cur.mode !== 'new') return;
           cur.channel = Number(val) || 0;
+          cur.error = '';
+          renderWaypointModal();
+        });
+        return;
+      }
+      if (e.target.closest('#waypointExpireBtn')) {
+        openPicker('Waypoint expires', WAYPOINT_EXPIRY_OPTIONS.map((o) => ({ value: o.key, label: o.label })), m.expireKey || '7d', (val) => {
+          const cur = ui.waypointModal;
+          if (!cur || cur.mode !== 'new') return;
+          cur.expireKey = String(val) || '7d';
+          try { localStorage.setItem('meshthing.waypointExpiryKey', cur.expireKey); } catch (err) { /* ignore */ }
           cur.error = '';
           renderWaypointModal();
         });

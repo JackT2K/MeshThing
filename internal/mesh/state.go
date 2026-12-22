@@ -38,6 +38,7 @@ type Neighbor struct {
 type Waypoint struct {
 	ID          uint32  `json:"id"`
 	From        uint32  `json:"from,omitempty"`
+	Channel     uint32  `json:"channel,omitempty"`
 	Name        string  `json:"name"`
 	Description string  `json:"description,omitempty"`
 	Icon        uint32  `json:"icon,omitempty"`
@@ -58,6 +59,12 @@ type SendWaypointRequest struct {
 	Icon        uint32  `json:"icon,omitempty"`
 	Expire      int64   `json:"expire,omitempty"`
 	Channel     uint32  `json:"channel,omitempty"`
+}
+
+// DeleteWaypointRequest is the payload accepted by POST /api/waypoint/delete.
+type DeleteWaypointRequest struct {
+	ID      uint32 `json:"id"`
+	Channel uint32 `json:"channel,omitempty"`
 }
 
 // Node is a known mesh participant.

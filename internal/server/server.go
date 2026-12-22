@@ -57,6 +57,7 @@ type Backend interface {
 	ClearThread(thread string) error
 	ResendMessage(id uint32) (uint32, error)
 	SendWaypoint(req mesh.SendWaypointRequest) (uint32, error)
+	DeleteWaypoint(req mesh.DeleteWaypointRequest) error
 	ShareChannels() (mesh.ChannelShareInfo, error)
 	ShareChannel(index int32) (mesh.ChannelShareInfo, error)
 	RestartBluetooth() error
@@ -119,6 +120,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/node-channels", s.handleUpdateNodeChannel)
 	s.mux.HandleFunc("POST /api/resend", s.handleResend)
 	s.mux.HandleFunc("POST /api/waypoint", s.handleWaypoint)
+	s.mux.HandleFunc("POST /api/waypoint/delete", s.handleDeleteWaypoint)
 	s.mux.HandleFunc("GET /api/channel-share", s.handleChannelShare)
 	s.mux.HandleFunc("POST /api/maintenance", s.handleMaintenance)
 }
@@ -605,6 +607,23 @@ func (s *Server) handleWaypoint(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"id": id})
+}
+
+func (s *Server) handleDeleteWaypoint(w http.ResponseWriter, r *http.Request) {
+	var req mesh.DeleteWaypointRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("invalid JSON: %w", err))
+		return
+	}
+	if err := s.backend.DeleteWaypoint(req); err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, mesh.ErrNotReady) {
+			status = http.StatusServiceUnavailable
+		}
+		writeErr(w, status, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 func (s *Server) handleChannelShare(w http.ResponseWriter, r *http.Request) {

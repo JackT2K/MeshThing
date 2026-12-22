@@ -348,6 +348,21 @@ func (a *App) SendWaypoint(req mesh.SendWaypointRequest) (uint32, error) {
 	return id, err
 }
 
+// DeleteWaypoint broadcasts a waypoint deletion on the waypoint's channel.
+func (a *App) DeleteWaypoint(req mesh.DeleteWaypointRequest) error {
+	a.mu.Lock()
+	client := a.client
+	a.mu.Unlock()
+	if client == nil {
+		return errors.New("not connected to a Meshtastic node")
+	}
+	if err := client.DeleteWaypoint(req); err != nil {
+		a.log.Warn("delete waypoint failed", "err", err)
+		return err
+	}
+	return nil
+}
+
 // ShareChannels returns the Meshtastic channel share URL and channel names.
 func (a *App) ShareChannels() (mesh.ChannelShareInfo, error) {
 	a.mu.Lock()

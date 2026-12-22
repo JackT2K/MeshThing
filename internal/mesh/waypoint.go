@@ -47,6 +47,10 @@ func (c *Client) SendWaypoint(req SendWaypointRequest) (uint32, error) {
 	if expire <= 0 {
 		expire = now.Unix() + 7*24*3600
 	}
+	if expire > int64(0xFFFFFFFF) {
+		c.mu.Unlock()
+		return 0, errors.New("waypoint expire is out of range")
+	}
 	icon := req.Icon
 	if icon == 0 {
 		icon = 0x1F4CD // round pushpin
@@ -85,7 +89,7 @@ func (c *Client) SendWaypoint(req SendWaypointRequest) (uint32, error) {
 		c.waypoints = map[uint32]*Waypoint{}
 	}
 	entry := &Waypoint{
-		ID: id, From: c.myNum, Name: name, Description: desc, Icon: icon,
+		ID: id, From: c.myNum, Channel: channel, Name: name, Description: desc, Icon: icon,
 		Latitude: req.Latitude, Longitude: req.Longitude,
 		Expire: expire, Time: now.Unix(), Mine: true,
 	}
@@ -101,4 +105,62 @@ func (c *Client) SendWaypoint(req SendWaypointRequest) (uint32, error) {
 	}
 	c.changed()
 	return id, nil
+}
+
+// DeleteWaypoint broadcasts a waypoint deletion (expire=1) on the waypoint's channel.
+func (c *Client) DeleteWaypoint(req DeleteWaypointRequest) error {
+	if req.ID == 0 {
+		return errors.New("waypoint id is required")
+	}
+	c.mu.Lock()
+	if c.link != "ready" {
+		c.mu.Unlock()
+		return ErrNotReady
+	}
+	c.ensurePrimaryChannelLocked()
+	if _, ok := c.channels[int32(req.Channel)]; !ok {
+		c.mu.Unlock()
+		return errors.New("unknown channel")
+	}
+	wp := &pb.Waypoint{Id: req.ID, Expire: 1}
+	if existing := c.waypoints[req.ID]; existing != nil {
+		wp.LatitudeI = proto.Int32(int32(math.Round(existing.Latitude * 1e7)))
+		wp.LongitudeI = proto.Int32(int32(math.Round(existing.Longitude * 1e7)))
+		wp.Name = existing.Name
+		wp.Description = existing.Description
+		wp.Icon = existing.Icon
+		wp.LockedTo = existing.LockedTo
+	}
+	payload, err := proto.Marshal(wp)
+	if err != nil {
+		c.mu.Unlock()
+		return err
+	}
+	hop := c.hopLimit
+	if hop == 0 {
+		hop = 3
+	}
+	pkt := &pb.MeshPacket{
+		To:       BroadcastAddr,
+		Channel:  req.Channel,
+		Id:       c.nextPacketIDLocked(),
+		HopLimit: hop,
+		Priority: pb.MeshPacket_RELIABLE,
+		PayloadVariant: &pb.MeshPacket_Decoded{Decoded: &pb.Data{
+			Portnum: pb.PortNum_WAYPOINT_APP,
+			Payload: payload,
+		}},
+	}
+	c.mu.Unlock()
+
+	if err := c.tr.Send(&pb.ToRadio{PayloadVariant: &pb.ToRadio_Packet{Packet: pkt}}); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	if c.waypoints != nil {
+		delete(c.waypoints, req.ID)
+	}
+	c.mu.Unlock()
+	c.changed()
+	return nil
 }

@@ -805,6 +805,24 @@ func (c *Client) handlePacketLocked(p *pb.MeshPacket) {
 		if err := proto.Unmarshal(dec.Payload, &wp); err != nil || from == 0 {
 			return
 		}
+		wpID := wp.GetId()
+		if wpID == 0 {
+			wpID = p.Id
+		}
+		expire := wp.GetExpire()
+		// Firmware uses expire=1 for a deletion broadcast; the Python CLI sends
+		// an id-only packet with expire=0 and no position/name. Handle both.
+		isDelete := expire == 1 || (expire == 0 && wp.GetLatitudeI() == 0 && wp.GetLongitudeI() == 0 &&
+			wp.GetName() == "" && wp.GetDescription() == "")
+		if isDelete {
+			if c.waypoints != nil {
+				if _, ok := c.waypoints[wpID]; ok {
+					delete(c.waypoints, wpID)
+					c.changed()
+				}
+			}
+			return
+		}
 		if wp.GetLatitudeI() == 0 && wp.GetLongitudeI() == 0 {
 			return
 		}
@@ -812,21 +830,29 @@ func (c *Client) handlePacketLocked(p *pb.MeshPacket) {
 		if p.RxTime != nil && *p.RxTime > 1_600_000_000 {
 			ts = int64(*p.RxTime)
 		}
+		const neverExpire = uint32(0x7FFFFFFF)
+		if expire > 1 && expire != neverExpire && int64(expire) <= ts {
+			if c.waypoints != nil {
+				if _, ok := c.waypoints[wpID]; ok {
+					delete(c.waypoints, wpID)
+					c.changed()
+				}
+			}
+			return
+		}
 		entry := &Waypoint{
-			ID:          wp.GetId(),
+			ID:          wpID,
 			From:        from,
+			Channel:     p.Channel,
 			Name:        wp.GetName(),
 			Description: wp.GetDescription(),
 			Icon:        wp.GetIcon(),
 			Latitude:    float64(wp.GetLatitudeI()) * 1e-7,
 			Longitude:   float64(wp.GetLongitudeI()) * 1e-7,
-			Expire:      int64(wp.GetExpire()),
+			Expire:      int64(expire),
 			LockedTo:    wp.GetLockedTo(),
 			Time:        ts,
 			Mine:        from == c.myNum,
-		}
-		if entry.ID == 0 {
-			entry.ID = p.Id
 		}
 		if c.waypoints == nil {
 			c.waypoints = map[uint32]*Waypoint{}

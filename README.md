@@ -84,7 +84,7 @@ Screenshots and animations use the built-in themes (**Forest**, **Ocean**, **Emb
 | --- | --- |
 | ![Backup and Restore page](docs/screenshots/node-backup.png) | ![Saved node config backups](docs/screenshots/node-backup-list.png) |
 
-**Waypoints on the offline map** (received waypoints appear as diamonds; tap one for description, distance/bearing, and expiry, or use Drop to place one):
+**Waypoints on the offline map** (received waypoints appear as diamonds; tap one for description, distance/bearing, expiry, Hide or Delete; use the **Waypoints** toolbar button to show/hide them and **Hidden** to restore locally hidden ones; Drop places a new one with channel and expiry options):
 
 ![Waypoint details](docs/screenshots/waypoint.png)
 
@@ -545,14 +545,18 @@ composer, and the on-screen QWERTY/numeric keyboard.
   the clean map. Blobs use one cached sprite stamp per node, so the overlay
   adds negligible CPU cost during pan/zoom. These are planning estimates only
   — terrain, antenna, height and foliage change real coverage.
-  Drag to pan, use −/+/Fit/Coverage, turn the rotary knob or mouse wheel to zoom
+  Drag to pan, use −/+/Fit/Coverage/Waypoints, turn the rotary knob or mouse wheel to zoom
   (rotating/scrolling down zooms in, up zooms out); tapping a marker (or
   pressing the knob near one) opens the full node
   detail/tools panel. Shared **waypoints** are drawn as diamond markers with
-  labels; tapping one shows its name, description, expiry, and distance/bearing
-  from the local node. The **Drop** button enters placement mode—tap the map to
-  pick coordinates, then name/describe, choose the target **Channel** (custom
-  picker, default Primary) and broadcast the waypoint on that channel. Filters
+  labels; the **Waypoints** toolbar button toggles their display, and tapping
+  one shows its name, description, expiry, distance/bearing, plus **Hide**
+  (local to this Car Thing) and two-tap **Delete** (broadcasts an expiry=1
+  deletion). A **Hidden N** button restores hidden waypoints. The **Drop**
+  button enters placement mode—tap the map to pick coordinates, then
+  name/describe, choose the target **Channel** (custom picker, default
+  Primary) and **Expires** (Never, 1 h, 8 h, 1 day, 3 days, 7 days, 30 days;
+  default 7 days) before broadcasting. Filters
   apply to the map and hidden-by-filter counts are shown in the footer. While
   dragging or zooming, heavy vector layers and text labels are suspended in
   favor of the cached world texture, grid, and markers; they return as soon
@@ -690,7 +694,8 @@ The daemon exposes a small localhost API used by the kiosk UI:
 | `POST /api/node/tool` | `{"node_num":…,"action":"position|device|environment|air|traceroute"}` — request node data |
 | `POST /api/node/action` | `{"action":"reboot|shutdown|reset_config|reset_nodedb|factory_reset"}` — node admin action |
 | `POST /api/resend` | `{"id":…}` — retry a failed/no-ack outgoing message |
-| `POST /api/waypoint` | `{"name":…,"description":…,"latitude":…,"longitude":…}` — broadcast a waypoint |
+| `POST /api/waypoint` | `{"name":…,"description":…,"latitude":…,"longitude":…,"expire":…,"channel":…}` — broadcast a waypoint (`expire` is epoch seconds; `2147483647` means never) |
+| `POST /api/waypoint/delete` | `{"id":…,"channel":…}` — broadcast a waypoint deletion (`expire=1`) from its channel |
 | `GET /api/channel-share` | Meshtastic channel-share URL, channel names, and QR PNG (`qr_png_base64`); optional `?index=0..7` for one channel |
 | `POST /api/maintenance` | `{"action":"clear_history|clear_thread|forget_node|restart_bluetooth|factory_reset|reboot","thread":"ch:0|dm:…"}` |
 | `GET/POST /api/remote-node-settings` | Read/write one remote node config section over PKI-encrypted mesh admin (`node_num`, `section`, `values`); `?force=1` bypasses the short cache |

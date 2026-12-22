@@ -46,6 +46,14 @@ func TestNodeActionResendWaypointAndShareEndpoints(t *testing.T) {
 		t.Errorf("empty waypoint name status = %d", rec.Code)
 	}
 
+	rec, out = doJSON(t, h, http.MethodPost, "/api/waypoint/delete", `{"id":7001,"channel":1}`)
+	if rec.Code != http.StatusOK || out["ok"] != true || backend.lastDeleteWaypoint.ID != 7001 || backend.lastDeleteWaypoint.Channel != 1 {
+		t.Fatalf("POST /api/waypoint/delete: %d %v del=%+v", rec.Code, out, backend.lastDeleteWaypoint)
+	}
+	if rec, _ := doJSON(t, h, http.MethodPost, "/api/waypoint/delete", `{"channel":1}`); rec.Code != http.StatusBadRequest {
+		t.Errorf("empty waypoint delete id status = %d", rec.Code)
+	}
+
 	rec, out = doJSON(t, h, http.MethodGet, "/api/channel-share", "")
 	if rec.Code != http.StatusOK || out["url"] != "https://meshtastic.org/e/#demo" {
 		t.Fatalf("GET /api/channel-share: %d %v", rec.Code, out)
