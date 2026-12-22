@@ -583,6 +583,12 @@ composer, and the on-screen QWERTY/numeric keyboard.
     not marked unread after reconnects or reboots. Persists in `prefs.json`.
     All pickers are custom touch sheets (no native `<select>` popups, which
     crash Chromium 69 on the Car Thing's Wayland stack).
+  - **Settings search** — a sticky **Search settings…** field at the top of
+    Settings opens the on-screen keyboard and filters the visible settings
+    across local controls, backups, node actions, channels and Meshtastic node
+    sections. Matching is live over labels, descriptions and section headings;
+    dependent settings stay hidden, **Clear** restores the full page, and an
+    empty-state message appears when nothing matches.
   - **System & Maintenance** — version, mode, uptime, adapter link, clock
     sync (from live node packet `rx_time`; stale queued packets never move the
     clock backwards), saved node, history count + history file size, live

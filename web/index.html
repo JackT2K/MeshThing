@@ -124,6 +124,12 @@
 
       <section class="view hidden" id="view-settings">
         <div class="settings" id="settingsScroll">
+          <div class="settings-search" id="settingsSearchBar">
+            <input class="text-input settings-search-input" id="settingsSearchInput" type="text" readonly
+                   autocomplete="off" autocorrect="off" spellcheck="false" placeholder="Search settings…" aria-label="Search settings">
+            <button class="btn settings-search-clear hidden" id="settingsSearchClearBtn" type="button">Clear</button>
+          </div>
+          <div class="hint settings-search-empty hidden" id="settingsSearchEmpty"></div>
           <div class="card" id="settingsDisplayCard">
             <h3>Display <button class="info-btn" type="button" data-info-section="local-display" aria-label="About Display settings">i</button></h3>
             <div id="settingsDisplay">

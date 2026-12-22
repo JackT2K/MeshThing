@@ -32,6 +32,7 @@
     forgetNodeBtn: $('forgetNodeBtn'), clearHistoryBtn: $('clearHistoryBtn'), rebootBtn: $('rebootBtn'),
     restartBtBtn: $('restartBtBtn'), reloadUiBtn: $('reloadUiBtn'), factoryResetBtn: $('factoryResetBtn'),
     settingsHint: $('settingsHint'), settingsScroll: $('settingsScroll'), nodeSettingsHost: $('nodeSettingsHost'),
+    settingsSearchInput: $('settingsSearchInput'), settingsSearchClearBtn: $('settingsSearchClearBtn'), settingsSearchEmpty: $('settingsSearchEmpty'),
     chatsBadge: $('chatsBadge'),
     prefScreenTimeout: $('prefScreenTimeout'), prefSleepTimeout: $('prefSleepTimeout'),
     prefWakeOnMessage: $('prefWakeOnMessage'), prefTheme: $('prefTheme'),
@@ -176,6 +177,7 @@
     channelModal: null,
     infoModal: null,
     storageModalOpen: false,
+    settingsSearch: '',
     nodesFilterOpen: false,
     mapOpen: false,
     mapFitting: false,
@@ -962,6 +964,7 @@
     if (ui.nodesFilterOpen) closeNodesFilterModal();
     if (ui.kb) closeKeyboard(true);
     if (tab !== 'settings') stopSettingsPolling();
+    if (ui.tab === 'settings' && tab !== 'settings') resetSettingsSearch();
     if (tab !== 'nodes') { ui.nodeDetail = null; ui.nodeDetailRendered = null; }
     ui.nodeDetailReturnTab = null;
     ui.tab = tab;
@@ -5558,6 +5561,95 @@
     renderStorageModal();
   }
 
+  function applySettingsSearch() {
+    const scroll = els.settingsScroll;
+    if (!scroll) return;
+    const q = String(ui.settingsSearch || '').trim();
+    const ql = q.toLowerCase();
+    const tokens = ql.split(/\s+/).filter(Boolean);
+    if (els.settingsSearchInput && els.settingsSearchInput.value !== q) els.settingsSearchInput.value = q;
+    if (els.settingsSearchClearBtn) els.settingsSearchClearBtn.classList.toggle('hidden', !q);
+    scroll.querySelectorAll('.search-hidden').forEach((el) => el.classList.remove('search-hidden'));
+    if (!tokens.length) {
+      if (els.settingsSearchEmpty) {
+        els.settingsSearchEmpty.classList.add('hidden');
+        els.settingsSearchEmpty.textContent = '';
+      }
+      return;
+    }
+    const matches = (text) => tokens.every((t) => text.indexOf(t) >= 0);
+    const host = els.nodeSettingsHost;
+    const cards = Array.from(scroll.querySelectorAll('.card')).filter((card) => card.parentElement === scroll || (host && card.parentElement === host));
+    let anyVisible = false;
+    for (let ci = 0; ci < cards.length; ci++) {
+      const card = cards[ci];
+      let units = [];
+      if (card.classList.contains('node-settings-card')) {
+        units = Array.from(card.querySelectorAll('.node-field'));
+      } else if (card.classList.contains('channel-card')) {
+        units = Array.from(card.querySelectorAll('.channel-row, .btn-row > .btn'));
+      } else if (card.classList.contains('node-actions-card')) {
+        units = Array.from(card.querySelectorAll('.btn-row > .btn'));
+      } else {
+        units = Array.from(card.querySelectorAll('.setting-row, .node-field, .kv, .btn-row > .btn'));
+      }
+      const h3 = card.querySelector('h3');
+      const sectionHelp = card.querySelector('.section-help');
+      const header = ((h3 && h3.textContent) || '') + ' ' + ((sectionHelp && sectionHelp.textContent) || '');
+      const headerHit = matches(header.toLowerCase());
+      let any = false;
+      for (let ui2 = 0; ui2 < units.length; ui2++) {
+        const unit = units[ui2];
+        const depHidden = unit.classList.contains('hidden');
+        let text = (unit.textContent || '').toLowerCase();
+        const inputs = unit.querySelectorAll ? unit.querySelectorAll('input') : [];
+        for (let ii = 0; ii < inputs.length; ii++) text += ' ' + String(inputs[ii].value || '').toLowerCase();
+        const hit = !depHidden && (headerHit || matches(text));
+        unit.classList.toggle('search-hidden', !hit);
+        if (hit) any = true;
+      }
+      if (!units.length) any = headerHit;
+      card.classList.toggle('search-hidden', !any);
+      if (any) anyVisible = true;
+    }
+    if (host) {
+      Array.from(host.children).forEach((ch) => {
+        if (!ch.classList.contains('card')) ch.classList.toggle('search-hidden', true);
+      });
+    }
+    if (els.settingsSearchEmpty) {
+      els.settingsSearchEmpty.textContent = anyVisible ? '' : `No settings match “${q}”.`;
+      els.settingsSearchEmpty.classList.toggle('hidden', anyVisible);
+    }
+  }
+
+  function resetSettingsSearch() {
+    ui.settingsSearch = '';
+    if (els.settingsSearchInput) els.settingsSearchInput.value = '';
+    if (els.settingsSearchEmpty) {
+      els.settingsSearchEmpty.classList.add('hidden');
+      els.settingsSearchEmpty.textContent = '';
+    }
+    if (els.settingsSearchClearBtn) els.settingsSearchClearBtn.classList.add('hidden');
+    const scroll = els.settingsScroll;
+    if (scroll) scroll.querySelectorAll('.search-hidden').forEach((el) => el.classList.remove('search-hidden'));
+  }
+
+  function openSettingsSearch() {
+    guardTap();
+    openFieldKeyboard(null, {
+      value: ui.settingsSearch || '',
+      maxLen: 48,
+      layer: 'abc',
+      onDone: (draft) => {
+        const q = String(draft || '').trim();
+        ui.settingsSearch = q;
+        if (els.settingsSearchInput) els.settingsSearchInput.value = q;
+        applySettingsSearch();
+      },
+    });
+  }
+
   function renderSettings() {
     const info = ui.settingsInfo;
     const supported = !!(info && info.supported);
@@ -5620,6 +5712,7 @@
       }).join('');
     }
     renderSettingsButtons();
+    applySettingsSearch();
   }
 
   async function runMaintenance(action) {
@@ -6446,27 +6539,32 @@
     const ns = ui.nodeSettings;
     if (!ns) {
       host.innerHTML = '<div class="card"><h3>Meshtastic Node Settings</h3><div class="setting-sub">Loading node settings…</div></div>';
+      applySettingsSearch();
       return;
     }
     if (state && state.link !== 'ready') {
       const reason = state.link === 'configuring' ? 'Reading the node configuration…' :
         (state.link === 'connecting' ? 'Connecting to the node…' : 'Connect to a Meshtastic node to view and edit its settings.');
       host.innerHTML = `<div class="card"><h3>Meshtastic Node Settings</h3><div class="setting-sub">${esc(reason)}</div></div>`;
+      applySettingsSearch();
       return;
     }
     if (!ns.available) {
       host.innerHTML = `<div class="card"><h3>Meshtastic Node Settings</h3><div class="setting-sub">${esc(ns.reason || 'Connect to a Meshtastic node to view and edit its settings.')}</div></div>`;
+      applySettingsSearch();
       return;
     }
     const sections = ns.sections || [];
     const channels = ns.channels || [];
     if (!sections.length && !channels.length) {
       host.innerHTML = '<div class="card"><h3>Meshtastic Node Settings</h3><div class="setting-sub">This node did not report any configurable settings.</div></div>';
+      applySettingsSearch();
       return;
     }
     const note = '<div class="banner warn-banner node-settings-note">Changes are sent to the node over Bluetooth admin messages. The node usually restarts to apply them, so the link may drop and MeshThing reconnects automatically.</div>';
     host.innerHTML = note + nodeActionsCardHTML() + sections.map(nodeSectionCardHTML).join('') + nodeChannelsCardHTML(ns);
     host.querySelectorAll('.node-settings-card').forEach(applyNodeDependencies);
+    applySettingsSearch();
   }
 
   function refreshNodeSettings(force) {
@@ -7680,6 +7778,13 @@
   if (els.settingsSystemInfo) {
     els.settingsSystemInfo.addEventListener('click', (e) => {
       if (e.target.closest && e.target.closest('#storageViewBtn')) openStorageModal();
+    });
+  }
+  if (els.settingsSearchInput) els.settingsSearchInput.addEventListener('click', openSettingsSearch);
+  if (els.settingsSearchClearBtn) {
+    els.settingsSearchClearBtn.addEventListener('click', () => {
+      ui.settingsSearch = '';
+      applySettingsSearch();
     });
   }
   if (els.storageModal) {

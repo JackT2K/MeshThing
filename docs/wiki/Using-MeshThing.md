@@ -151,6 +151,7 @@ Tap **Map** in the Nodes toolbar to open the offline map.
 
 ![Settings](../screenshots/settings.png)
 
+- **Search settings:** the field at the top of Settings opens the on-screen keyboard and filters every visible setting — local controls, backups, node actions, channels and Meshtastic node sections — by name, description or section heading. Tap **Clear** to restore the full page.
 - **Display:** Auto brightness from the ambient light sensor, or manual brightness with the slider and −/+ buttons.
 - **Screen timeout:** dims the backlight after inactivity.
 - **Sleep:** turns the screen off after inactivity.
