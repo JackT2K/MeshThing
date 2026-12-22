@@ -130,7 +130,51 @@
             <button class="btn settings-search-clear hidden" id="settingsSearchClearBtn" type="button">Clear</button>
           </div>
           <div class="hint settings-search-empty hidden" id="settingsSearchEmpty"></div>
-          <div class="card" id="settingsDisplayCard">
+          <div class="settings-subhead hidden" id="settingsSubhead">
+            <button class="btn settings-back-btn" id="settingsBackBtn" type="button">‹ Settings</button>
+            <span class="settings-subhead-title" id="settingsSubheadTitle"></span>
+          </div>
+          <div class="card settings-menu-card" id="settingsMenuCard">
+            <h3>Settings</h3>
+            <div class="setting-sub section-help">Choose a category to open its page. Use search above to find settings across every page.</div>
+            <div class="settings-menu-group-title">Car Thing</div>
+            <div class="settings-menu-list">
+              <button class="settings-menu-row" type="button" data-settings-page="display">
+                <span class="settings-menu-text"><span class="setting-title">Display</span><span class="setting-sub">Auto brightness and brightness</span></span>
+                <span class="settings-menu-chevron" aria-hidden="true">›</span>
+              </button>
+              <button class="settings-menu-row" type="button" data-settings-page="chat">
+                <span class="settings-menu-text"><span class="setting-title">Chat &amp; Replies</span><span class="setting-sub">Message details, compact chat, quick replies, history limit</span></span>
+                <span class="settings-menu-chevron" aria-hidden="true">›</span>
+              </button>
+              <button class="settings-menu-row" type="button" data-settings-page="screen">
+                <span class="settings-menu-text"><span class="setting-title">Screen &amp; Wake</span><span class="setting-sub">Timeout, sleep, message wake, quiet hours</span></span>
+                <span class="settings-menu-chevron" aria-hidden="true">›</span>
+              </button>
+              <button class="settings-menu-row" type="button" data-settings-page="appearance">
+                <span class="settings-menu-text"><span class="setting-title">Appearance &amp; Controls</span><span class="setting-sub">Theme, clock, text size, knob direction</span></span>
+                <span class="settings-menu-chevron" aria-hidden="true">›</span>
+              </button>
+              <button class="settings-menu-row" type="button" data-settings-page="system">
+                <span class="settings-menu-text"><span class="setting-title">Device &amp; System</span><span class="setting-sub">Auto-connect, status, storage</span></span>
+                <span class="settings-menu-chevron" aria-hidden="true">›</span>
+              </button>
+              <button class="settings-menu-row" type="button" data-settings-page="maintenance">
+                <span class="settings-menu-text"><span class="setting-title">Maintenance</span><span class="setting-sub">Forget node, clear history, restart Bluetooth, reboot</span></span>
+                <span class="settings-menu-chevron" aria-hidden="true">›</span>
+              </button>
+              <button class="settings-menu-row" type="button" data-settings-page="backup">
+                <span class="settings-menu-text"><span class="setting-title">Backup &amp; Restore</span><span class="setting-sub">Save and restore node configuration</span></span>
+                <span class="settings-menu-chevron" aria-hidden="true">›</span>
+              </button>
+            </div>
+            <div class="settings-menu-group-title">Meshtastic node</div>
+            <div class="settings-menu-list" id="settingsNodeMenu">
+              <div class="setting-sub settings-menu-empty">Loading node settings…</div>
+            </div>
+          </div>
+
+          <div class="card" id="settingsDisplayCard" data-settings-page="display">
             <h3>Display <button class="info-btn" type="button" data-info-section="local-display" aria-label="About Display settings">i</button></h3>
             <div id="settingsDisplay">
               <div class="banner hidden" id="displayUnsupported">Display controls are not available on this device.</div>
@@ -154,8 +198,29 @@
               </div>
             </div>
           </div>
-          <div class="card" id="settingsPrefsCard">
-            <h3>Chat &amp; Interface <button class="info-btn" type="button" data-info-section="local-prefs" aria-label="About Chat and Interface settings">i</button></h3>
+
+          <div class="card" id="settingsChatCard" data-settings-page="chat">
+            <h3>Chat &amp; Replies <button class="info-btn" type="button" data-info-section="local-prefs" aria-label="About Chat and Replies settings">i</button></h3>
+            <div class="setting-row">
+              <div><div class="setting-title">Show message details</div><div class="setting-sub">Time, SNR, hop count and delivery status</div></div>
+              <button class="switch" id="prefShowMetadata" type="button" role="switch" aria-checked="true"><span class="knob"></span></button>
+            </div>
+            <div class="setting-row">
+              <div><div class="setting-title">Compact chat</div><div class="setting-sub">Smaller bubbles with less spacing</div></div>
+              <button class="switch" id="prefCompactChat" type="button" role="switch" aria-checked="false"><span class="knob"></span></button>
+            </div>
+            <div class="setting-row">
+              <div><div class="setting-title">Quick replies</div><div class="setting-sub" id="prefQuickRepliesLabel">Canned messages for fast sending</div></div>
+              <button class="btn" id="prefQuickRepliesBtn" type="button">Edit</button>
+            </div>
+            <div class="setting-row">
+              <div><div class="setting-title">Message history limit</div><div class="setting-sub">Older messages are trimmed from this device</div></div>
+              <button class="select-input picker-btn" id="prefHistoryLimit" type="button" aria-label="History limit">1000 messages</button>
+            </div>
+          </div>
+
+          <div class="card" id="settingsScreenCard" data-settings-page="screen">
+            <h3>Screen &amp; Wake <button class="info-btn" type="button" data-info-section="local-prefs" aria-label="About Screen and Wake settings">i</button></h3>
             <div class="setting-row">
               <div><div class="setting-title">Screen timeout</div><div class="setting-sub">Dim the backlight after inactivity</div></div>
               <button class="select-input picker-btn" id="prefScreenTimeout" type="button" aria-label="Screen timeout">Off</button>
@@ -184,10 +249,10 @@
               <div><div class="setting-title">Quiet end</div><div class="setting-sub">Local time when quiet hours end</div></div>
               <button class="select-input picker-btn" id="prefQuietEnd" type="button" aria-label="Quiet hours end">07:00</button>
             </div>
-            <div class="setting-row">
-              <div><div class="setting-title">Quick replies</div><div class="setting-sub" id="prefQuickRepliesLabel">Canned messages for fast sending</div></div>
-              <button class="btn" id="prefQuickRepliesBtn" type="button">Edit</button>
-            </div>
+          </div>
+
+          <div class="card" id="settingsAppearanceCard" data-settings-page="appearance">
+            <h3>Appearance &amp; Controls <button class="info-btn" type="button" data-info-section="local-prefs" aria-label="About Appearance and Controls settings">i</button></h3>
             <div class="setting-row">
               <div><div class="setting-title">Theme</div><div class="setting-sub">Interface color scheme</div></div>
               <button class="select-input picker-btn" id="prefTheme" type="button" aria-label="Theme">Forest</button>
@@ -208,26 +273,20 @@
               <div><div class="setting-title">Text size</div><div class="setting-sub">Larger chat and node text</div></div>
               <button class="select-input picker-btn" id="prefFontScale" type="button" aria-label="Text size">Normal</button>
             </div>
-            <div class="setting-row">
-              <div><div class="setting-title">Message history limit</div><div class="setting-sub">Older messages are trimmed from this device</div></div>
-              <button class="select-input picker-btn" id="prefHistoryLimit" type="button" aria-label="History limit">1000 messages</button>
-            </div>
+          </div>
+
+          <div class="card" id="settingsSystemCard" data-settings-page="system">
+            <h3>Device &amp; System <button class="info-btn" type="button" data-info-section="local-system" aria-label="About Device and System settings">i</button></h3>
             <div class="setting-row">
               <div><div class="setting-title">Auto-connect on boot</div><div class="setting-sub">Reconnect to the saved node when MeshThing starts</div></div>
               <button class="switch" id="prefAutoConnect" type="button" role="switch" aria-checked="true"><span class="knob"></span></button>
             </div>
-            <div class="setting-row">
-              <div><div class="setting-title">Show message details</div><div class="setting-sub">Time, SNR, hop count and delivery status</div></div>
-              <button class="switch" id="prefShowMetadata" type="button" role="switch" aria-checked="true"><span class="knob"></span></button>
-            </div>
-            <div class="setting-row">
-              <div><div class="setting-title">Compact chat</div><div class="setting-sub">Smaller bubbles with less spacing</div></div>
-              <button class="switch" id="prefCompactChat" type="button" role="switch" aria-checked="false"><span class="knob"></span></button>
-            </div>
-          </div>
-          <div class="card" id="settingsSystemCard">
-            <h3>System &amp; Maintenance <button class="info-btn" type="button" data-info-section="local-system" aria-label="About System and Maintenance settings">i</button></h3>
             <div id="settingsSystemInfo"></div>
+          </div>
+
+          <div class="card" id="settingsMaintenanceCard" data-settings-page="maintenance">
+            <h3>Maintenance <button class="info-btn" type="button" data-info-section="local-system" aria-label="About Maintenance">i</button></h3>
+            <div class="setting-sub section-help">These actions affect this Car Thing or the saved Bluetooth connection. Tap a button once to arm it, then tap again to confirm.</div>
             <div class="btn-row maintenance-row">
               <button class="btn" id="forgetNodeBtn" type="button">Forget node</button>
               <button class="btn" id="clearHistoryBtn" type="button">Clear history</button>
@@ -238,8 +297,9 @@
             </div>
             <div class="hint" id="settingsHint">Tap a maintenance button once to confirm.</div>
           </div>
-          <div class="card" id="settingsBackupCard">
-            <h3>Node config backup <button class="info-btn" type="button" data-info-section="local-backup" aria-label="About Node config backup">i</button></h3>
+
+          <div class="card" id="settingsBackupCard" data-settings-page="backup">
+            <h3>Backup &amp; Restore <button class="info-btn" type="button" data-info-section="local-backup" aria-label="About Backup and Restore">i</button></h3>
             <div class="setting-sub section-help">Save the connected radio's owner, settings and channels on this Car Thing, then restore them later or onto a replacement radio. Backups include channel and admin keys.</div>
             <div class="btn-row">
               <button class="btn primary" id="backupCreateBtn" type="button">Back up node config</button>

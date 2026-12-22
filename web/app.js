@@ -33,6 +33,8 @@
     restartBtBtn: $('restartBtBtn'), reloadUiBtn: $('reloadUiBtn'), factoryResetBtn: $('factoryResetBtn'),
     settingsHint: $('settingsHint'), settingsScroll: $('settingsScroll'), nodeSettingsHost: $('nodeSettingsHost'),
     settingsSearchInput: $('settingsSearchInput'), settingsSearchClearBtn: $('settingsSearchClearBtn'), settingsSearchEmpty: $('settingsSearchEmpty'),
+    settingsMenuCard: $('settingsMenuCard'), settingsNodeMenu: $('settingsNodeMenu'),
+    settingsSubhead: $('settingsSubhead'), settingsSubheadTitle: $('settingsSubheadTitle'), settingsBackBtn: $('settingsBackBtn'),
     chatsBadge: $('chatsBadge'),
     prefScreenTimeout: $('prefScreenTimeout'), prefSleepTimeout: $('prefSleepTimeout'),
     prefWakeOnMessage: $('prefWakeOnMessage'), prefTheme: $('prefTheme'),
@@ -178,6 +180,7 @@
     infoModal: null,
     storageModalOpen: false,
     settingsSearch: '',
+    settingsPage: '',
     nodesFilterOpen: false,
     mapOpen: false,
     mapFitting: false,
@@ -502,7 +505,7 @@
   // move any control that would sit under the dial just far enough left.
   const KNOB_AVOID = { refH: 480, radius: 145, centerY: 132, centerX: 6, margin: 8 };
   const KNOB_PROTECTED = 'button, input, select, textarea, a, [role="button"], .switch, .node, .thread, .scan-device, .composer-box, .me, .batt, .clock';
-  const KNOB_TARGETS = '.setting-row, .channel-row, .btn-row, .filter-options, .nodes-toolbar, .map-toolbar, .modal-head, .picker-head, .picker-list, .kb-top, .scan-device, .node, .thread, .kv, .topbar, .settings-search';
+  const KNOB_TARGETS = '.setting-row, .channel-row, .btn-row, .filter-options, .nodes-toolbar, .map-toolbar, .modal-head, .picker-head, .picker-list, .kb-top, .scan-device, .node, .thread, .kv, .topbar, .settings-search, .settings-menu-row, .settings-subhead';
   const KNOB_WRAP_TARGETS = '.btn-row, .filter-options';
   const KNOB_BOX_TARGETS = '.thread, .scan-device';
   const knobState = { frame: 0, shifted: [], base: new WeakMap() };
@@ -649,8 +652,8 @@
       ],
     },
     'local-prefs': {
-      title: 'Chat & Interface',
-      intro: 'Personal preferences for this Car Thing. Everything is stored locally and works without Wi-Fi or internet.',
+      title: 'Car Thing preferences',
+      intro: 'Personal preferences for this Car Thing, grouped into Chat & Replies, Screen & Wake, and Appearance & Controls. Everything is stored locally and works without Wi-Fi or internet.',
       rows: [
         ['Screen timeout', 'Dims the backlight after a period of inactivity. Off keeps normal brightness until sleep.'],
         ['Sleep', 'Turns the screen off after inactivity. Touch the screen or press a button to wake it.'],
@@ -672,8 +675,8 @@
       ],
     },
     'local-system': {
-      title: 'System & Maintenance',
-      intro: 'Status information, local maintenance actions and device controls. No internet connection is required.',
+      title: 'Device & Maintenance',
+      intro: 'Auto-connect, status information and local maintenance actions, split between Device & System and Maintenance. No internet connection is required.',
       rows: [
         ['Version', 'MeshThing build currently running on the Car Thing.'],
         ['Mode', 'Whether MeshThing is talking to a real Bluetooth LE radio or using its built-in mock simulator.'],
@@ -3706,8 +3709,20 @@
     if (act === 'preset1') { switchTab('chats'); return; }
     if (act === 'preset2') { switchTab('nodes'); return; }
     if (act === 'preset3') { switchTab('radio'); return; }
-    if (act === 'preset4') { switchTab('settings'); return; }
+    if (act === 'preset4') {
+      if (ui.tab === 'settings' && (ui.settingsPage || ui.settingsSearch)) { openSettingsPage('', true); return; }
+      switchTab('settings'); return;
+    }
     if (act === 'back') {
+      if (ui.tab === 'settings') {
+        if (ui.settingsSearch) {
+          ui.settingsSearch = '';
+          if (els.settingsSearchInput) els.settingsSearchInput.value = '';
+          applySettingsSearch();
+          return;
+        }
+        if (ui.settingsPage) { openSettingsPage('', true); return; }
+      }
       if (ui.tab === 'nodes' && ui.nodeDetail) { closeNodeDetail(); return; }
       if (ui.tab === 'nodes' && ui.mapOpen) { closeMap(); return; }
       if (ui.tab !== 'chats') { switchTab('chats'); return; }
@@ -5308,7 +5323,7 @@
     const hint = ui.nodeActionConfirm
       ? `Tap “${esc((NODE_ACTIONS.find((a) => a.action === ui.nodeActionConfirm) || {}).confirm || 'Confirm')}” again to send this admin action.`
       : 'Admin actions are sent to the connected node with confirmation. Reboot, reset config and factory reset can briefly drop Bluetooth; factory reset also clears the node\'s BLE pairing.';
-    return `<div class="card node-actions-card" id="nodeActionsCard">
+    return `<div class="card node-actions-card" id="nodeActionsCard" data-settings-page="node-actions">
       <h3>Node actions <button class="info-btn" type="button" data-info-section="nodeActions" aria-label="About Node actions">i</button></h3>
       <div class="setting-sub section-help">One-shot admin commands for the connected Meshtastic node.</div>
       <div class="btn-row modal-actions">${btns}</div>
@@ -5563,6 +5578,132 @@
     renderStorageModal();
   }
 
+  function settingsMenuRow(page, title, sub) {
+    return `<button class="settings-menu-row" type="button" data-settings-page="${esc(page)}">` +
+      `<span class="settings-menu-text"><span class="setting-title">${esc(title)}</span>` +
+      (sub ? `<span class="setting-sub">${esc(sub)}</span>` : '') +
+      `</span><span class="settings-menu-chevron" aria-hidden="true">›</span></button>`;
+  }
+
+  function renderSettingsMenu() {
+    const host = els.settingsNodeMenu;
+    if (!host) return;
+    const ns = ui.nodeSettings;
+    let html = settingsMenuRow('node-actions', 'Node actions', 'Reboot, shutdown and admin commands');
+    if (!ns) {
+      let msg = 'Loading node settings…';
+      if (state && state.link && state.link !== 'ready' && state.link !== 'connecting' && state.link !== 'configuring') {
+        msg = 'Connect to a Meshtastic node to view its settings.';
+      }
+      html += `<div class="setting-sub settings-menu-empty">${esc(msg)}</div>`;
+    } else if (!ns.available) {
+      html += `<div class="setting-sub settings-menu-empty">${esc(ns.reason || 'Connect to a Meshtastic node to view its settings.')}</div>`;
+    } else {
+      const sections = ns.sections || [];
+      const channels = ns.channels || [];
+      if (!sections.length && !channels.length) {
+        html += '<div class="setting-sub settings-menu-empty">This node did not report any configurable settings.</div>';
+      } else {
+        for (let i = 0; i < sections.length; i++) {
+          const sec = sections[i];
+          const n = (sec.fields || []).length;
+          const sub = n
+            ? `${n} setting${n === 1 ? '' : 's'}${sec.reboot ? ' · may restart node' : ''}`
+            : (sec.reboot ? 'May restart node' : 'Open section');
+          html += settingsMenuRow(`node-section-${sec.id}`, sec.title, sub);
+        }
+        if (channels.length || ns.max_channels) {
+          html += settingsMenuRow('node-channels', 'Channels', `${channels.length} channel${channels.length === 1 ? '' : 's'} · add, edit, share`);
+        }
+      }
+    }
+    host.innerHTML = html;
+    const page = ui.settingsPage || '';
+    if (ns && ns.available && page.indexOf('node-') === 0 && page !== 'node-actions') {
+      let ok = false;
+      if (page === 'node-channels') {
+        ok = !!((ns.channels || []).length || ns.max_channels);
+      } else if (page.indexOf('node-section-') === 0) {
+        const sid = page.slice('node-section-'.length);
+        ok = (ns.sections || []).some((sec) => sec.id === sid);
+      }
+      if (!ok) ui.settingsPage = '';
+    }
+  }
+
+  function settingsPageLabel(page) {
+    const labels = {
+      display: 'Display',
+      chat: 'Chat & Replies',
+      screen: 'Screen & Wake',
+      appearance: 'Appearance & Controls',
+      system: 'Device & System',
+      maintenance: 'Maintenance',
+      backup: 'Backup & Restore',
+      'node-actions': 'Node actions',
+      'node-channels': 'Channels',
+    };
+    if (labels[page]) return labels[page];
+    if (page.indexOf('node-section-') === 0) {
+      const sid = page.slice('node-section-'.length);
+      const ns = ui.nodeSettings;
+      const sections = (ns && ns.sections) || [];
+      for (let i = 0; i < sections.length; i++) {
+        if (sections[i].id === sid) return sections[i].title;
+      }
+    }
+    return 'Settings';
+  }
+
+  function applySettingsPageVisibility(searching) {
+    const scroll = els.settingsScroll;
+    if (!scroll) return;
+    const host = els.nodeSettingsHost;
+    const page = ui.settingsPage || '';
+    const isNodePage = page.indexOf('node-') === 0;
+    const menu = els.settingsMenuCard;
+    if (menu) {
+      menu.classList.toggle('search-hidden', !!searching);
+      menu.classList.toggle('settings-page-hidden', !searching && !!page);
+    }
+    const sub = els.settingsSubhead;
+    if (sub) {
+      const showSub = !!page && !searching;
+      sub.classList.toggle('hidden', !showSub);
+      if (showSub && els.settingsSubheadTitle) els.settingsSubheadTitle.textContent = settingsPageLabel(page);
+    }
+    const cards = Array.from(scroll.querySelectorAll('.card')).filter((card) => card.parentElement === scroll || (host && card.parentElement === host));
+    for (let ci = 0; ci < cards.length; ci++) {
+      const card = cards[ci];
+      if (card.id === 'settingsMenuCard') continue;
+      if (searching) { card.classList.remove('settings-page-hidden'); continue; }
+      const cp = card.getAttribute('data-settings-page') || '';
+      let show = false;
+      if (cp) show = !!page && cp === page;
+      else if (host && card.parentElement === host) show = isNodePage;
+      card.classList.toggle('settings-page-hidden', !show);
+    }
+    if (host) {
+      host.classList.toggle('settings-page-hidden', !searching && !isNodePage);
+      Array.from(host.children).forEach((ch) => {
+        if (!ch.classList.contains('card')) ch.classList.toggle('settings-page-hidden', !searching && !isNodePage);
+      });
+    }
+  }
+
+  function openSettingsPage(page, fromAction) {
+    if (!fromAction) guardTap();
+    if (ui.kb) closeKeyboard(true);
+    ui.settingsPage = page || '';
+    if (ui.settingsSearch) {
+      ui.settingsSearch = '';
+      if (els.settingsSearchInput) els.settingsSearchInput.value = '';
+    }
+    applySettingsSearch();
+    if (els.settingsScroll) els.settingsScroll.scrollTop = 0;
+    scheduleKnobAvoidance();
+  }
+
   function applySettingsSearch() {
     const scroll = els.settingsScroll;
     if (!scroll) return;
@@ -5577,14 +5718,18 @@
         els.settingsSearchEmpty.classList.add('hidden');
         els.settingsSearchEmpty.textContent = '';
       }
+      applySettingsPageVisibility(false);
+      scheduleKnobAvoidance();
       return;
     }
+    applySettingsPageVisibility(true);
     const matches = (text) => tokens.every((t) => text.indexOf(t) >= 0);
     const host = els.nodeSettingsHost;
     const cards = Array.from(scroll.querySelectorAll('.card')).filter((card) => card.parentElement === scroll || (host && card.parentElement === host));
     let anyVisible = false;
     for (let ci = 0; ci < cards.length; ci++) {
       const card = cards[ci];
+      if (card.id === 'settingsMenuCard') continue;
       let units = [];
       if (card.classList.contains('node-settings-card')) {
         units = Array.from(card.querySelectorAll('.node-field'));
@@ -5628,6 +5773,7 @@
 
   function resetSettingsSearch() {
     ui.settingsSearch = '';
+    ui.settingsPage = '';
     if (els.settingsSearchInput) els.settingsSearchInput.value = '';
     if (els.settingsSearchEmpty) {
       els.settingsSearchEmpty.classList.add('hidden');
@@ -5929,7 +6075,7 @@
     const fields = (sec.fields || []).map(nodeFieldHTML).join('');
     const help = sec.help ? `<div class="setting-sub section-help">${esc(sec.help)}</div>` : '';
     const reboot = sec.reboot ? '<div class="banner warn-banner">Saving these settings can restart the node and briefly drop the Bluetooth link.</div>' : '';
-    return `<div class="card node-settings-card" data-section="${esc(sec.id)}">` +
+    return `<div class="card node-settings-card" data-section="${esc(sec.id)}" data-settings-page="node-section-${esc(sec.id)}">` +
       `<h3>${esc(sec.title)} <button class="info-btn" type="button" data-info-section="${esc(sec.id)}" aria-label="About ${esc(sec.title)} settings">i</button></h3>${help}${reboot}` +
       `<div class="node-fields">${fields}</div>` +
       `<div class="btn-row node-save-row"><button class="btn primary node-save-btn" type="button" data-section="${esc(sec.id)}">Save</button>` +
@@ -5954,7 +6100,7 @@
         </div>
         <button class="btn channel-edit-btn" type="button" data-channel-edit="${ch.index}">Edit</button>
       </div>`).join('');
-    return `<div class="card channel-card">
+    return `<div class="card channel-card" data-settings-page="node-channels">
       <h3>Channels <button class="info-btn" type="button" data-info-section="channels" aria-label="About Channels">i</button></h3>
       <div class="setting-sub section-help">Rename channels, set keys, add secondary channels or delete them. Only share custom keys with nodes that should join the channel.</div>
       ${rows || '<div class="setting-sub">No channels reported.</div>'}
@@ -6546,6 +6692,7 @@
     const ns = ui.nodeSettings;
     if (!ns) {
       host.innerHTML = '<div class="card"><h3>Meshtastic Node Settings</h3><div class="setting-sub">Loading node settings…</div></div>';
+      renderSettingsMenu();
       applySettingsSearch();
       return;
     }
@@ -6553,11 +6700,13 @@
       const reason = state.link === 'configuring' ? 'Reading the node configuration…' :
         (state.link === 'connecting' ? 'Connecting to the node…' : 'Connect to a Meshtastic node to view and edit its settings.');
       host.innerHTML = `<div class="card"><h3>Meshtastic Node Settings</h3><div class="setting-sub">${esc(reason)}</div></div>`;
+      renderSettingsMenu();
       applySettingsSearch();
       return;
     }
     if (!ns.available) {
       host.innerHTML = `<div class="card"><h3>Meshtastic Node Settings</h3><div class="setting-sub">${esc(ns.reason || 'Connect to a Meshtastic node to view and edit its settings.')}</div></div>`;
+      renderSettingsMenu();
       applySettingsSearch();
       return;
     }
@@ -6565,12 +6714,14 @@
     const channels = ns.channels || [];
     if (!sections.length && !channels.length) {
       host.innerHTML = '<div class="card"><h3>Meshtastic Node Settings</h3><div class="setting-sub">This node did not report any configurable settings.</div></div>';
+      renderSettingsMenu();
       applySettingsSearch();
       return;
     }
     const note = '<div class="banner warn-banner node-settings-note">Changes are sent to the node over Bluetooth admin messages. The node usually restarts to apply them, so the link may drop and MeshThing reconnects automatically.</div>';
     host.innerHTML = note + nodeActionsCardHTML() + sections.map(nodeSectionCardHTML).join('') + nodeChannelsCardHTML(ns);
     host.querySelectorAll('.node-settings-card').forEach(applyNodeDependencies);
+    renderSettingsMenu();
     applySettingsSearch();
   }
 
@@ -7455,7 +7606,11 @@
     if (ui.game) { ui.game.boardKey = ''; renderGameHud(true); }
   });
 
-  for (const tab of els.tabs) tab.addEventListener('click', () => switchTab(tab.dataset.tab));
+  for (const tab of els.tabs) tab.addEventListener('click', () => {
+    const target = tab.dataset.tab;
+    if (target === 'settings' && ui.tab === 'settings') { openSettingsPage(''); return; }
+    switchTab(target);
+  });
   els.linkBadge.addEventListener('click', () => switchTab('radio'));
   if (els.nodesSortBtn) els.nodesSortBtn.addEventListener('click', openNodesSortPicker);
   if (els.nodesFilterBtn) els.nodesFilterBtn.addEventListener('click', openNodesFilterModal);
@@ -7787,6 +7942,13 @@
       if (e.target.closest && e.target.closest('#storageViewBtn')) openStorageModal();
     });
   }
+  if (els.settingsMenuCard) {
+    els.settingsMenuCard.addEventListener('click', (e) => {
+      const row = e.target.closest ? e.target.closest('[data-settings-page]') : null;
+      if (row) openSettingsPage(row.getAttribute('data-settings-page'));
+    });
+  }
+  if (els.settingsBackBtn) els.settingsBackBtn.addEventListener('click', () => openSettingsPage(''));
   if (els.settingsSearchInput) els.settingsSearchInput.addEventListener('click', openSettingsSearch);
   if (els.settingsSearchClearBtn) {
     els.settingsSearchClearBtn.addEventListener('click', () => {

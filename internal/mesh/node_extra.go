@@ -113,7 +113,7 @@ func (c *Client) nodeExtraSectionsLocked() []NodeSettingSection {
 	if m := c.cannedCfg; m != nil {
 		out = append(out, NodeSettingSection{
 			ID: "canned_message", Title: "Canned Messages", Group: "Modules",
-			Help: "Node-side canned-message module and input broker settings. MeshThing's own quick replies are configured in Chat & Interface.",
+			Help: "Node-side canned-message module and input broker settings. MeshThing's own quick replies are configured in Settings → Chat & Replies.",
 			Fields: []NodeSettingField{
 				toggleField("enabled", "Enabled", m.GetEnabled(), "Enable the node’s canned-message module."),
 				toggleField("rotary1_enabled", "Rotary input", m.GetRotary1Enabled(), "Allow a rotary encoder input to select canned messages."),

@@ -555,6 +555,14 @@ composer, and the on-screen QWERTY/numeric keyboard.
   Connect / Disconnect, and node info (firmware, region, modem preset, hop
   limit, role, channels).
 - **Settings** — local display/UI, maintenance and Meshtastic node admin:
+  - **Category menu and sub-pages** — Settings opens on a category menu
+    instead of one long page. **Car Thing** categories are Display, Chat &
+    Replies, Screen & Wake, Appearance & Controls, Device & System,
+    Maintenance, and Backup & Restore. **Meshtastic node** categories are Node
+    actions, Channels, and each configurable node section reported by the
+    radio. Tapping a category opens its dedicated page; use the on-screen
+    **‹ Settings** button, hardware **Back**, or tap the active Settings tab to
+    return to the category menu. The search bar stays at the top of every page.
   - **Display** — auto brightness toggle using the Car Thing's TMD2772
     ambient light sensor (smoothed curve with hysteresis; the stock
     `sp-als-backlight` daemon is disabled so MeshThing owns the backlight),
@@ -563,7 +571,8 @@ composer, and the on-screen QWERTY/numeric keyboard.
     value = brighter), which the display manager accounts for. Manual
     brightness is re-applied to the backlight on startup, not only after
     touching the slider; settings persist in `settings.json`.
-  - **Chat & Interface** — screen timeout/dim (off, 30 s, 1 m, 5 m; dims the
+  - **Chat & Replies / Screen & Wake / Appearance & Controls** — screen
+    timeout/dim (off, 30 s, 1 m, 5 m; dims the
     backlight and wakes on any touch/knob input), **Sleep** (off, 30 s–1 h;
     turns the display off after inactivity and restores brightness on touch,
     knob input, or—when **Wake for messages** allows it—a new incoming
@@ -584,12 +593,13 @@ composer, and the on-screen QWERTY/numeric keyboard.
     All pickers are custom touch sheets (no native `<select>` popups, which
     crash Chromium 69 on the Car Thing's Wayland stack).
   - **Settings search** — a sticky **Search settings…** field at the top of
-    Settings opens the on-screen keyboard and filters the visible settings
-    across local controls, backups, node actions, channels and Meshtastic node
-    sections. Matching is live over labels, descriptions and section headings;
-    dependent settings stay hidden, **Clear** restores the full page, and an
-    empty-state message appears when nothing matches.
-  - **System & Maintenance** — version, mode, uptime, adapter link, clock
+    Settings opens the on-screen keyboard and filters live across every
+    category page: local controls, backups, node actions, channels and
+    Meshtastic node sections. Matching is live over labels, descriptions and
+    section headings; dependent settings stay hidden, **Clear** restores the
+    current sub-page (or the menu), and an empty-state message appears when
+    nothing matches.
+  - **Device & System / Maintenance** — version, mode, uptime, adapter link, clock
     sync (from live node packet `rx_time`; stale queued packets never move the
     clock backwards), saved node, history count + history file size, live
     **CPU**, **RAM**, load average, thermal temperature, a compact overall
