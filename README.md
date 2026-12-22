@@ -84,7 +84,7 @@ Screenshots and animations use the built-in themes (**Forest**, **Ocean**, **Emb
 | --- | --- |
 | ![Backup and Restore page](docs/screenshots/node-backup.png) | ![Saved node config backups](docs/screenshots/node-backup-list.png) |
 
-**Waypoints on the offline map** (received waypoints appear as diamonds; tap one for description, distance/bearing, expiry, Hide or Delete; use the **Waypoints** toolbar button to show/hide them and **Hidden** to restore locally hidden ones; Drop places a new one with channel and expiry options):
+**Waypoints on the offline map** (received waypoints appear as diamonds; tap one for description, distance/heading from the connected node, expiry, Hide or Delete; **WP List** opens a scrollable waypoint list that centers the map when a row is tapped; use the **Waypoints** toolbar button to show/hide markers and **Hidden** to restore locally hidden ones; Drop places a new one with channel and expiry options):
 
 ![Waypoint details](docs/screenshots/waypoint.png)
 
@@ -549,11 +549,13 @@ composer, and the on-screen QWERTY/numeric keyboard.
   (rotating/scrolling down zooms in, up zooms out); tapping a marker (or
   pressing the knob near one) opens the full node
   detail/tools panel. Shared **waypoints** are drawn as diamond markers with
-  labels; the **Waypoints** toolbar button toggles their display, and tapping
-  one shows its name, description, expiry, distance/bearing, plus **Hide**
-  (local to this Car Thing) and two-tap **Delete** (broadcasts an expiry=1
-  deletion). A **Hidden N** button restores hidden waypoints. The **Drop**
-  button enters placement mode—tap the map to pick coordinates, then
+  labels; the **Waypoints** toolbar button toggles their display, **WP List**
+  opens a waypoint list where tapping a row centers the map on that waypoint,
+  and tapping a marker shows its name, description, expiry, **Distance to pin**
+  and **Heading to pin** computed from the connected node's position, plus
+  **Hide** (local to this Car Thing) and two-tap **Delete** (broadcasts an
+  expiry=1 deletion). A **Hidden N** button restores hidden waypoints. The
+  **Drop** button enters placement mode—tap the map to pick coordinates, then
   name/describe, choose the target **Channel** (custom picker, default
   Primary) and **Expires** (Never, 1 h, 8 h, 1 day, 3 days, 7 days, 30 days;
   default 7 days) before broadcasting. Filters

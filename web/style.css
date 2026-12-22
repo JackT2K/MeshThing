@@ -2327,6 +2327,25 @@ body.knob-layout .node-detail { padding-right: 148px; }
   text-align: left;
 }
 .waypoint-desc { margin: 4px 0 8px; font-size: 12px; color: var(--muted-soft); line-height: 1.4; overflow-wrap: anywhere; }
+.waypoint-nav { margin: 6px 0 8px; border-top: 1px solid var(--line-soft); border-bottom: 1px solid var(--line-soft); }
+.waypoint-nav .kv { padding: 6px 0; }
+.waypoint-list-card { max-width: 640px; }
+.waypoint-list { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.waypoint-list-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--line-mid);
+  border-radius: 9px;
+  background: var(--input-bg);
+  cursor: pointer;
+}
+.waypoint-list-row:hover, .waypoint-list-row:active { border-color: var(--accent); background: var(--btn-active); }
+.waypoint-list-main { flex: 1; min-width: 0; }
+.waypoint-list-row .wp-name { font-size: 12px; font-weight: 700; color: var(--text); }
+.waypoint-list-row .wp-meta { margin-top: 2px; font-size: 10px; color: var(--muted-soft); line-height: 1.35; overflow-wrap: anywhere; }
+.waypoint-list-row .btn { flex: none; padding: 4px 8px; font-size: 10.5px; }
 
 /* ---------- channel share ---------- */
 .share-modal-card { max-width: 560px; }

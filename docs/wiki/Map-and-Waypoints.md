@@ -18,8 +18,9 @@ Tap **Map** in the Nodes toolbar to open the offline map.
 
 - Colored markers show nodes that have reported a position; labels identify them.
 - Tap a marker (or press the knob near one) to open that node's details.
-- Use **−**, **+**, **Fit**, **Coverage**, **Waypoints**, **Drop**, and **List** buttons as needed.
+- Use **−**, **+**, **Fit**, **Coverage**, **Waypoints**, **WP List**, **Drop**, and **List** buttons as needed.
 - **Waypoints** toggles waypoint markers on the map; **Hidden N** appears when waypoints are hidden locally and restores them.
+- **WP List** opens a waypoint list; tapping a waypoint centers the map on it and closes the list.
 - Filters from the Nodes tab apply to the map, and hidden-by-filter counts are shown in the footer.
 
 ## Map markers and labels
@@ -45,7 +46,9 @@ Map detail layers are loaded per layer/region on demand and dropped from the in-
 
 ## Waypoints
 
-Shared **waypoints** appear as diamond markers with their names. Tap a waypoint to see its name, description, coordinates, distance/bearing from the local node, and expiry, with **Hide** and **Delete** actions:
+Shared **waypoints** appear as diamond markers with their names. Tap a waypoint to see its name, description, coordinates, **Distance to pin** and **Heading to pin** computed from the connected node's position, and expiry, with **Hide** and **Delete** actions. If the connected node has not reported a position, distance and heading show as unavailable.
+
+- **WP List** in the map toolbar opens a scrollable list of active waypoints with channel, description, expiry and distance/bearing. Tap a row to close the list and center the map on that waypoint; use **Hide/Show** to hide it locally from the list.
 
 - **Hide** removes the waypoint only from this Car Thing's map (stored locally). Tap the map's **Hidden N** button to show hidden waypoints again.
 - **Delete** asks for a second tap, then broadcasts a Meshtastic deletion (`expire=1`) on the waypoint's channel so other nodes remove it too.

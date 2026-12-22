@@ -17,7 +17,7 @@
     mapTitle: $('mapTitle'), mapZoomOutBtn: $('mapZoomOutBtn'), mapZoomInBtn: $('mapZoomInBtn'),
     mapFitBtn: $('mapFitBtn'), mapListBtn: $('mapListBtn'), mapFoot: $('mapFoot'),
     mapCoverageBtn: $('mapCoverageBtn'), mapCoverageLegend: $('mapCoverageLegend'),
-    mapWaypointsBtn: $('mapWaypointsBtn'), mapHiddenWaypointsBtn: $('mapHiddenWaypointsBtn'),
+    mapWaypointsBtn: $('mapWaypointsBtn'), mapHiddenWaypointsBtn: $('mapHiddenWaypointsBtn'), mapWaypointListBtn: $('mapWaypointListBtn'),
     radioConnStatus: $('radioConnStatus'), radioBleControls: $('radioBleControls'), radioMockNote: $('radioMockNote'),
     radioNodeInfo: $('radioNodeInfo'), addrInput: $('addrInput'), pinInput: $('pinInput'),
     scanBtn: $('scanBtn'), connectBtn: $('connectBtn'), disconnectBtn: $('disconnectBtn'),
@@ -59,7 +59,7 @@
     prefQuickRepliesBtn: $('prefQuickRepliesBtn'), prefQuickRepliesLabel: $('prefQuickRepliesLabel'),
     lockBanner: $('lockBanner'), lockBannerText: $('lockBannerText'),
     quickRepliesModal: $('quickRepliesModal'), topologyModal: $('topologyModal'),
-    waypointModal: $('waypointModal'), channelDetailModal: $('channelDetailModal'),
+    waypointModal: $('waypointModal'), waypointListModal: $('waypointListModal'), channelDetailModal: $('channelDetailModal'),
     channelShareModal: $('channelShareModal'), infoModal: $('infoModal'), storageModal: $('storageModal'), remoteAdminModal: $('remoteAdminModal'), adminSetupModal: $('adminSetupModal'), adminSetupStartBtn: $('adminSetupStartBtn'), nodeBackupModal: $('nodeBackupModal'), backupCreateBtn: $('backupCreateBtn'), backupRestoreBtn: $('backupRestoreBtn'), backupStatus: $('backupStatus'),
     searchOverlay: $('searchOverlay'), searchInput: $('searchInput'),
     searchSummary: $('searchSummary'), searchResults: $('searchResults'), searchCloseBtn: $('searchCloseBtn'),
@@ -159,6 +159,7 @@
     telemetrySaveTimer: null,
     topologyOpen: false,
     waypointModal: null,
+    waypointListOpen: false,
     waypointDrop: false,
     waypointDraft: null,
     showWaypoints: (() => { try { return localStorage.getItem('meshthing.showWaypoints') !== '0'; } catch (e) { return true; } })(),
@@ -964,6 +965,7 @@
     if (ui.adminSetup && !ui.adminSetup.running) closeAdminSetup();
     if (ui.backupModalOpen) closeNodeBackupModal();
     if (ui.storageModalOpen) closeStorageModal();
+    if (ui.waypointListOpen) closeWaypointList();
     if (ui.picker) closePicker();
     if (ui.channelModal) closeChannelModal();
     if (ui.nodesFilterOpen) closeNodesFilterModal();
@@ -2640,6 +2642,102 @@
     toast('Waypoint hidden on this Car Thing', 2200);
   }
 
+  function findWaypointById(id) {
+    return allActiveWaypoints().find((w) => String(w.id) === String(id)) || null;
+  }
+
+  function setWaypointHidden(wp, hidden) {
+    if (!wp) return;
+    if (hidden) hiddenWaypointIds.add(String(wp.id));
+    else hiddenWaypointIds.delete(String(wp.id));
+    saveHiddenWaypoints();
+    if (ui.mapOpen) renderMap();
+    if (ui.waypointListOpen) renderWaypointListModal();
+  }
+
+  function openWaypointList() {
+    guardTap();
+    if (ui.kb) closeKeyboard(true);
+    if (ui.picker) closePicker();
+    ui.waypointListOpen = true;
+    renderWaypointListModal();
+  }
+
+  function closeWaypointList() {
+    guardTap();
+    ui.waypointListOpen = false;
+    if (els.waypointListModal) {
+      els.waypointListModal.classList.add('hidden');
+      els.waypointListModal.innerHTML = '';
+    }
+  }
+
+  function waypointChannelText(index) {
+    const ch = waypointChannels().find((c) => Number(c.index) === Number(index));
+    return ch ? waypointChannelLabel(ch) : `Channel #${Number(index) || 0}`;
+  }
+
+  function renderWaypointListModal() {
+    if (!els.waypointListModal) return;
+    if (!ui.waypointListOpen) {
+      els.waypointListModal.classList.add('hidden');
+      els.waypointListModal.innerHTML = '';
+      return;
+    }
+    const waypoints = allActiveWaypoints();
+    const selfN = selfNode();
+    const from = nodeCoords(selfN);
+    let rows = '';
+    for (let i = 0; i < waypoints.length; i++) {
+      const wp = waypoints[i];
+      const hidden = isWaypointHidden(wp);
+      const to = { lat: Number(wp.latitude), lon: Number(wp.longitude) };
+      const rel = distanceBearingText(from, to);
+      const meta = [
+        waypointChannelText(wp.channel),
+        wp.description || '',
+        waypointExpiryText(wp),
+        rel ? `${rel} from connected node` : ''
+      ].filter(Boolean).join(' · ');
+      rows += `<div class="waypoint-list-row" data-waypoint-list-id="${esc(wp.id)}" role="button" tabindex="0">
+          <div class="waypoint-list-main">
+            <div class="wp-name"><span class="emoji-glyph">${esc(waypointIconText(wp))}</span> ${esc(wp.name || 'Waypoint')}${hidden ? ' <span class="sync">hidden</span>' : ''}</div>
+            <div class="wp-meta">${esc(meta)}</div>
+          </div>
+          <button class="btn" type="button" data-waypoint-list-hide="${esc(wp.id)}">${hidden ? 'Show' : 'Hide'}</button>
+        </div>`;
+    }
+    const inner = `<div class="modal-head">
+        <h3>Waypoints (${waypoints.length})</h3>
+        <button class="btn" id="waypointListCloseBtn" type="button">Close</button>
+      </div>
+      <div class="setting-sub section-help">Tap a waypoint to close this list and center the map on it.</div>
+      ${waypoints.length ? `<div class="waypoint-list">${rows}</div>` : '<div class="hint">No active waypoints.</div>'}`;
+    els.waypointListModal.classList.remove('hidden');
+    els.waypointListModal.innerHTML = `<div class="modal-card waypoint-list-card">${inner}</div>`;
+  }
+
+  function centerMapOnWaypoint(wp) {
+    if (!wp) return;
+    if (isWaypointHidden(wp)) {
+      hiddenWaypointIds.delete(String(wp.id));
+      saveHiddenWaypoints();
+    }
+    ui.tab = 'nodes';
+    ui.mapOpen = true;
+    ui.mapFocusNode = null;
+    const p = mapProject(Number(wp.latitude), Number(wp.longitude));
+    const zoom = Math.max(40, Number(ui.mapCam && ui.mapCam.zoom) || 1);
+    ui.mapCam = { cx: p.wx, cy: p.wy, zoom };
+    closeWaypointList();
+    render();
+    const cw = els.mapCanvas.clientWidth || 1;
+    const ch = els.mapCanvas.clientHeight || 1;
+    clampMapCam(cw, ch);
+    renderMap();
+    toast('Centered on ' + (wp.name || 'Waypoint'), 1800);
+  }
+
   function waypointIconText(wp) {
     const code = Number(wp && wp.icon) || 0x1F4CD;
     try { return String.fromCodePoint(code); } catch (e) { return '📍'; }
@@ -2726,7 +2824,10 @@
       const wp = m.wp;
       const selfN = selfNode();
       const from = nodeCoords(selfN), to = { lat: Number(wp.latitude), lon: Number(wp.longitude) };
-      const rel = distanceBearingText(from, to);
+      const distKm = haversineKm(from, to);
+      const brg = bearingDeg(from, to);
+      const distText = distKm === null ? 'Unavailable' : fmtDistance(distKm);
+      const headingText = brg === null ? '—' : `${compassLabel(brg)} (${Math.round(brg)}°)`;
       const expire = waypointExpiryText(wp);
       const busy = !!m.busy;
       inner = `<div class="modal-head">
@@ -2735,7 +2836,12 @@
         </div>
         <div class="setting-title"><span class="emoji-glyph">${esc(waypointIconText(wp))}</span> ${esc(wp.name || 'Waypoint')}</div>
         ${wp.description ? `<div class="waypoint-desc">${esc(wp.description)}</div>` : ''}
-        <div class="waypoint-coords">${Number(wp.latitude).toFixed(5)}, ${Number(wp.longitude).toFixed(5)}${rel ? ` · ${esc(rel)} from Car Thing` : ''}</div>
+        <div class="waypoint-coords">${Number(wp.latitude).toFixed(5)}, ${Number(wp.longitude).toFixed(5)}</div>
+        <div class="waypoint-nav">
+          <div class="kv"><span class="k">Distance to pin</span><span class="v">${esc(distText)}</span></div>
+          <div class="kv"><span class="k">Heading to pin</span><span class="v">${esc(headingText)}</span></div>
+        </div>
+        ${from ? '' : '<div class="hint">Connected node has no position report, so distance and heading are unavailable.</div>'}
         <div class="hint">Shared by ${esc(wp.from ? nodeLabel(wp.from) : 'mesh node')} · ${esc(wp.time ? fmtTime(wp.time) : '')}${wp.time ? ` · ${esc(relTime(wp.time))}` : ''} · ${esc(expire)}</div>
         <div class="btn-row modal-actions">
           <button class="btn" id="waypointHideBtn" type="button"${busy ? ' disabled' : ''}>Hide</button>
@@ -3292,6 +3398,7 @@
     }
     if (ui.kb) renderKeyboard();
     if (ui.channelDetail) renderChannelDetail();
+    if (ui.waypointListOpen) renderWaypointListModal();
   }
 
   /* ---------------- actions ---------------- */
@@ -3794,6 +3901,13 @@
       if (act === 'back' || act === 'left') closeInfoModal();
       else if (act === 'up' || act === 'down') {
         if (els.infoModal) els.infoModal.scrollTop += act === 'down' ? 70 : -70;
+      }
+      return;
+    }
+    if (ui.waypointListOpen) {
+      if (act === 'back' || act === 'left') { closeWaypointList(); return; }
+      if (act === 'up' || act === 'down') {
+        if (els.waypointListModal) els.waypointListModal.scrollTop += act === 'down' ? 70 : -70;
       }
       return;
     }
@@ -7763,6 +7877,7 @@
   if (els.mapCoverageBtn) els.mapCoverageBtn.addEventListener('click', toggleMapCoverage);
   if (els.mapWaypointsBtn) els.mapWaypointsBtn.addEventListener('click', toggleWaypointsDisplay);
   if (els.mapHiddenWaypointsBtn) els.mapHiddenWaypointsBtn.addEventListener('click', unhideAllWaypoints);
+  if (els.mapWaypointListBtn) els.mapWaypointListBtn.addEventListener('click', openWaypointList);
   if (els.mapWaypointBtn) els.mapWaypointBtn.addEventListener('click', toggleWaypointDrop);
   if (els.composerQuickBtn) els.composerQuickBtn.addEventListener('click', openQuickRepliesPicker);
   if (els.mapFitBtn) els.mapFitBtn.addEventListener('click', fitMap);
@@ -8286,6 +8401,26 @@
   if (els.topologyModal) {
     els.topologyModal.addEventListener('click', (e) => {
       if (e.target === els.topologyModal || e.target.closest('#topologyCloseBtn')) closeTopology();
+    });
+  }
+  if (els.waypointListModal) {
+    els.waypointListModal.addEventListener('click', (e) => {
+      if (e.target === els.waypointListModal || e.target.closest('#waypointListCloseBtn')) {
+        closeWaypointList();
+        return;
+      }
+      const hideBtn = e.target.closest('[data-waypoint-list-hide]');
+      if (hideBtn) {
+        e.stopPropagation();
+        const wp = findWaypointById(hideBtn.dataset.waypointListHide);
+        if (wp) setWaypointHidden(wp, !isWaypointHidden(wp));
+        return;
+      }
+      const row = e.target.closest('[data-waypoint-list-id]');
+      if (row) {
+        const wp = findWaypointById(row.dataset.waypointListId);
+        if (wp) centerMapOnWaypoint(wp);
+      }
     });
   }
   if (els.waypointModal) {
