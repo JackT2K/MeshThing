@@ -1,5 +1,13 @@
 # Tips and troubleshooting
 
+## Table of contents
+
+- [Flashing](#flashing)
+- [Bluetooth](#bluetooth)
+- [Screen and controls](#screen-and-controls)
+- [Messages and map](#messages-and-map)
+- [Offline and independence](#offline-and-independence)
+
 ## Flashing
 
 - **Restore times out during `env import`:** unplug the USB-C cable, put the Car Thing back into burn mode by holding preset buttons **1 + 4** while plugging in, and retry the restore.
@@ -35,3 +43,10 @@
 ## Offline and independence
 
 MeshThing runs entirely on the Car Thing. It does not need a phone, Wi-Fi, internet, or any online account. Map data, predictive text dictionaries, themes, settings, and message history are built into or stored on the device.
+
+## Where to go next
+
+- [Controls and screen sleep](Controls-and-Sleep)
+- [Settings](Settings)
+- [Remote admin and backups](Remote-Admin-and-Backups)
+- [Using MeshThing guide contents](Using-MeshThing)

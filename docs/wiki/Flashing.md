@@ -4,6 +4,15 @@ MeshThing is installed as a complete custom image for the Spotify Car Thing (Thi
 
 > **Flashing wipes saved pairing, preferences, and message history.** Back up anything you want to keep first.
 
+## Table of contents
+
+- [What you need](#what-you-need)
+- [1. Download and extract the image](#1-download-and-extract-the-image)
+- [2. Put the Car Thing in burn mode](#2-put-the-car-thing-in-burn-mode)
+- [3. Flash with Terbium (browser)](#3-flash-with-terbium-browser)
+- [4. Flash with superbird_tool (command line)](#4-flash-with-superbird_tool-command-line)
+- [5. First boot](#5-first-boot)
+
 ## What you need
 
 - A Spotify Car Thing with a data-capable USB-C cable.

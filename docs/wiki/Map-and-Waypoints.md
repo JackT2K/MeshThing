@@ -1,0 +1,74 @@
+# Map and waypoints
+
+The Nodes tab **Map** button opens a fully offline map stored on the Car Thing. No Wi-Fi, mobile data, or internet connection is used.
+
+## Table of contents
+
+- [Opening the map](#opening-the-map)
+- [Map markers and labels](#map-markers-and-labels)
+- [Estimated coverage blobs](#estimated-coverage-blobs)
+- [Waypoints](#waypoints)
+- [Panning, zooming and smoothness](#panning-zooming-and-smoothness)
+
+## Opening the map
+
+![Node map](../screenshots/map.png)
+
+Tap **Map** in the Nodes toolbar to open the offline map.
+
+- Colored markers show nodes that have reported a position; labels identify them.
+- Tap a marker (or press the knob near one) to open that node's details.
+- Use **−**, **+**, **Fit**, **Coverage**, **Drop**, and **List** buttons as needed.
+- Filters from the Nodes tab apply to the map, and hidden-by-filter counts are shown in the footer.
+
+## Map markers and labels
+
+Progressive labels adapt to the visible area with overlap avoidance:
+
+- Whole-country/continent views show country and state names only.
+- Multi-state views add main cities.
+- State/local views show all named populated places: Natural Earth worldwide plus US/Canadian towns and municipalities from GeoNames (~31.7k total). Deeper zoom separates and reveals smaller towns.
+- Regional detail adds country borders, state/province borders, rivers, lakes, railways, urban areas, local roads, main roads, and coastlines (10m Natural Earth data, ~0.005° simplification).
+
+Map detail layers are loaded per layer/region on demand and dropped from the in-memory cache when outside the view, keeping the Car Thing's 512 MB RAM and root storage safe.
+
+## Estimated coverage blobs
+
+**Coverage** (off by default) overlays soft, merged estimated direct-coverage blobs around located nodes. Blob size comes from the current modem preset's typical Meshtastic range (for example Long Fast ~10 km, Short Fast ~3 km, Long Moderate ~20 km), staying readable around markers when zoomed out and expanding to mapped scale as you zoom in.
+
+- A small legend in the map corner shows the active estimate while it is on.
+- Tap **Coverage** in the map toolbar to show or hide the overlay; off keeps the map clean.
+- These are rough planning estimates; terrain, antennas, height, and foliage change real coverage.
+
+![Estimated coverage blobs](../screenshots/map-coverage.png)
+
+## Waypoints
+
+Shared **waypoints** appear as diamond markers with their names. Tap a waypoint to see its name, description, coordinates, distance/bearing from the local node, and expiry.
+
+![Waypoint details over the map](../screenshots/waypoint.png)
+
+To send a waypoint:
+
+1. Tap **Drop**, then tap the map to place the new waypoint.
+2. Enter a name and optional description.
+3. Choose the target **Channel** from the custom picker (defaults to the primary channel).
+4. Tap **Send waypoint** to broadcast it on that channel.
+
+The Drop button stays highlighted while placement mode is active; close the map or tap Drop again to cancel.
+
+| Waypoint channel picker | Drop waypoint dialog |
+| --- | --- |
+| ![Waypoint channel picker](../screenshots/waypoint-channel.png) | ![Drop waypoint dialog](../screenshots/waypoint-drop.png) |
+
+## Panning, zooming and smoothness
+
+- **Drag** to pan. Turn the **rotary knob** or mouse wheel to zoom in/out.
+- Heavy detail (coastlines, borders, rivers, lakes, roads, and all text labels) hides while you drag or zoom so movement only draws the cached world texture, grid, and markers. It returns shortly after the map is still, keeping panning and knob/wheel zooming smooth even at deep zoom.
+- The map uses built-in map data and works without Wi-Fi or mobile data.
+
+![Map pan and zoom](../screenshots/map-pan-zoom.gif)
+
+**Coverage overlay:** toggle Coverage, zoom and pan with the estimated blobs, then toggle it off.
+
+![Coverage overlay animation](../screenshots/map-coverage.gif)

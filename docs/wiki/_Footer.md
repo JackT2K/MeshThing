@@ -1,0 +1,1 @@
+MeshThing — independent Meshtastic client for the Spotify Car Thing. Not affiliated with Spotify or Meshtastic LLC. AI tools were used during development; see the repository README for the full AI disclosure.

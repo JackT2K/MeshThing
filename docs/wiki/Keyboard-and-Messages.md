@@ -1,5 +1,15 @@
 # Keyboard, emoji, reactions, and replies
 
+## Table of contents
+
+- [Predictive typing](#predictive-typing)
+- [Shift and Caps Lock](#shift-and-caps-lock)
+- [Emoji](#emoji)
+- [Message reactions](#message-reactions)
+- [Replies](#replies)
+- [Resend and per-thread drafts](#resend-and-per-thread-drafts)
+- [Knob controls in the message menu](#knob-controls-in-the-message-menu)
+
 ## Predictive typing
 
 Above the on-screen keys, MeshThing shows up to three word suggestions.
