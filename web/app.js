@@ -502,7 +502,7 @@
   // move any control that would sit under the dial just far enough left.
   const KNOB_AVOID = { refH: 480, radius: 145, centerY: 132, centerX: 6, margin: 8 };
   const KNOB_PROTECTED = 'button, input, select, textarea, a, [role="button"], .switch, .node, .thread, .scan-device, .composer-box, .me, .batt, .clock';
-  const KNOB_TARGETS = '.setting-row, .channel-row, .btn-row, .filter-options, .nodes-toolbar, .map-toolbar, .modal-head, .picker-head, .picker-list, .kb-top, .scan-device, .node, .thread, .kv, .topbar';
+  const KNOB_TARGETS = '.setting-row, .channel-row, .btn-row, .filter-options, .nodes-toolbar, .map-toolbar, .modal-head, .picker-head, .picker-list, .kb-top, .scan-device, .node, .thread, .kv, .topbar, .settings-search';
   const KNOB_WRAP_TARGETS = '.btn-row, .filter-options';
   const KNOB_BOX_TARGETS = '.thread, .scan-device';
   const knobState = { frame: 0, shifted: [], base: new WeakMap() };
@@ -4508,6 +4508,7 @@
       shift: 0,
       focus: { row: 0, col: 0 },
       onDone: opts.onDone || null,
+      onChange: opts.onChange || null,
     };
     if (el && typeof el.scrollIntoView === 'function') {
       try { el.scrollIntoView({ block: 'center' }); } catch { /* ignore */ }
@@ -4564,6 +4565,7 @@
         ui.searchQuery = kb.draft || '';
         renderSearchResults();
       }
+      if (kb.onChange) kb.onChange(kb.draft || '');
     }
   }
 
@@ -5621,6 +5623,7 @@
       els.settingsSearchEmpty.textContent = anyVisible ? '' : `No settings match “${q}”.`;
       els.settingsSearchEmpty.classList.toggle('hidden', anyVisible);
     }
+    scheduleKnobAvoidance();
   }
 
   function resetSettingsSearch() {
@@ -5633,6 +5636,14 @@
     if (els.settingsSearchClearBtn) els.settingsSearchClearBtn.classList.add('hidden');
     const scroll = els.settingsScroll;
     if (scroll) scroll.querySelectorAll('.search-hidden').forEach((el) => el.classList.remove('search-hidden'));
+    scheduleKnobAvoidance();
+  }
+
+  function updateSettingsSearchDraft(draft) {
+    const q = String(draft || '').trim();
+    ui.settingsSearch = q;
+    if (els.settingsSearchInput) els.settingsSearchInput.value = q;
+    applySettingsSearch();
   }
 
   function openSettingsSearch() {
@@ -5641,12 +5652,8 @@
       value: ui.settingsSearch || '',
       maxLen: 48,
       layer: 'abc',
-      onDone: (draft) => {
-        const q = String(draft || '').trim();
-        ui.settingsSearch = q;
-        if (els.settingsSearchInput) els.settingsSearchInput.value = q;
-        applySettingsSearch();
-      },
+      onChange: updateSettingsSearchDraft,
+      onDone: updateSettingsSearchDraft,
     });
   }
 
