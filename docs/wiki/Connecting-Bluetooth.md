@@ -33,4 +33,4 @@ The first connection can take 20–60 seconds for a large mesh because the Car T
 
 - If the radio does not appear, make sure no phone is connected to it, move the Car Thing closer, then scan again.
 - Bluetooth pairing is remembered after reboots. Flashing a new image erases the saved pairing, so you will connect again after a flash.
-- The Car Thing's Bluetooth link stays active while the screen is off/asleep; incoming messages can wake it according to **Settings → Wake for messages**. Ignored nodes, muted channels, and quiet hours suppress alerts without disconnecting the radio.
+- The Car Thing's Bluetooth link stays active while the screen is off/asleep; incoming messages can wake it according to **Settings → Screen & Wake → Wake for messages**. Ignored nodes, muted channels, and quiet hours suppress alerts without disconnecting the radio.

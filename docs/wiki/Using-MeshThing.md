@@ -46,7 +46,7 @@ MeshThing is designed for the Car Thing's touchscreen, rotary knob, and physical
 - Tap a thread to read it. Messages show sender, time, signal/hop info, and delivery status for your own messages.
 - **Tap a sender's name** in a message (or in a quoted reply) to open that node's details. Press **Back** to return to the chat.
 - Tap **Message…** to open the on-screen keyboard and type. Tap **SEND** to send. Each thread keeps its own draft, restored when you switch threads or reload the UI.
-- Tap **Quick** next to the composer to send a saved quick reply immediately. Edit the list in **Settings → Quick replies** (up to 12, 120 characters each).
+- Tap **Quick** next to the composer to send a saved quick reply immediately. Edit the list in **Settings → Chat & Replies → Quick replies** (up to 12, 120 characters each).
 - **Press and hold a message** to react with an emoji or reply to it. A failed or no-ack message also offers **Resend**. See [Keyboard, emoji, reactions, and replies](Keyboard-and-Messages).
 - Your rolling message history stays on the device and can be limited in Settings.
 
@@ -98,11 +98,23 @@ MeshThing is designed for the Car Thing's touchscreen, rotary knob, and physical
   ![Traceroute response](../screenshots/traceroute.png)
 
 - **Remote admin:** tap **Remote admin** in Node Details to manage another mesh node over LoRa. You can send two-tap-confirmed remote node actions (reboot, shutdown, reset config, reset node DB, factory reset) or pick a configuration section to read and edit one at a time (identity, LoRa, device, position, power, display, Bluetooth, security, and local modules). Each section is fetched on demand because admin round-trips over LoRa take several seconds. The remote node must have the connected radio's public key added under **Security → Admin keys**; remote saves and resets may restart that node and temporarily drop it from the mesh.
-- **Admin keys and setup wizard:** Settings → Security now shows the node's **public key** and three editable **Admin key** slots. To authorize the current radio on another BLE node, open **Radio → Setup admin on another node…**: the wizard reads the current radio's public key, can disconnect briefly to scan nearby BLE nodes, connects to the chosen target with its PIN, adds the public key to the target's admin keys (or notices it is already present), then reconnects the original radio automatically. If the target cannot be reached, the original radio is restored.
-- **Node config backup:** Settings → **Node config backup** saves the connected radio's owner, editable settings and enabled channels to local storage on the Car Thing. **Restore backup…** lists backups with date, node, section/channel counts and size, and can restore or delete one with two-tap confirmation. Restoring overwrites the connected node's settings and channels, then restarts it. Backups contain channel encryption keys and admin public keys (but not the radio's private key), so keep them private.
+
+  | Remote admin over the mesh | Security and admin keys |
+  | --- | --- |
+  | ![Remote admin modal](../screenshots/remote-admin.png) | ![Security and admin keys settings](../screenshots/node-security.png) |
+
+- **Admin keys and setup wizard:** **Settings → Meshtastic node → Security** shows the node's **public key** and three editable **Admin key** slots. To authorize the current radio on another BLE node, open **Radio → Setup admin on another node…**: the wizard reads the current radio's public key, can disconnect briefly to scan nearby BLE nodes, connects to the chosen target with its PIN, adds the public key to the target's admin keys (or notices it is already present), then reconnects the original radio automatically. If the target cannot be reached, the original radio is restored.
+
+  ![Setup admin wizard](../screenshots/admin-setup.png)
+
+- **Node config backup:** **Settings → Backup & Restore** saves the connected radio's owner, editable settings and enabled channels to local storage on the Car Thing. **Restore backup…** lists backups with date, node, section/channel counts and size, and can restore or delete one with two-tap confirmation. Restoring overwrites the connected node's settings and channels, then restarts it. Backups contain channel encryption keys and admin public keys (but not the radio's private key), so keep them private.
+
+  | Backup & Restore page | Saved backups list |
+  | --- | --- |
+  | ![Backup and Restore page](../screenshots/node-backup.png) | ![Saved node config backups](../screenshots/node-backup-list.png) |
 
 - **Back** returns to the node list.
-- **Links** in the Nodes toolbar opens a **Mesh links** sheet with a topology diagram and a list of reporter → neighbor links sorted by SNR. If no reports have arrived, enable the Neighbor Info module on a node in Settings → Modules.
+- **Links** in the Nodes toolbar opens a **Mesh links** sheet with a topology diagram and a list of reporter → neighbor links sorted by SNR. If no reports have arrived, enable the Neighbor Info module on a node in **Settings → Meshtastic node → Neighbor Info**.
 
   ![Mesh links topology](../screenshots/topology.png)
 - Ignoring a node suppresses its unread counts, toast popups, and wake alerts; its messages still remain in history and the node stays visible with an **IGNORED** marker so you can unignore it later.
@@ -153,6 +165,10 @@ Tap **Map** in the Nodes toolbar to open the offline map.
 
 - **Category menu and sub-pages:** Settings opens on a category menu. **Car Thing** pages: Display, Chat & Replies, Screen & Wake, Appearance & Controls, Device & System, Maintenance, and Backup & Restore. **Meshtastic node** pages: Node actions, Channels, and each configurable node section reported by the radio. Tap a category to open its page; use **‹ Settings**, hardware **Back**, or tap the active Settings tab to return to the menu.
 - **Search settings:** the field at the top of every Settings page opens the on-screen keyboard and filters live across all categories — local controls, backups, node actions, channels and Meshtastic node sections — by name, description or section heading. Tap **Clear** to restore the current page or menu.
+
+  | Live settings search | Settings categories and sub-pages |
+  | --- | --- |
+  | ![Live settings search](../screenshots/settings-search.png) | ![Settings categories and sub-pages](../screenshots/settings-scroll.gif) |
 - **Display:** Auto brightness from the ambient light sensor, or manual brightness with the slider and −/+ buttons.
 - **Screen timeout:** dims the backlight after inactivity.
 - **Sleep:** turns the screen off after inactivity.
@@ -170,14 +186,14 @@ Tap **Map** in the Nodes toolbar to open the offline map.
 - **Device & System / Maintenance:** live CPU, memory, load, temperature, a compact overall **Storage** line (used / capacity), history size, and buttons for forgetting the node, clearing history, restarting Bluetooth, reloading the UI, rebooting, or factory reset. Tap **View** beside Storage to open a popup showing storage use over time (last 30 days, sampled every 30 minutes) along with current free space and a per-filesystem breakdown. Maintenance buttons ask for a second tap to confirm.
 - **Node actions:** two-tap-confirmed admin commands for the connected radio: **Reboot node**, **Shutdown node**, **Reset config**, **Reset node DB**, and **Factory reset node**. Factory reset clears the node's configuration and BLE pairing; use with care.
 
-  | Node actions & Security | Modules |
+  | Node actions | Module settings |
   | --- | --- |
-  | ![Node actions and Security settings](../screenshots/node-admin.png) | ![Module settings](../screenshots/node-modules.png) |
+  | ![Node actions](../screenshots/node-admin.png) | ![Module settings](../screenshots/node-modules.png) |
 - **Meshtastic node settings:** beyond identity/LoRa/Device/Position/Power/Display/Bluetooth, the Settings page edits **Security** (managed mode, packet signature policy, console/API/admin channel; existing keys are preserved) and local **Modules** (Telemetry, Store & Forward, Range Test, Canned Messages, Neighbor Info, Detection Sensor, Pax Counter). Settings that need Wi-Fi or internet service — node Network, the MQTT module, MQTT ignore, and channel MQTT uplink/downlink — are hidden so everything in Settings works locally. Saving reboots the node and MeshThing reconnects automatically.
 - **Setting explanations:** every Settings section has a small **i** button next to its heading. Tap it to open a guide describing what each setting in that section does; press **Back**, **Close**, or tap outside to dismiss it.
 - **Storage history:** the compact overall Storage line opens a popup with a 30-day use-over-time graph and filesystem breakdown. Samples are stored locally every 30 minutes.
 
-  | Setting explanation guide | System storage summary |
+  | Setting explanation guide | Device & System status |
   | --- | --- |
   | ![Setting explanation guide](../screenshots/settings-guide.png) | ![System storage summary](../screenshots/storage-summary.png) |
 
@@ -195,4 +211,4 @@ Screenshots use the built-in themes:
 - **Violet** — purple/dark
 - **Daylight** — light theme
 
-Themes recolor the interface and the offline map. Choose one in **Settings → Theme**.
+Themes recolor the interface and the offline map. Choose one in **Settings → Appearance & Controls → Theme**.

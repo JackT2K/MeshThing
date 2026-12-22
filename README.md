@@ -36,9 +36,15 @@ Screenshots and animations use the built-in themes (**Forest**, **Ocean**, **Emb
 
 ![Single-channel share QR](docs/screenshots/channel-share.png)
 
-| On-screen keyboard | Nodes | Radio | Settings |
-| --- | --- | --- | --- |
-| ![Keyboard](docs/screenshots/keyboard.png) | ![Nodes](docs/screenshots/nodes.png) | ![Radio](docs/screenshots/radio.png) | ![Settings](docs/screenshots/settings.png) |
+| On-screen keyboard | Nodes | Radio |
+| --- | --- | --- |
+| ![Keyboard](docs/screenshots/keyboard.png) | ![Nodes](docs/screenshots/nodes.png) | ![Radio](docs/screenshots/radio.png) |
+
+**Settings categories and live search:** Settings opens on a category menu instead of one long page. Car Thing categories and dynamic Meshtastic node sections each open a focused sub-page, while the search field stays at the top and filters live across every page as you type.
+
+| Settings category menu | Live settings search |
+| --- | --- |
+| ![Settings category menu](docs/screenshots/settings.png) | ![Live settings search](docs/screenshots/settings-search.png) |
 
 **Nodes filter sheet** (heard-within window, direct-only, and MQTT visibility):
 
@@ -62,11 +68,21 @@ Screenshots and animations use the built-in themes (**Forest**, **Ocean**, **Emb
 
 ![Mesh links topology](docs/screenshots/topology.png)
 
-**Remote node management:** remote nodes have a **Remote admin** button in Node Details. It can send PKI-encrypted admin actions (reboot, shutdown, reset config, reset node DB, factory reset) and read/edit remote configuration one section at a time over LoRa (identity, LoRa, device, position, power, display, Bluetooth, security and local modules). Only the selected section is fetched to keep mesh traffic low; changes are sent with a session passkey and may restart the remote node. The remote node must list the connected radio's public key in its **Security → Admin keys**. Security settings now show the node's own public key and three editable **Admin key** slots (base64, 32 bytes).
+**Remote node management:** remote nodes have a **Remote admin** button in Node Details. It can send PKI-encrypted admin actions (reboot, shutdown, reset config, reset node DB, factory reset) and read/edit remote configuration one section at a time over LoRa (identity, LoRa, device, position, power, display, Bluetooth, security and local modules). Only the selected section is fetched to keep mesh traffic low; changes are sent with a session passkey and may restart the remote node. The remote node must list the connected radio's public key in its **Security → Admin keys**. Settings → Meshtastic node → **Security** shows the node's own public key and three editable **Admin key** slots (base64, 32 bytes).
+
+| Remote admin over the mesh | Security and admin keys |
+| --- | --- |
+| ![Remote admin modal](docs/screenshots/remote-admin.png) | ![Security and admin keys settings](docs/screenshots/node-security.png) |
 
 **Setup admin wizard:** Radio → **Setup admin on another node…** walks through authorizing the current radio on a second BLE node: it captures the current radio's public key, can temporarily disconnect and scan nearby BLE nodes, connects to the target with its PIN, adds the public key to the target's Security admin keys (if not already present), and automatically reconnects the original radio. If anything fails, the original radio is still restored.
 
-**Node config backup:** Settings → **Node config backup** saves the connected radio's owner names, editable settings and enabled channels to a local JSON backup on the Car Thing (mode 0600, under `node-backups/` beside the other MeshThing state). **Restore backup…** lists saved backups with date, node, section/channel counts and size; restoring uses an admin edit transaction to write all sections/channels before one reboot, and requires a two-tap confirmation. Backups contain channel encryption keys and admin public keys (not the radio's private key), so treat them as sensitive; restoring overwrites the connected node's config and channels.
+![Setup admin wizard](docs/screenshots/admin-setup.png)
+
+**Node config backup:** Settings → **Backup & Restore** saves the connected radio's owner names, editable settings and enabled channels to a local JSON backup on the Car Thing (mode 0600, under `node-backups/` beside the other MeshThing state). **Restore backup…** lists saved backups with date, node, section/channel counts and size; restoring uses an admin edit transaction to write all sections/channels before one reboot, and requires a two-tap confirmation. Backups contain channel encryption keys and admin public keys (not the radio's private key), so treat them as sensitive; restoring overwrites the connected node's config and channels.
+
+| Backup & Restore page | Saved backups list |
+| --- | --- |
+| ![Backup and Restore page](docs/screenshots/node-backup.png) | ![Saved node config backups](docs/screenshots/node-backup-list.png) |
 
 **Waypoints on the offline map** (received waypoints appear as diamonds; tap one for description, distance/bearing, and expiry, or use Drop to place one):
 
@@ -78,15 +94,15 @@ Screenshots and animations use the built-in themes (**Forest**, **Ocean**, **Emb
 | --- | --- |
 | ![Waypoint channel picker](docs/screenshots/waypoint-channel.png) | ![Drop waypoint dialog](docs/screenshots/waypoint-drop.png) |
 
-**Node actions and extended admin** (reboot/shutdown/reset actions, Security, and local module configuration):
+**Node actions and local module configuration** (each is its own Settings sub-page):
 
-| Node actions & Security | Modules |
+| Node actions | Module settings |
 | --- | --- |
-| ![Node actions and Security settings](docs/screenshots/node-admin.png) | ![Module settings](docs/screenshots/node-modules.png) |
+| ![Node actions](docs/screenshots/node-admin.png) | ![Module settings](docs/screenshots/node-modules.png) |
 
 **Setting explanations and storage history** (tap the small **i** beside any Settings section for a guide; tap **View** beside Storage for the 30-day use-over-time popup):
 
-| Setting explanation guide | System storage summary |
+| Setting explanation guide | Device & System status |
 | --- | --- |
 | ![Setting explanation guide](docs/screenshots/settings-guide.png) | ![System storage summary](docs/screenshots/storage-summary.png) |
 
@@ -98,9 +114,9 @@ Screenshots and animations use the built-in themes (**Forest**, **Ocean**, **Emb
 
 **Knob-aware scrolling animations:** the physical Car Thing dial overhangs the upper-right of the screen, so controls near it shift left as they scroll past and slide back when clear.
 
-| Nodes list | Settings |
+| Nodes list | Settings categories and sub-pages |
 | --- | --- |
-| ![Nodes scrolling with dynamic knob-safe layout](docs/screenshots/nodes-scroll.gif) | ![Settings scrolling with dynamic knob-safe layout](docs/screenshots/settings-scroll.gif) |
+| ![Nodes scrolling with dynamic knob-safe layout](docs/screenshots/nodes-scroll.gif) | ![Settings categories and sub-page navigation](docs/screenshots/settings-scroll.gif) |
 
 **Map zoom and pan:** drag to pan, turn the knob or use the buttons to zoom; streets hide while moving and return when still.
 
@@ -677,6 +693,15 @@ The daemon exposes a small localhost API used by the kiosk UI:
 | `POST /api/waypoint` | `{"name":…,"description":…,"latitude":…,"longitude":…}` — broadcast a waypoint |
 | `GET /api/channel-share` | Meshtastic channel-share URL, channel names, and QR PNG (`qr_png_base64`); optional `?index=0..7` for one channel |
 | `POST /api/maintenance` | `{"action":"clear_history|clear_thread|forget_node|restart_bluetooth|factory_reset|reboot","thread":"ch:0|dm:…"}` |
+| `GET/POST /api/remote-node-settings` | Read/write one remote node config section over PKI-encrypted mesh admin (`node_num`, `section`, `values`); `?force=1` bypasses the short cache |
+| `POST /api/remote-node/action` | `{"node_num":…,"action":"reboot|shutdown|reset_config|reset_nodedb|factory_reset"}` — remote admin action over LoRa |
+| `GET /api/admin-setup/info` | Current radio address/name/public key for the setup-admin wizard |
+| `POST /api/admin-setup/scan` | Temporarily disconnect the current radio, scan BLE Meshtastic nodes, then restore the original radio |
+| `POST /api/admin-setup/run` | `{"target_addr":…,"target_pin":…}` — add the current radio's public key to another node's admin keys and reconnect |
+| `GET /api/node-backups` | List local node config backup files under `<state-dir>/node-backups/` |
+| `POST /api/node-backups` | Save a backup of the connected node's owner, editable settings and channels |
+| `POST /api/node-backups/apply` | `{"id":…}` — restore one backup using a single admin edit transaction |
+| `POST /api/node-backups/delete` | `{"id":…}` — delete one local backup file |
 
 It listens on `127.0.0.1` by default; do not expose it to untrusted networks
 (it has no authentication, by design for a device-local kiosk).
@@ -686,19 +711,21 @@ It listens on `127.0.0.1` by default; do not expose it to untrusted networks
 ## Prebuilt custom image (Thing Labs 8.9.2 base)
 
 A ready-to-flash image is attached to the
-[v1.9.2 release](https://github.com/JackT2K/MeshThing/releases/tag/v1.9.2):
+[v1.10.0 release](https://github.com/JackT2K/MeshThing/releases/tag/v1.10.0):
 
-- [MeshThing-CarThing-ThingLabs-8.9.2.zip](https://github.com/JackT2K/MeshThing/releases/download/v1.9.2/MeshThing-CarThing-ThingLabs-8.9.2.zip)
-- [SHA-256 checksum](https://github.com/JackT2K/MeshThing/releases/download/v1.9.2/MeshThing-CarThing-ThingLabs-8.9.2.zip.sha256)
+- [MeshThing-CarThing-ThingLabs-8.9.2.zip](https://github.com/JackT2K/MeshThing/releases/download/v1.10.0/MeshThing-CarThing-ThingLabs-8.9.2.zip)
+- [SHA-256 checksum](https://github.com/JackT2K/MeshThing/releases/download/v1.10.0/MeshThing-CarThing-ThingLabs-8.9.2.zip.sha256)
 
-**v1.9.2 brings major map and UI improvements:** over zoom-aware clustered node
-markers, expanded regional map detail and tiered town labels, optional soft
-estimated-coverage blobs, and a waypoint channel picker; plus clearer
-local-only Settings, per-section explanation guides, compact dependent
-options, touch-through/focus cleanup, and overall storage with a 30-day
-history popup. The previous
-[v1.9.1 release](https://github.com/JackT2K/MeshThing/releases/tag/v1.9.1)
-remains available for rollback.
+**v1.10.0 brings the new Settings experience and node administration tools:**
+Settings is split into category sub-pages with a sticky search that filters
+live across every page, and settings added since v1.9.2 include remote node
+administration over encrypted mesh messages, Security admin-key slots with a
+guided setup-admin radio wizard, and local node config backup/restore with a
+saved-backups list. Images, GIFs and the wiki were refreshed for the new
+Settings UI. The previous
+[v1.9.2 release](https://github.com/JackT2K/MeshThing/releases/tag/v1.9.2)
+and [v1.9.1 release](https://github.com/JackT2K/MeshThing/releases/tag/v1.9.1)
+remain available for rollback.
 
 For easy setup, `scripts/build-custom-image.sh` builds a ready-to-flash restore
 zip from the Thing Labs 8.9.2 firmware image, with MeshThing baked in and a
